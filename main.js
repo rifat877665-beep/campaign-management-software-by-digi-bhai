@@ -4,8 +4,7 @@
    এনভেলপ (checksum), স্বয়ংক্রিয় ব্যাকআপ, Excel ইমপোর্ট, CSV এক্সপোর্ট।
    নতুন: নাম/পাথ বদল; .itcb রিস্টোরে পুরনো "ITC-CB" আইডিও গৃহীত হয়;
    v1 থেকে আপগ্রেডে পুরনো ডাটা ফাইল একবার কপি করে আনা হয়।
-   v2.1.0: GitHub সিঙ্কের কনফিগ (owner/repo/token) আলাদা ফাইলে থাকে
-   (github-config.json, mode 0600) — কখনো db-তে, সিঙ্কে বা ব্যাকআপে যায় না। */
+   v2.1.0: Firebase Email/Password Auth + Firestore সিঙ্ক। */
 const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -66,7 +65,7 @@ function writeDb(db) {
 /* ---------- ব্যাকআপ ফাইল (.itcb = JSON + checksum) ---------- */
 /* গোপন কিছু ভুল করে db.settings-এ ঢুকে গেলেও ব্যাকআপে যাবে না —
    টোকেন/কনফিগ কখনো .itcb ফাইলে থাকে না। */
-const SECRET_SETTING_KEYS = ['github', 'githubToken', 'githubConfig', 'githubOwner', 'githubRepo', 'token'];
+const SECRET_SETTING_KEYS = ['token'];
 function stripSecrets(data) {
   if (!data || typeof data !== 'object') return data;
   const copy = JSON.parse(JSON.stringify(data));
@@ -115,29 +114,6 @@ function listBackups() {
 /* ---------- IPC ---------- */
 ipcMain.handle('db:load', () => ({ db: readDb(), dataPath: dataFile(), backupDir: backupDir() }));
 ipcMain.handle('db:save', (_e, db) => { writeDb(db); return true; });
-
-/* GitHub সিঙ্ক কনফিগ — শুধু এই ডিভাইসে, আলাদা ফাইলে (mode 0600)।
-   টোকেন কখনো db / সিঙ্ক / ব্যাকআপে যায় না; renderer শুধু IPC দিয়ে পড়ে। */
-const githubConfigFile = () => path.join(app.getPath('userData'), 'github-config.json');
-function readGithubConfig() {
-  try {
-    if (!fs.existsSync(githubConfigFile())) return { owner: '', repo: '', token: '' };
-    const o = JSON.parse(fs.readFileSync(githubConfigFile(), 'utf8'));
-    return { owner: String(o.owner || ''), repo: String(o.repo || ''), token: String(o.token || '') };
-  } catch (e) { return { owner: '', repo: '', token: '' }; }
-}
-ipcMain.handle('github:getConfig', () => readGithubConfig());
-ipcMain.handle('github:setConfig', (_e, cfg) => {
-  const clean = {
-    owner: String((cfg && cfg.owner) || '').trim(),
-    repo: String((cfg && cfg.repo) || '').trim(),
-    token: String((cfg && cfg.token) || '').trim()
-  };
-  fs.mkdirSync(path.dirname(githubConfigFile()), { recursive: true });
-  fs.writeFileSync(githubConfigFile(), JSON.stringify(clean), { encoding: 'utf8', mode: 0o600 });
-  try { fs.chmodSync(githubConfigFile(), 0o600); } catch (e) { /* উপেক্ষা */ }
-  return { owner: clean.owner, repo: clean.repo, hasToken: !!clean.token };
-});
 
 ipcMain.handle('backup:export', async (_e, db) => {
   const r = await dialog.showSaveDialog(win, {

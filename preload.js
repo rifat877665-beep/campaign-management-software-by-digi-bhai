@@ -12,7 +12,5 @@ contextBridge.exposeInMainWorld('api', {
   openBackupFolder: () => call('backup:openFolder'),
   importXlsx: () => call('import:xlsx'),
   exportCsv: (name, text) => call('export:csv', name, text),
-  openWhatsApp: url => call('wa:open', url),
-  getGithubConfig: () => call('github:getConfig'),
-  setGithubConfig: cfg => call('github:setConfig', cfg)
+  openWhatsApp: url => call('wa:open', url)
 });

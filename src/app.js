@@ -3,14 +3,14 @@
    v1-এর সব ফিচার আছে; নতুন: ভাষা (EN/বাংলা), লোকাল-ফার্স্ট সিঙ্ক,
    আধুনিক রেসপন্সিভ UI। সব হিসাব src/core.js-এ (অপরিবর্তিত)।
    সব স্ট্রিং I18n.t() দিয়ে আসে; সব সংরক্ষণ Store + Sync দিয়ে যায়।
-   v2.1.0: Firebase Email/Password Auth + Firestore সিঙ্ক প্রথম পছন্দ (একটাই অ্যাকাউন্ট
-   PC ও ফোনে লগইন করলেই দুই দিকে সিঙ্ক হয়), GitHub সিঙ্ক ঐচ্ছিক বিকল্প হিসেবে থাকে;
+   v2.1.0: Firebase Email/Password Auth + Firestore সিঙ্ক — একটাই অ্যাকাউন্ট
+   PC ও ফোনে লগইন করলেই দুই দিকে সিঙ্ক হয়; Firebase-ই একমাত্র সিঙ্ক পদ্ধতি
+   (v2.1.2-এ GitHub সিঙ্ক পুরোপুরি তুলে দেওয়া হয়েছে);
    Settings-এ সংরক্ষণ diagnostics + Test save। */
 const C = window.Core;
 const I18n = window.I18n;
 const Store = window.Store;
 const Sync = window.Sync;
-const GithubSync = window.GithubSync;
 const FirebaseSync = window.FirebaseSync;
 const t = (...a) => I18n.t(...a);
 const $ = (s, r = document) => r.querySelector(s);
@@ -19,7 +19,7 @@ let db = null, meta = {}, view = 'dashboard';
    marginVisible is never persisted; it resets whenever the view changes. */
 let marginVisible = false, lastView = 'dashboard';
 let syncAdapter = null, syncing = false, lastSyncError = null;
-let githubConfig = null, syncKind = null, lastSave = null;
+let syncKind = null, lastSave = null;
 let authUser = null;
 const ui = { cust: { q: '', status: '' }, tx: { q: '', status: '', cust: '', from: '', to: '' }, rep: { preset: 'month', from: '', to: '' }, fund: { q: '' } };
 
@@ -101,7 +101,7 @@ function syncStatusText() {
   switch (st.state) {
     case 'cloud-off':
       if (syncKind === 'firebase') return '🔑 ' + t('auth.loginNeeded');
-      return '☁️ ' + t('sync.githubOff');
+      return '☁️ ' + t('sync.cloudOff');
     case 'offline': return '📴 ' + t('sync.offline') + (st.pending ? ' · ' + st.pending + ' ' + t('sync.pending') : '');
     case 'syncing': return '🔄 ' + t('sync.syncing');
     case 'error': return '⚠️ ' + t('sync.error');
@@ -110,38 +110,9 @@ function syncStatusText() {
   }
 }
 
-/* ---------- GitHub সিঙ্ক কনফিগ (প্রতি ডিভাইসে আলাদা) ----------
-   Electron: main.js-এর IPC → userData/github-config.json (mode 0600)।
-   ফোন/ওয়েব: আলাদা localStorage key — কখনো db-তে, সিঙ্কে বা ব্যাকআপে নয়। */
-const GH_LS_KEY = 'cmsdb_github_config';
-async function loadGithubConfig() {
-  try {
-    if (window.api && window.api.getGithubConfig) { githubConfig = await window.api.getGithubConfig(); return githubConfig; }
-  } catch (e) { /* localStorage-এ পড়ে যাও */ }
-  try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(GH_LS_KEY) : null;
-    githubConfig = raw ? JSON.parse(raw) : { owner: '', repo: '', token: '' };
-  } catch (e) { githubConfig = { owner: '', repo: '', token: '' }; }
-  return githubConfig;
-}
-async function saveGithubConfig(cfg) {
-  githubConfig = { owner: (cfg.owner || '').trim(), repo: (cfg.repo || '').trim(), token: (cfg.token || '').trim() };
-  if (window.api && window.api.setGithubConfig) { await window.api.setGithubConfig(githubConfig); return; }
-  try { localStorage.setItem(GH_LS_KEY, JSON.stringify(githubConfig)); }
-  catch (e) { throw new Error('Could not save GitHub settings on this device: ' + e.message); }
-}
-function setupGithubAdapter() {
-  if (GithubSync && GithubSync.isConfigured(githubConfig)) {
-    syncAdapter = GithubSync.createAdapter(() => db, githubConfig, {});
-    syncKind = 'github';
-    subscribeToAdapter();
-    return true;
-  }
-  return false;
-}
-/* ---------- Firebase Auth (প্রাথমিক সিঙ্ক): ইমেইল + পাসওয়ার্ড ----------
-   Firebase কনফিগ থাকলে এটাই প্রথম পছন্দ; GitHub তখনই ব্যবহৃত হয় যখন
-   Firebase কনফিগ নেই। লগইন করা থাকলেই adapter তৈরি হয় — লগইন ছাড়া
+/* ---------- Firebase Auth (একমাত্র সিঙ্ক): ইমেইল + পাসওয়ার্ড ----------
+   Firebase-ই একমাত্র সিঙ্ক পদ্ধতি (v2.1.2-এ GitHub সিঙ্ক তুলে দেওয়া
+   হয়েছে)। লগইন করা থাকলেই adapter তৈরি হয় — লগইন ছাড়া
    সিঙ্ক বন্ধ থাকে, কিন্তু ডেটা এই ডিভাইসে ঠিকই চলতে থাকে। */
 function setupFirebaseAuth() {
   if (!FirebaseSync || !FirebaseSync.isConfigured()) return false;
@@ -543,7 +514,7 @@ async function viewSettings(v, top) {
       <div class="it"><span>${esc(t('sync.lastSynced'))}</span><b>${st.lastSyncAt ? new Date(st.lastSyncAt).toLocaleString() : esc(t('sync.never'))}</b></div>
     </div>
     <div class="row" style="margin-top:12px"><button class="btn pri sm" data-act="syncNow">🔄 ${esc(t('sync.syncNow'))}</button></div>
-    <p class="hint">${syncKind === 'github' ? esc(t('sync.cloudOnGithub')) : syncAdapter ? esc(t('sync.cloudOn')) : esc(t('sync.cloudHint'))}</p>
+    <p class="hint">${syncAdapter ? esc(t('sync.cloudOn')) : esc(t('sync.cloudHint'))}</p>
     <div class="sect">${esc(t('auth.title'))}</div>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('auth.desc'))}</p>
     ${authUser ? `<div class="list"><div class="it"><span>${esc(t('auth.loggedInAs'))}</span><b>${esc(authUser.email)}</b></div></div>
@@ -554,16 +525,6 @@ async function viewSettings(v, top) {
     </div>
     <div class="row" style="margin-top:10px"><button class="btn pri sm" data-act="authRegister">${esc(t('auth.register'))}</button><button class="btn sm" data-act="authLogin">${esc(t('auth.login'))}</button><button class="btn sm" data-act="authForgot">${esc(t('auth.forgot'))}</button></div>`}
     <div class="hint" id="authStatus" style="margin-top:8px">${authUser ? esc(t('auth.loggedIn')) : esc(t('auth.notLoggedIn'))}</div>
-    <div class="sect">${esc(t('gh.title'))}</div>
-    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('gh.desc'))}</p>
-    <div class="form">
-      <label>${esc(t('gh.owner'))}<input id="ghOwner" value="${esc((githubConfig || {}).owner || '')}" autocomplete="off"></label>
-      <label>${esc(t('gh.repo'))}<input id="ghRepo" value="${esc((githubConfig || {}).repo || '')}" autocomplete="off"></label>
-      <label class="full">${esc(t('gh.token'))}<input type="password" id="ghToken" value="${esc((githubConfig || {}).token || '')}" autocomplete="off"></label>
-    </div>
-    <p class="hint">${esc(t('gh.tokenHint'))}</p>
-    <div class="row" style="margin-top:10px"><button class="btn sm" data-act="testGithub">${esc(t('gh.test'))}</button><button class="btn pri sm" data-act="saveGithub">${esc(t('gh.save'))}</button></div>
-    <div class="hint" id="ghStatus" style="margin-top:8px">${esc(t('gh.howto'))}</div>
     <div class="form" style="margin-top:10px"><label class="full">${esc(t('set.deviceLabel'))}<input id="sDevice" value="${esc(s.deviceName || '')}" placeholder="e.g. My PC / আমার ফোন"></label></div>
     <div class="row" style="margin-top:10px"><span class="sp"></span><button class="btn sm" data-act="saveDeviceName">${esc(t('common.save'))}</button></div>
   </div>
@@ -769,27 +730,6 @@ const actions = {
   saveDeviceName: () => { db.settings.deviceName = $('#sDevice').value.trim(); commit(t('set.savedSettings')); },
   setLang: async d => { applyLanguage(d.lang); await Store.save(db); render(); },
   syncNow: () => trySync(true),
-  testGithub: async () => {
-    const cfg = { owner: $('#ghOwner').value.trim(), repo: $('#ghRepo').value.trim(), token: $('#ghToken').value.trim() };
-    const line = $('#ghStatus');
-    if (!GithubSync) { if (line) line.textContent = t('gh.testFail') + 'GitHub adapter missing.'; return; }
-    if (line) line.textContent = t('sync.trying');
-    const r = await GithubSync.testConnection(cfg);
-    if (line) line.textContent = (r.ok ? t('gh.testOk') : t('gh.testFail')) + r.message;
-    toast((r.ok ? t('gh.testOk') : t('gh.testFail')) + r.message, !r.ok);
-  },
-  saveGithub: async () => {
-    const cfg = { owner: $('#ghOwner').value.trim(), repo: $('#ghRepo').value.trim(), token: $('#ghToken').value.trim() };
-    if (!cfg.owner || !cfg.repo || !cfg.token) return toast(t('gh.needAll'), true);
-    try {
-      await saveGithubConfig(cfg);
-      setupGithubAdapter();
-      updateSyncPill();
-      toast(t('gh.saved'));
-      scheduleSync();
-      render();
-    } catch (e) { toast(t('gh.testFail') + e.message, true); }
-  },
   authRegister: async () => {
     if (!FirebaseSync || !FirebaseSync.isConfigured()) return toast(t('auth.notConfigured'), true);
     const email = $('#authEmail').value.trim(), pass = $('#authPass').value;
@@ -932,14 +872,10 @@ window.addEventListener('offline', () => updateSyncPill());
     db = C.ensure(null); Store.ensureSyncMeta(db); applyLanguage('bn');
     toast(t('msg.loadFailed') + e.message, true);
   }
-  // সিঙ্ক অ্যাডাপ্টার: Firebase Auth প্রথম (ব্যবহারকারীর পছন্দ), GitHub বিকল্প হিসেবে।
+  // সিঙ্ক অ্যাডাপ্টার: Firebase-ই একমাত্র সিঙ্ক পদ্ধতি।
   try {
-    await loadGithubConfig();
-    if (setupFirebaseAuth()) {
-      // লগইন হলেই adapter বসবে (onAuthChanged callback)।
-    } else if (setupGithubAdapter()) {
-      scheduleSync();
-    }
+    setupFirebaseAuth();
+    // লগইন হলেই adapter বসবে (onAuthChanged callback)।
   } catch (e) { /* সিঙ্ক ছাড়াই চলবে */ }
   render();
   // v2.1.2: boot watchdog (boot-diag.js) — অ্যাপ চালু হয়েছে জানাও, আর দেরিতে

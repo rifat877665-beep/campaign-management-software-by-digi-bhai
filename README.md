@@ -37,8 +37,7 @@ Running campaigns for many clients means many Pages, many payments and many doll
 
 ## Sync
 
-- **Recommended: Firebase login** (email + password). No setup needed — the shared Digi Bhai project is built into the app. Register once, log in everywhere.
-- **Optional alternative: GitHub sync** — your own private repo + per-device token. See `GITHUB-SYNC-SETUP.md`.
+- **Firebase login** (email + password) — the only sync method. No setup needed — the shared Digi Bhai project is built into the app. Register once, log in everywhere.
 - **Offline queue** — changes made offline sync when you are back online. Deletions propagate too.
 
 ## Download
@@ -56,7 +55,7 @@ Get the latest release (Windows installer, portable EXE, Windows zip, Android AP
 
 - Single shared codebase: Electron (Windows) + Capacitor (Android), `src/` is the app.
 - Calculation rules in `src/core.js` are copied verbatim from v1 and must never be rewritten.
-- Build docs: `ARCHITECTURE.md`, `SYNC-SETUP.md`, `BUILD-APK.md`, `GITHUB-SYNC-SETUP.md`, `CHANGELOG.md`.
+- Build docs: `ARCHITECTURE.md`, `SYNC-SETUP.md`, `BUILD-APK.md`, `CHANGELOG.md`.
 - Run from source: `npm install && npm start` (Windows app), `npm run android:build` (Android APK).
 
 ## License
