@@ -28,3 +28,8 @@ cmsdb_github_config
 
 # Backups contain real business data — never in the repo.
 *.itcb
+
+# Built binaries — never in the repo (deliverables live in the parent folder).
+*.exe
+*.apk
+*.zip

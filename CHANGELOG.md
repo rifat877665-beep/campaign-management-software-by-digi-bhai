@@ -54,7 +54,8 @@
   ব্যাকআপে বা লগে যায় না (main.js ও sync-github.js — দুই জায়গাতেই ছেঁটে
   ফেলা হয়; `test/github-sync.test.js` এটি যাচাই করে)।
 - **আসল NSIS ইনস্টলার** — `Campaign-Management-Software-by-Digi-Bhai-Setup-2.1.0.exe`
-  (wine দিয়ে Linux-এ বানানো)।
+  (Linux-এ নেটিভ makensis 3.09 দিয়ে বানানো; electron-builder-এর wine ধাপ
+  ব্যর্থ হয়েছিল — wine32 প্যাকেজ ইনস্টল করা যায়নি, দেখুন নিচে জানা সীমা)।
 - **Settings-এ সংরক্ষণ diagnostics + "Test save" বোতাম** — শেষ সংরক্ষণের
   ফলাফল (ঠিক আছে/ব্যর্থ + কারণ) Settings-এ লেখা থাকে; Test save একটি
   পরীক্ষার রেকর্ড লিখে ডিস্ক থেকে আবার পড়ে পাস/ফেল জানায়।
@@ -97,6 +98,14 @@
   fine-grained টোকেন (Contents read+write, শুধু ওই repo) নিজে বানাতে হবে।
 - **কোড-সাইনিং সার্টিফিকেট নেই** — প্রথমবার ইনস্টলের সময় Windows SmartScreen
   সতর্কবার্তা দেখাতে পারে (More info → Run anyway)।
+- **NSIS ইনস্টলার সম্পর্কে** — electron-builder-এর NSIS ধাপ Linux-এ wine
+  দিয়ে চলে; এই VM-এ wine32 ইনস্টল করা যায়নি (apt resolver ভেঙে যায়),
+  তাই electron-builder ব্যর্থ হয় (আংশিক ২৯১ KB ফাইল তৈরি হয়েছিল — সেটি
+  মুছে ফেলা হয়েছে)। আসল ইনস্টলারটি নেটিভ makensis 3.09 দিয়ে প্রজেক্টের
+  `installer/installer.nsi` থেকে বানানো হয়েছে ও যাচাই করা হয়েছে (PE32
+  Nullsoft Installer, ৮২,৯৫৫,১৫৩ বাইট)। VM রিস্টার্ট হলে apt-ইনস্টল করা
+  makensis/wine মুছে যেতে পারে — তখন apt cache-এর `.deb` থেকে আবার বের
+  করে (`dpkg-deb -x`) চালানো যায়।
 - APK debug-signed (Play Store সাইন নয়) — ফোনে "Install unknown apps"
   অনুমতি একবার দিতে হয়।
 - ভাষা, থিম, ডিভাইসের নাম ও GitHub টোকেন — প্রতি ডিভাইসে আলাদা থাকে, সিঙ্ক হয় না।
