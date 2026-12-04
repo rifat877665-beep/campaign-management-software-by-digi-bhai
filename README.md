@@ -1,10 +1,10 @@
-# Campaign Management Software by Digi Bhai — v2.1.0
+# Campaign Management Software by Digi Bhai — v2.1.1
 
 > **বাংলা প্রথম:** এই ডকুমেন্টটি বাংলায় লেখা; প্রয়োজনে ইংরেজি শব্দ ব্যবহার করা হয়েছে।
 > **English first line:** One app for campaign and ad-fund management — on Windows and on Android, from a single codebase.
 
 **অ্যাপ:** Campaign Management Software by Digi Bhai
-**সংস্করণ:** 2.1.0
+**সংস্করণ:** 2.1.1
 **অ্যাপ আইডি:** `com.digibhai.campaignmanager`
 **আগের নাম (v1.0.0):** ITC-CB Tracker
 
@@ -150,7 +150,7 @@ v1 ব্যবহার করে থাকলে, v2 প্রথমবার 
 ```
 main.js                    Electron-এর মূল প্রক্রিয়া (main process)
 preload.js                 Electron preload — window.api তৈরি করে
-package.json               স্ক্রিপ্ট, ভার্সন 2.1.0, Electron 33, Capacitor 6.2.4
+package.json               স্ক্রিপ্ট, ভার্সন 2.1.1, Electron 33, Capacitor 6.2.4
 capacitor.config.json      Capacitor সেটিংস (appId, webDir: src)
 .gitignore                 firebase-config.js সহ গোপন ফাইল বাদ দেয়
 src/
@@ -213,25 +213,42 @@ test/
 
 ## পরিকল্পনা (Roadmap — ভবিষ্যতের সংস্করণ, এখনো বানানো হয়নি)
 
-### v2.2 (পরিকল্পিত) — Google Drive ব্যাকআপ
+### v2.2 (পরিকল্পিত) — Google লগইন + Drive ব্যাকআপ + ইন-অ্যাপ আপডেট
+
+**Google লগইন (ইমেইল/পাসওয়ার্ডের পাশাপাশি, বদলে নয়)** — Google
+সাইন-ইন আসবে, তবে ইমেইল/পাসওয়ার্ড লগইন থাকবেই; ব্যবহারকারী যেকোনো
+একটি দিয়ে লগইন করতে পারবে। Google লগইন, Drive ব্যাকআপ ও ইন-অ্যাপ
+আপডেটার — তিনটিই একই Google OAuth সেটআপে চলে বলে একসঙ্গে v2.2-এ আসছে।
+
+**ইন-অ্যাপ আপডেটার (ডিজাইন — v2.1.1-এ বানানো হয়নি, v2.2-এ আসবে):**
+Settings-এ "আপডেট চেক করুন / নতুন সংস্করণ" বোতাম থাকবে; অ্যাপ GitHub
+Release থেকে সর্বশেষ সংস্করণের খবর নেবে, নতুন Setup.exe (PC) বা APK
+(Android) GitHub Releases থেকে ডাউনলোড করে একই জায়গায় ইনস্টল করবে —
+PC: একই ইনস্টল লোকেশন; Android: একই প্যাকেজ + বেশি versionCode, আনইনস্টল
+ছাড়াই — ব্যবহারকারীর ডেটা অপরিবর্তিত থাকবে। APK ডাউনলোড লিংক অ্যাপের
+ভেতরেও দেখানো হবে।
 
 Google লগইন + ব্যবহারকারীর নিজের Google Drive-এ (লুকানো `appDataFolder`)
 স্বয়ংক্রিয় ব্যাকআপ ও সেখান থেকে রিস্টোর — সফটওয়্যার মুছে গেলেও ডেটা ফিরে
 পাওয়া যাবে। Firebase সিঙ্ক থাকলেই লগইন করলে ডেটা ফিরে আসে; Drive ব্যাকআপ
 হবে দ্বিতীয় নিরাপত্তা-জাল।
 
-### v2.3 (পরিকল্পিত) — Meta অটোমেশন (সার্ভার ছাড়াই)
+### v2.3 (পরিকল্পিত) — Meta খরচ সিঙ্ক, হাইব্রিড মডেল (লোকাল MCP সার্ভার — optional, opt-in, off by default)
 
-Meta Marketing API (`ads_read`) দিয়ে অ্যাড অ্যাকাউন্ট যুক্ত করা (টোকেন
-এনক্রিপ্ট করে রাখা); Ads Manager-এর ক্যাম্পেইন পরের সিঙ্কেই CMS-এ এসে
-একবার ক্লায়েন্টের সঙ্গে মিলিয়ে দিলেই লিংকড থাকে; ব্যবহারকারীর ঠিক করা
-সময়ে প্রতিদিন Insights API থেকে খরচ/impressions/reach/clicks/leads আনা
-(নির্ধারিত টান Firebase scheduled function দিয়ে — ফ্রি টিয়ার, তবুও
-serverless) + Sync Now বোতাম; ফান্ড − খরচ = প্রতি ক্লায়েন্ট/ক্যাম্পেইন
-ব্যালান্স (ফান্ড ঢোকানোর সময় ডলার কেনার রেটসহ), $5 বাকি থাকলে সতর্ক;
-দৈনিক প্রতি-ক্লায়েন্ট রিপোর্ট মেসেজ নিজে থেকে তৈরি — প্রথমে এক-ট্যাপ
-WhatsApp পাঠানো, পরে WhatsApp Business API দিয়ে পুরো স্বয়ংক্রিয় পাঠানো।
-বিস্তারিত: [CHANGELOG.md](CHANGELOG.md)।
+অ্যাপের ভেতরে (Electron/PC) একটি লোকাল MCP সার্ভার চলবে, যার সঙ্গে শুধু
+ব্যবহারকারীর নিজের Muse যুক্ত হতে পারবে — অন্য কোনো AI এজেন্ট বা ওয়েবসাইট
+নয়, অ্যাপে কোনো Meta টোকেন রাখা হবে না। MCP সংযোগ ঐচ্ছিক (optional,
+opt-in, off by default): ডিফল্টে বন্ধ থাকবে, অ্যাপ MCP ছাড়াই পুরোপুরি
+চলবে; যার ইচ্ছা সে Settings-এর টগল দিয়ে চালু করবে, যার ইচ্ছা নেই সে
+করবে না। MCP টুল শুধু ক্লায়েন্ট/ব্যালান্স পড়া ও দৈনিক খরচ আপডেট করতে পারবে, আর প্রতিটি
+লেখা অডিট লগে রেকর্ড থাকবে। **ফান্ড ম্যানেজমেন্ট সবসময় হাতে (HARD RULE):**
+ডলার যোগ করা, রেট ও পার্সেন্টেজ সমন্বয় — শুধু অ্যাপের ভেতরে ম্যানুয়াল
+কন্ট্রোল দিয়ে; কখনো স্বয়ংক্রিয় নয়, কখনো MCP দিয়ে নয়। MCP শুধু দৈনিক
+খরচ আপডেট করবে। ধারা: Muse Ads Manager থেকে খরচ দেখে
+(read-only), ব্যবহারকারী বললে MCP দিয়ে অ্যাপে খরচ আপডেট করে; ব্যালান্স
+$5-এর নিচে নামলে তৈরি WhatsApp মেসেজ + এক-ট্যাপ wa.me লিংক দেবে
+(ব্যবহারকারী নিজে পাঠাবে; পুরো স্বয়ংক্রিয় পাঠানো পরের ধাপ)। হাতে লেখা
+সবসময় থাকবে। বিস্তারিত: [CHANGELOG.md](CHANGELOG.md)।
 
 ## আরও পড়ুন
 
@@ -239,4 +256,4 @@ WhatsApp পাঠানো, পরে WhatsApp Business API দিয়ে প
 - [SYNC-SETUP.md](SYNC-SETUP.md) — Firebase লগইন সিঙ্ক সেটআপ (প্রায় ১৫ মিনিট, ফ্রি, সুপারিশ করা)
 - [GITHUB-SYNC-SETUP.md](GITHUB-SYNC-SETUP.md) — GitHub সিঙ্ক সেটআপ (ঐচ্ছিক বিকল্প)
 - [BUILD-APK.md](BUILD-APK.md) — Android Studio দিয়ে APK বানানো
-- [CHANGELOG.md](CHANGELOG.md) — v1.0.0 → v2.1.0-তে কী বদলেছে
+- [CHANGELOG.md](CHANGELOG.md) — v1.0.0 → v2.1.1-তে কী বদলেছে

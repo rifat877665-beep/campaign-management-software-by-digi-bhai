@@ -15,6 +15,9 @@ const FirebaseSync = window.FirebaseSync;
 const t = (...a) => I18n.t(...a);
 const $ = (s, r = document) => r.querySelector(s);
 let db = null, meta = {}, view = 'dashboard';
+/* Margin privacy: profit figure is hidden by default on every load.
+   marginVisible is never persisted; it resets whenever the view changes. */
+let marginVisible = false, lastView = 'dashboard';
 let syncAdapter = null, syncing = false, lastSyncError = null;
 let githubConfig = null, syncKind = null, lastSave = null;
 let authUser = null;
@@ -230,24 +233,32 @@ function confirmBox(msg, okLabel) {
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#overlay').classList.contains('hidden')) closeModal(); });
 
-/* ---------- নেভিগেশন ---------- */
+/* ---------- নেভিগেশন (feature icons: src/assets/icons/svg/) ---------- */
 const NAV = [
-  ['dashboard', '📊', 'nav.dashboard'], ['customers', '👥', 'nav.customers'], ['tx', '📣', 'nav.tx'],
-  ['fund', '💵', 'nav.fund'], ['reports', '📈', 'nav.reports'], ['settings', '⚙️', 'nav.settings']
+  ['dashboard', 'analytics', 'nav.dashboard'], ['customers', 'audience', 'nav.customers'], ['tx', 'campaigns', 'nav.tx'],
+  ['fund', 'billing', 'nav.fund'], ['reports', 'reports', 'nav.reports'], ['settings', 'settings', 'nav.settings']
 ];
 function renderNav() {
-  const html = NAV.map(([k, i, tk]) => `<button class="${view === k ? 'on' : ''}" data-go="${k}"><span class="ic">${i}</span><span class="lbl">${esc(t(tk))}</span></button>`).join('');
+  const html = NAV.map(([k, i, tk]) => `<button class="${view === k ? 'on' : ''}" data-go="${k}"><span class="ic"><img class="nav-ic" src="assets/icons/svg/${i}.svg" alt=""></span><span class="lbl">${esc(t(tk))}</span></button>`).join('');
   $('#nav').innerHTML = html;
   const bn = $('#bottomNav'); if (bn) bn.innerHTML = html;
   $('#title').textContent = t(NAV.find(n => n[0] === view)[2]);
+}
+function renderLangSwitch() {
+  const ls = $('#langSwitch'); if (!ls) return;
+  const lang = I18n.getLanguage();
+  ls.innerHTML = `<button class="lang-btn ${lang === 'en' ? 'on' : ''}" data-lang="en">EN</button><button class="lang-btn ${lang === 'bn' ? 'on' : ''}" data-lang="bn">বাংলা</button>`;
 }
 function go(k) { view = k; render(); }
 document.addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b) go(b.dataset.go); });
 
 function render() {
   if (!db) return;
+  /* Leaving a page hides the margin again (privacy: clients must never see profit). */
+  if (view !== lastView) { marginVisible = false; lastView = view; }
   document.documentElement.dataset.theme = db.settings.theme || 'light';
   renderNav();
+  renderLangSwitch();
   const v = $('#view'), top = $('#topActions');
   const scroll = v.scrollTop;
   ({ dashboard: viewDashboard, customers: viewCustomers, tx: viewTx, fund: viewFund, reports: viewReports, settings: viewSettings })[view](v, top);
@@ -283,12 +294,12 @@ function viewDashboard(v, top) {
     <div class="card kpi"><small>${esc(t('dash.totalReceived'))}</small><b>${usd(all.dollars)}</b><div class="sub">${esc(t('dash.totalReceivedSub'))}</div></div>
     <div class="card kpi"><small>${esc(t('dash.totalUsed'))}</small><b>${usd(all.used)}</b><div class="sub">${esc(t('dash.totalUsedSub'))} ${usd(all.dollars - all.used)}</div></div>
     <div class="card kpi ${dueUsd > C.EPS ? 'bad' : 'ok'}"><small>${esc(t('dash.totalDue'))}</small><b>${usd(dueUsd)}</b><div class="sub">${dues.length} ${esc(t('dash.totalDueSub'))}</div></div>
-    <div class="card kpi ok"><small>${esc(t('dash.margin'))}</small><b>${bdt(all.margin)}</b><div class="sub">${esc(t('dash.marginSub'))} ${bdt(all.estProfit)}</div></div>
+    <div class="card kpi ok"><div class="kpi-head"><small>${esc(t('dash.margin'))}</small><button class="eye-btn" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈 ' + esc(t('dash.hideMargin')) : '👁️ ' + esc(t('dash.showMargin'))}</button></div><b class="${marginVisible ? '' : 'masked-val'}">${marginVisible ? bdt(all.margin) : '•••'}</b><div class="sub">${esc(t('dash.marginSub'))} ${marginVisible ? bdt(all.estProfit) : '•••'}</div></div>
   </div>
   <div class="grid two" style="margin-bottom:14px">
     <div class="card"><h3>${esc(t('dash.monthlyTitle'))}</h3>
-      <div class="bars">${m.map(x => `<div class="g"><div class="pair"><div class="bar a" title="${esc(t('dash.paid'))} ${bdt(x.paid)}" style="height:${Math.max(2, x.paid / mx * 150)}px"></div><div class="bar b" title="${esc(t('dash.profit'))} ${bdt(x.profit)}" style="height:${Math.max(2, Math.max(0, x.profit) / mx * 150)}px"></div></div><small>${x.key.slice(5)}/${x.key.slice(2, 4)}</small></div>`).join('')}</div>
-      <div class="legend"><span><i style="background:var(--brand)"></i>${esc(t('dash.paid'))}</span><span><i style="background:#34d399"></i>${esc(t('dash.profit'))}</span></div></div>
+      <div class="bars">${m.map(x => `<div class="g"><div class="pair"><div class="bar a" title="${esc(t('dash.paid'))} ${bdt(x.paid)}" style="height:${Math.max(2, x.paid / mx * 150)}px"></div>${marginVisible ? `<div class="bar b" title="${esc(t('dash.profit'))} ${bdt(x.profit)}" style="height:${Math.max(2, Math.max(0, x.profit) / mx * 150)}px"></div>` : ''}</div><small>${x.key.slice(5)}/${x.key.slice(2, 4)}</small></div>`).join('')}</div>
+      <div class="legend"><span><i style="background:var(--brand)"></i>${esc(t('dash.paid'))}</span>${marginVisible ? `<span><i style="background:#34d399"></i>${esc(t('dash.profit'))}</span>` : ''}</div></div>
     <div class="card"><h3>${esc(t('dash.statusTitle'))}</h3>${donut([{ l: t('dash.statusRunning'), v: st.Running, c: '#12a150' }, { l: t('dash.statusCompleted'), v: st.Completed, c: '#6d63ff' }, { l: t('dash.statusPending'), v: st.Pending, c: '#d98a00' }, { l: t('dash.statusDue'), v: st.Due, c: '#d92d20' }])}</div>
   </div>
   <div class="grid three" style="margin-bottom:14px">
@@ -520,7 +531,7 @@ async function viewSettings(v, top) {
   const s = db.settings;
   const st = Sync.getStatus(db, syncAdapter, syncing, lastSyncError);
   const lang = I18n.getLanguage();
-  v.innerHTML = `<div class="grid two" style="grid-template-columns:1fr 1fr">
+  v.innerHTML = `<div class="grid two eq">
   <div class="card"><h3>${esc(t('set.langTitle'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('set.langDesc'))}</p>
     <div class="row"><button class="btn ${lang === 'en' ? 'pri' : ''}" data-act="setLang" data-lang="en">English</button><button class="btn ${lang === 'bn' ? 'pri' : ''}" data-act="setLang" data-lang="bn">বাংলা</button></div>
@@ -563,7 +574,7 @@ async function viewSettings(v, top) {
     <p class="hint" style="margin-top:0">${t('set.autoDesc')}</p>
     <div class="row"><button class="btn sm" data-act="openBackups">${esc(t('set.autoFolder'))}</button></div>
     <div id="bl" class="list" style="margin-top:10px"><span class="muted">${esc(t('common.loading'))}</span></div></div></div>
-  <div class="grid two" style="margin-top:14px;grid-template-columns:1fr 1fr">
+  <div class="grid two eq" style="margin-top:14px">
   <div class="card"><h3>${esc(t('set.generalTitle'))}</h3>
     <div class="form"><label>${esc(t('dash.baseRate'))}<input type="number" step="any" id="sBase" value="${s.baseRate}"></label>
     <label>${esc(t('dash.baseMargin'))}<input type="number" step="any" id="sMargin" value="${s.marginPct}"></label>
@@ -579,10 +590,10 @@ async function viewSettings(v, top) {
     <label class="full">${esc(t('set.tplDue'))}<textarea id="tDue">${esc(s.templates.due)}</textarea></label>
     <label class="full">${esc(t('set.tplPaused'))}<textarea id="tPa">${esc(s.templates.paused)}</textarea></label></div>
     <div class="row" style="margin-top:10px"><button class="btn sm" data-act="resetTpl">${esc(t('set.resetTpl'))}</button><span class="sp"></span><button class="btn pri" data-act="saveSettings">${esc(t('common.save'))}</button></div></div>
-  <div class="grid two" style="margin-top:14px;grid-template-columns:1fr 1fr">
+  <div class="grid two eq" style="margin-top:14px">
     <div class="card"><h3>${esc(t('set.dataTitle'))}</h3><p class="muted" style="margin-top:0;line-height:1.8">${t('set.dataDesc')}<br><span style="font-size:12.5px;word-break:break-all">${esc(t('set.dataPath'))} ${esc(meta.dataPath || '')}</span></p>
     <div class="row"><button class="btn danger sm" data-act="resetAll">${esc(t('set.deleteAll'))}</button></div></div>
-    <div class="card"><h3>ℹ️ ${esc(t('app.name'))}</h3><p class="muted" style="margin-top:0;line-height:1.8">${esc(t('app.by'))}<br>${esc(t('app.version'))} 2.1.0<br>${esc(t('sync.device'))}: ${esc((db.syncMeta || {}).deviceId || '')}</p></div>
+    <div class="card"><h3>ℹ️ ${esc(t('app.name'))}</h3><div class="about-logo"><img src="assets/cas/CAS-Primary-Horizontal-1200x617.png" alt="CAS — Campaign Management Software by Digi Bhai"></div><p class="muted" style="margin-top:0;line-height:1.8">${esc(t('app.by'))}<br>${esc(t('app.version'))} 2.1.1<br>${esc(t('sync.device'))}: ${esc((db.syncMeta || {}).deviceId || '')}</p></div>
     <div class="card"><h3>${esc(t('diag.title'))}</h3><p class="muted" style="margin-top:0;line-height:1.8" id="diagLine">${esc(diagLineText())}</p>
     <div class="row"><button class="btn sm" data-act="testSave">${esc(t('diag.testSave'))}</button></div></div></div>`;
   if (isElectron()) {
@@ -720,6 +731,7 @@ async function doImport() {
 /* ---------- অ্যাকশন হ্যান্ডলার ---------- */
 const actions = {
   goTx: () => { view = 'tx'; render(); },
+  toggleMargin: () => { marginVisible = !marginVisible; render(); },
   newCust: () => custForm(null),
   editCust: d => custForm(custById(d.id)),
   profile: d => profile(d.id),
@@ -914,9 +926,8 @@ window.addEventListener('offline', () => updateSyncPill());
     if (!db.settings.language) db.settings.language = 'bn';
     applyLanguage(db.settings.language);
     if (!r.db) await Store.save(db);
-    // ভাষা সুইচারের প্রাথমিক অবস্থা
-    const ls = $('#langSwitch');
-    if (ls) ls.innerHTML = `<button class="lang-btn ${db.settings.language === 'en' ? 'on' : ''}" data-lang="en">EN</button><button class="lang-btn ${db.settings.language === 'bn' ? 'on' : ''}" data-lang="bn">বাংলা</button>`;
+    // ভাষা সুইচারের প্রাথমিক অবস্থা (render()-এও প্রতিবার আপডেট হয়)
+    renderLangSwitch();
   } catch (e) {
     db = C.ensure(null); Store.ensureSyncMeta(db); applyLanguage('bn');
     toast(t('msg.loadFailed') + e.message, true);
