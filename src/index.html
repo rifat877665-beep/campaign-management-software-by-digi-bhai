@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!--
+  Content-Security-Policy:
+  - Firebase (gstatic + googleapis) is only used when src/firebase-config.js exists.
+    Without config the app connects to no outside server.
+  - GitHub API (api.github.com) is only used when GitHub sync is configured
+    in Settings → Sync (private repo + per-device token).
+  - SheetJS CDN is loaded once, only for Excel import on phone/web (when online).
+-->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.github.com https://*.googleapis.com https://*.firebaseio.com https://firestore.googleapis.com wss://*.firebaseio.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Campaign Management Software by Digi Bhai</title>
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand"><img class="brand-logo" src="assets/logo.png" alt="Campaign Management Software by Digi Bhai logo"><div class="brand-text"><b>Campaign Management</b><small>Software by Digi Bhai</small></div></div>
+    <nav id="nav"></nav>
+    <div class="side-foot"><div id="saveState">● Saved</div><small id="verTxt">Version 2.1.0</small></div>
+  </aside>
+  <main>
+    <header class="topbar">
+      <h1 id="title"></h1>
+      <div class="topbar-right">
+        <button id="syncPill" class="sync-pill st-cloud-off" title="">☁️ Cloud off</button>
+        <div id="langSwitch" class="lang-switch"></div>
+        <div id="topActions"></div>
+      </div>
+    </header>
+    <section id="view"></section>
+  </main>
+  <nav id="bottomNav" class="bottom-nav" aria-label="Main navigation"></nav>
+</div>
+<div id="overlay" class="overlay hidden"></div>
+<div id="toast" class="toast hidden"></div>
+<script src="core.js"></script>
+<script src="i18n.js"></script>
+<script src="store.js"></script>
+<script src="sync.js"></script>
+<script src="sync-github.js"></script>
+<script src="sync-firebase.js"></script>
+<script src="firebase-config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

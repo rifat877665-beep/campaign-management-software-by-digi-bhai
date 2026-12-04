@@ -1,0 +1,11 @@
+const assert = require('assert'); const C = require('../src/core.js');
+const k = C.calcTx({ paid: 10000, rate: 136.5, marginPct: 23, used: 7.9 });
+assert.strictEqual(Math.round(k.marginCost), 2300);
+assert.ok(Math.abs(k.dollars - 56.41025641) < 1e-6);
+assert.ok(Math.abs(k.remaining - 48.51025641) < 1e-6);
+assert.strictEqual(C.calcTx({ paid: 1000, rate: 100, marginPct: 20, used: 50 }).status, 'Due');
+assert.strictEqual(C.waNumber('+880 1354-841537'), '8801354841537');
+assert.strictEqual(C.waNumber('01915802202'), '8801915802202');
+assert.strictEqual(C.waNumber('1915802202'), '8801915802202');
+assert.ok(Math.abs(C.customerRate({ baseRate: 136.5, marginPct: 23 }) - 177.2727) < 1e-3);
+console.log('core tests passed');
