@@ -11,7 +11,8 @@
 
   const STRINGS = {
     en: {
-      'app.name': 'Campaign Management Software',
+      'app.name': 'CM Software',
+      'app.full': 'Campaign Management Software by Digi Bhai',
       'app.by': 'by Digi Bhai',
       'app.version': 'Version',
       'app.saved': '● Saved',
@@ -367,7 +368,8 @@
       'status.New': 'New'
     },
     bn: {
-      'app.name': 'ক্যাম্পেইন ম্যানেজমেন্ট সফটওয়্যার',
+      'app.name': 'সিএম সফটওয়্যার',
+      'app.full': 'ক্যাম্পেইন ম্যানেজমেন্ট সফটওয়্যার — বাই ডিজি ভাই',
       'app.by': 'বাই ডিজি ভাই',
       'app.version': 'সংস্করণ',
       'app.saved': '● সংরক্ষিত',

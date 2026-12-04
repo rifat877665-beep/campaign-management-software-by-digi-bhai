@@ -12,7 +12,7 @@
   - SheetJS CDN is loaded once, only for Excel import on phone/web (when online).
 -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.github.com https://*.googleapis.com https://*.firebaseio.com https://firestore.googleapis.com wss://*.firebaseio.com; object-src 'none'; base-uri 'none'; form-action 'none'">
-<title>Campaign Management Software by Digi Bhai</title>
+<title>CM Software</title>
 <link rel="icon" href="assets/cas/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" sizes="32x32" href="assets/cas/favicon-32x32.png">
 <link rel="icon" type="image/png" sizes="64x64" href="assets/cas/favicon-64x64.png">
@@ -23,9 +23,9 @@
 <body>
 <div class="app">
   <aside class="sidebar">
-    <div class="brand"><img class="brand-logo" src="assets/logo.png" alt="Campaign Management Software by Digi Bhai logo"><div class="brand-text"><b>Campaign Management</b><small>Software by Digi Bhai</small></div></div>
+    <div class="brand"><img class="brand-logo" src="assets/logo.png" alt="CM Software logo"><div class="brand-text"><b>CM Software</b><small>Campaign Management Software by Digi Bhai</small></div></div>
     <nav id="nav"></nav>
-    <div class="side-foot"><div id="saveState">● Saved</div><small id="verTxt">Version 2.1.1</small></div>
+    <div class="side-foot"><div id="saveState">● Saved</div><small id="verTxt">Version 2.1.2</small></div>
   </aside>
   <main>
     <header class="topbar">
@@ -43,6 +43,7 @@
 <div id="overlay" class="overlay hidden"></div>
 <div id="toast" class="toast hidden"></div>
 <script src="core.js"></script>
+<script src="boot-diag.js"></script>
 <script src="i18n.js"></script>
 <script src="store.js"></script>
 <script src="sync.js"></script>

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CM Software — খুলছে না</title>
+<meta name="theme-color" content="#0B1F4E">
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#0B1F4E;color:#fff;font-family:sans-serif;padding:24px 18px;line-height:1.7}
+  h1{font-size:20px;margin:0 0 6px}
+  p.sub{color:#dbe4ff;margin:0 0 14px}
+  ol{padding-left:20px;margin:0 0 16px}
+  li{margin-bottom:8px}
+  button{background:#006CFF;color:#fff;border:0;border-radius:10px;padding:13px 24px;font-size:15px;font-weight:700;cursor:pointer;margin-bottom:6px}
+  button.ghost{background:transparent;border:1px solid #5b7bb8;color:#dbe4ff}
+  pre{background:rgba(0,0,0,.35);border-radius:10px;padding:12px;font-size:11.5px;white-space:pre-wrap;word-break:break-word}
+  h2{font-size:14px;color:#9fb4ff;margin:18px 0 6px}
+  .err{color:#ffb4ab;font-size:13px;word-break:break-word}
+  .ok{color:#9fe8b8;font-size:13px}
+</style>
+</head>
+<body>
+<h1>⚠️ অ্যাপটি খুলছে না / App failed to start</h1>
+<p class="sub">CM Software-এর মূল পাতাটি লোড হতে পারেনি (ফোনের WebView / লোকাল সার্ভার সমস্যা)। নিচের ধাপগুলো একে একে করে দেখুন — সাধারণত ১ নম্বর ধাপেই ঠিক হয়ে যায়।</p>
+<ol>
+  <li><b>অ্যাপের ডেটা মুছুন (শুধু হিস্ট্রি নয়):</b> ফোনের Settings → Apps → CM Software → Storage → <b>Clear storage</b> → অ্যাপটি আবার খুলুন।</li>
+  <li><b>Android System WebView আপডেট করুন:</b> Play Store-এ গিয়ে “Android System WebView” খুঁজে Update করুন, তারপর ফোন রিস্টার্ট করুন।</li>
+  <li>ফোন রিস্টার্ট করে আবার চেষ্টা করুন।</li>
+  <li>তাতেও না হলে APK-টি আনইনস্টল করে আবার ইনস্টল করুন। লগইন করলে আপনার ডেটা Firebase থেকে ফিরে আসবে।</li>
+</ol>
+<button id="retry">🔄 আবার চেষ্টা করুন / Retry</button>
+<button class="ghost" id="copy">📋 তথ্য কপি করুন</button>
+<h2>ডায়াগনস্টিক তথ্য (সাপোর্টকে পাঠালে সাহায্য হবে)</h2>
+<pre id="diag">তথ্য সংগ্রহ হচ্ছে…</pre>
+<p id="errline" class="ok">কোনো জাভাস্ক্রিপ্ট ত্রুটি ধরা পড়েনি।</p>
+<script>
+(function () {
+  var errs = [];
+  window.addEventListener('error', function (e) {
+    errs.push((e.message || 'error') + (e.filename ? ' @ ' + e.filename + ':' + (e.lineno || '?') : ''));
+    var el = document.getElementById('errline');
+    if (el) { el.className = 'err'; el.textContent = errs.slice(-3).join('\n'); }
+  });
+  var params = new URLSearchParams(location.search);
+  var info = 'URL: ' + location.href + '\nOnline: ' + (navigator.onLine ? 'yes' : 'no') +
+    '\nTime: ' + new Date().toISOString() +
+    '\nUA: ' + (navigator.userAgent || '') +
+    (params.get('code') ? '\nError code: ' + params.get('code') : '') +
+    (params.get('desc') ? '\nError: ' + params.get('desc') : '');
+  document.getElementById('diag').textContent = info;
+  document.getElementById('retry').addEventListener('click', function () {
+    if (location.protocol === 'file:') { location.href = 'http://localhost/'; }
+    else { location.href = 'index.html'; }
+  });
+  document.getElementById('copy').addEventListener('click', function () {
+    var t = document.getElementById('diag').textContent + '\n' + document.getElementById('errline').textContent;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(t).then(function () { alert('কপি হয়েছে'); }, function () { alert(t); });
+    } else { alert(t); }
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,262 +1,78 @@
-# Campaign Management Software by Digi Bhai — v2.1.1
+# CM Software — Campaign Management Software by Digi Bhai
 
-> **বাংলা প্রথম:** এই ডকুমেন্টটি বাংলায় লেখা; প্রয়োজনে ইংরেজি শব্দ ব্যবহার করা হয়েছে।
-> **English first line:** One app for campaign and ad-fund management — on Windows and on Android, from a single codebase.
+> **Free and open source** campaign & ad-fund manager for **Windows + Android** — one codebase, your data stays yours.
 
-**অ্যাপ:** Campaign Management Software by Digi Bhai
-**সংস্করণ:** 2.1.1
-**অ্যাপ আইডি:** `com.digibhai.campaignmanager`
-**আগের নাম (v1.0.0):** ITC-CB Tracker
-
-v1 ছিল শুধু Windows ডেস্কটপ অ্যাপ (Electron)। v2-তে একই কোডবেস থেকে Windows ডেস্কটপ **এবং** Android — দুটোতেই চলে। আপনার পুরোনো v1 ডেটা ও ব্যাকআপ v2-তে চলবে (নিচে “পুরোনো ডেটা” দেখুন)।
+**App name:** CM Software · **Full name:** Campaign Management Software by Digi Bhai · **App ID:** `com.digibhai.campaignmanager` · **Current version:** 2.1.2 · **Former name (v1.0.0):** ITC-CB Tracker
 
 ---
 
-## এই অ্যাপ দিয়ে কী করা যায়
+## What is this?
 
-- **কাস্টমার পরিচালনা** — কাস্টমার যোগ করা, খোঁজা, তথ্য রাখা।
-- **লেনদেন (Transactions)** — আয়-ব্যয়ের হিসাব রাখা।
-- **অ্যাড ফান্ড (Ad Fund)** — বিজ্ঞাপনের টাকার হিসাব।
-- **রিপোর্ট** — হিসাবের সারাংশ দেখা।
-- **WhatsApp মেসেজ** — কাস্টমারকে মেসেজ পাঠানোর ব্যবস্থা।
-- **Excel ইমপোর্ট** — Excel ফাইল থেকে ডেটা আনা।
-- **ব্যাকআপ (.itcb)** — `.itcb` ফাইলে ব্যাকআপ নেওয়া ও ফেরত আনা (Restore)।
+CM Software helps small agencies and freelancers who run Facebook ad campaigns for many clients keep the money side organised:
 
-v1-এর সব ফিচার v2-তেও আছে। হিসাবের নিয়ম (`src/core.js`) v1 থেকে হুবহু একই — বদলানো হয়নি।
+- **Customers** — add customers with their Page name and phone number, search and manage them.
+- **Campaigns & transactions** — record collections, spending and campaign status (Running / Completed / Pending / Due).
+- **Ad fund** — track how much money each client loaded, how much was used, and how much is left.
+- **Dollar rate & margin** — base dollar rate and margin percentage, with a per-customer rate. The customer rate applies only to new transactions; earlier ones keep their old rate.
+- **Reports** — monthly collection and estimated profit, campaign status overview.
+- **WhatsApp messages** — ready-made message templates; one tap opens WhatsApp with the message filled in.
+- **Excel import** — bring in old data from an Excel / Google Sheet file.
+- **Backup & restore** — `.itcb` backup files; old v1 (ITC-CB Tracker) data and backups still restore.
+- **English + Bangla** — switch language inside the app; Bangla is the default.
+- **Dark mode, modern UI** — navy / blue / violet theme from the Digi Bhai brand.
+- **Your margin stays private** — the "Your Margin" figure on the Dashboard is masked by default and only shows when you tap the eye button.
 
-### v2-তে যা নতুন
+## Why does it exist?
 
-| নতুন বিষয় | সংক্ষেপে |
-|---|---|
-| Android অ্যাপ | একই `src/` থেকে Capacitor দিয়ে Android অ্যাপ |
-| সিঙ্ক (Sync) | PC ও ফোনের মধ্যে ডেটা মেলানো (Firebase লগইন — সুপারিশ করা; GitHub ঐচ্ছিক বিকল্প) |
-| ভাষা | অ্যাপের ভেতরে EN \| বাংলা বদলানো যায়; ডিফল্ট বাংলা |
-| মোবাইল ডিজাইন | ছোট স্ক্রিনে মানানসই, 820px-এর নিচে নিচের নেভিগেশন বার |
-| আধুনিক চেহারা | লোগোর রং থেকে নেওয়া নতুন থিম, ডার্ক মোড সহ |
-| v1 ডেটা মাইগ্রেশন | v1-এর ডেটা প্রথমবার চালালে নিজে থেকে চলে আসে |
+Running campaigns for many clients means many Pages, many payments and many dollar purchases. Before this software, that was tracked in scattered sheets and chat messages. CM Software puts customers, funds, dollar rates and balances in one place, on the PC and on the phone, so the numbers are always at hand.
 
----
+## How it works
 
-## Windows-এ চালানো
+1. **Install** — download the Windows installer (`Setup-*.exe`) or the Android APK from [GitHub Releases](https://github.com/rifat877665-beep/campaign-management-software-by-digi-bhai/releases). On Android, allow "Install unknown apps" once for this file.
+2. **Register once** — on the PC, create one account (email + password).
+3. **Log in on the phone** — use the same account in the Android app. Your data syncs between PC and phone automatically when the internet is available.
+4. **Local-first** — your data is saved on your own device first and works offline. Sync copies it to your own private cloud space (Firebase, per-account) so the other device can pick it up.
 
-### যা লাগবে
+**Fund management is always manual, by design.** How many dollars you buy, and when the dollar rate or the percentage goes up or down, are your own business decisions — the app never changes fund, rate or percentage automatically. Only the daily spend figures can be entered automatically (a later version will offer this through a Muse-only connection; see the roadmap).
 
-- Windows PC
-- Node.js ইনস্টল করা থাকতে হবে (প্রথমবার সেটআপের জন্য)
+## Sync
 
-### ধাপ
+- **Recommended: Firebase login** (email + password). No setup needed — the shared Digi Bhai project is built into the app. Register once, log in everywhere.
+- **Optional alternative: GitHub sync** — your own private repo + per-device token. See `GITHUB-SYNC-SETUP.md`.
+- **Offline queue** — changes made offline sync when you are back online. Deletions propagate too.
 
-```bash
-npm install
-npm start
-```
+## Download
 
-- `npm install` — প্রথমবার একবার চালালেই হবে; প্রয়োজনীয় প্যাকেজ নামে।
-- `npm start` — Electron ডেস্কটপ অ্যাপ চালু করে।
+Get the latest release (Windows installer, portable EXE, Windows zip, Android APK, source code) here:
 
-### Windows ইনস্টলার বানানো
+**https://github.com/rifat877665-beep/campaign-management-software-by-digi-bhai/releases**
 
-```bash
-npm run dist
-```
+## Roadmap
 
-> ⚠️ **সত্য কথা:** ইনস্টলার বানাতে Windows লাগে। এই বিল্ডে কোনো Windows ইনস্টলার বানানো হয়নি — `npm run dist` Windows-এ চালাতে হবে। আরও দেখুন: [CHANGELOG.md](CHANGELOG.md)।
+- **v2.2** — Google sign-in (alongside email/password, not replacing it), Google Drive backup/restore (hidden `appDataFolder`), in-app updater from GitHub Releases.
+- **v2.3** — local MCP server inside the app that only your own Muse connects to (optional, off by default). Exactly three things: read per-client spend and remaining balance, input daily spend, and add a new customer when you ask. Fund management stays manual always. Balance below $5 → Muse flags it with a ready WhatsApp message (one-tap send).
 
----
+## For developers
 
-## ফোনে (Android) চালানো — সংক্ষেপে
+- Single shared codebase: Electron (Windows) + Capacitor (Android), `src/` is the app.
+- Calculation rules in `src/core.js` are copied verbatim from v1 and must never be rewritten.
+- Build docs: `ARCHITECTURE.md`, `SYNC-SETUP.md`, `BUILD-APK.md`, `GITHUB-SYNC-SETUP.md`, `CHANGELOG.md`.
+- Run from source: `npm install && npm start` (Windows app), `npm run android:build` (Android APK).
 
-ফোনে চালাতে APK বানাতে হয়। **এই ফোল্ডারে কোনো .apk ফাইল দেওয়া নেই** — APK বানাতে Android Studio লাগে (বিল্ড করা কম্পিউটারে Java/Android SDK ছিল না)।
+## License
 
-পুরো ধাপে ধাপে নির্দেশনা এখানে: **[BUILD-APK.md](BUILD-APK.md)**
-
-সংক্ষেপে:
-
-1. Windows-এ Android Studio + SDK ইনস্টল করুন।
-2. `android/` ফোল্ডারটি Android Studio-তে খুলুন।
-3. `npx cap sync android` চালান।
-4. **Build > Build APK(s)** থেকে APK বানান।
-5. ফোনে APK ইনস্টল করুন (Unknown sources অনুমতি দিতে হতে পারে)।
+This project is open source. The license file will be added when the repository goes public. Until then, the source is shared for review and contribution; the software is provided as-is, without warranty.
 
 ---
 
-## ভাষা বদলানো (EN | বাংলা)
+## সংক্ষেপে (বাংলা)
 
-- উপরের বার (topbar)-এ **EN | বাংলা** সুইচার আছে।
-- অথবা **Settings > Language** থেকে বদলান।
-- পছন্দ `settings.language`-এ সংরক্ষিত থাকে; ডিফল্ট ভাষা **বাংলা**।
-- **মনে রাখবেন:** আপনার লেখা ডেটা (কাস্টমারের নাম, পেজের নাম, নোট) কখনো অনুবাদ হয় না — শুধু অ্যাপের মেনু/বোতাম/লেখা বদলায়।
+**CM Software** (Campaign Management Software by Digi Bhai) — ছোট এজেন্সি ও ফ্রিল্যান্সারদের জন্য ফ্রি, ওপেন সোর্স ক্যাম্পেইন ও অ্যাড-ফান্ড ম্যানেজার; Windows ও Android — দুটোতেই চলে।
 
----
+**কী করা যায়:** কাস্টমার রাখা, ক্যাম্পেইন ও লেনদেনের হিসাব, অ্যাড ফান্ড, ডলার রেট ও মার্জিন, রিপোর্ট, WhatsApp মেসেজ টেমপ্লেট, Excel ইমপোর্ট, `.itcb` ব্যাকআপ/রিস্টোর, বাংলা/ইংরেজি, ডার্ক মোড। Dashboard-এ আপনার Margin ডিফল্টভাবে লুকানো থাকে।
 
-## সিঙ্ক (Sync) কীভাবে কাজ করে
+**কীভাবে চলে:** Windows-এ ইনস্টল করে একবার Register করুন, ফোনে একই অ্যাকাউন্টে Login করুন — ডেটা নিজে নিজে সিঙ্ক হবে। ডেটা প্রথমে আপনার ডিভাইসেই থাকে, অফলাইনেও চলে। **ফান্ড/রেট/পার্সেন্টেজ সবসময় ম্যানুয়াল** — এগুলো অ্যাপ কখনো নিজে বদলাবে না, এটা ডিজাইনের সিদ্ধান্ত।
 
-অ্যাপটি **local-first** — অর্থাৎ ডেটা প্রথমে আপনার ডিভাইসেই থাকে, ইন্টারনেট ছাড়াই পুরোপুরি চলে।
+**ডাউনলোড:** [GitHub Releases](https://github.com/rifat877665-beep/campaign-management-software-by-digi-bhai/releases) থেকে Windows installer / Portable / Android APK নিন।
 
-1. আপনি কিছু বদলালে তা প্রথমে আপনার ডিভাইসে সংরক্ষিত হয়।
-2. বদলটি একটি **outbox** (অপেক্ষমাণ তালিকা)-তে জমা হয়।
-3. ইন্টারনেট থাকলে **এবং** সিঙ্ক সেটআপ করা থাকলে (Firebase লগইন — সুপারিশ করা; অথবা GitHub), অ্যাপ push/pull করে — অর্থাৎ আপনার বদল ক্লাউডে পাঠায়, আর অন্য ডিভাইসের বদল নামিয়ে আনে। Firebase-এ অন্য ডিভাইসের বদল কয়েক সেকেন্ডের মধ্যে রিয়েলটাইমে চলে আসে।
-4. দুই ডিভাইসে একই রেকর্ড বদলালে, যেটি পরে বদলানো হয়েছে (`updatedAt` অনুযায়ী) সেটিই থাকে — একে বলে **last-write-wins**।
-5. ডিলিট করা রেকর্ড **tombstone** (মুছে ফেলার চিহ্ন) হিসেবে সিঙ্ক হয়, যাতে অন্য ডিভাইস থেকেও মুছে যায়।
-
-### স্ট্যাটাস পিল (Status pill)
-
-অ্যাপে সিঙ্কের অবস্থা দেখা যায়:
-
-| অবস্থা | অর্থ |
-|---|---|
-| `github-off` | GitHub সিঙ্ক সেটআপ করা হয়নি — ক্লাউড সিঙ্ক বন্ধ |
-| `cloud-off` | Firebase সেটআপ করা হয়নি, অথবা Firebase সেটআপ আছে কিন্তু লগইন করা হয়নি (পিলে 🔑 লগইন প্রয়োজন দেখায়) |
-| `offline` | ইন্টারনেট নেই |
-| `synced` | সব মিলে গেছে |
-| `syncing` | এখন সিঙ্ক চলছে |
-| `pending-N` | Nটি বদল সিঙ্কের অপেক্ষায় আছে |
-| `error` | সিঙ্কে সমস্যা হয়েছে |
-
-### সিঙ্কের সৎ সীমা (honest limits)
-
-- **সিঙ্ক সেটআপ করা হয়নি।** সিঙ্ক চালাতে আপনাকে নিজে প্রায় ১৫ মিনিটের ফ্রি সেটআপ করতে হবে — সুপারিশ করা পদ্ধতি: Firebase লগইন সিঙ্ক, দেখুন [SYNC-SETUP.md](SYNC-SETUP.md) (ফ্রি Firebase প্রজেক্ট + অ্যাপে ইমেইল/পাসওয়ার্ডে রেজিস্টার ও লগইন)। ঐচ্ছিক বিকল্প: GitHub সিঙ্ক, দেখুন [GITHUB-SYNC-SETUP.md](GITHUB-SYNC-SETUP.md) (প্রাইভেট repo + টোকেন)।
-- সিঙ্ক সেটআপ না থাকলে অ্যাপ `github-off` (GitHub পথে) বা 🔑 লগইন প্রয়োজন (Firebase পথে) দেখাবে — এটাই সঠিক আচরণ, কোনো ভুল নয়।
-- সিঙ্ক ছাড়াও PC ও ফোনের মধ্যে ডেটা নেওয়া যায়: `.itcb` **Export/Import** দিয়ে (নিচে দেখুন)।
-- ভাষা (language) ও থিম (theme) সেটিংস **প্রতি ডিভাইসে আলাদা** থাকে — এগুলো সিঙ্ক হয় না। GitHub টোকেনও প্রতি ডিভাইসে আলাদা থাকে — কখনো সিঙ্ক হয় না।
-- বিস্তারিত: [ARCHITECTURE.md](ARCHITECTURE.md) ও [SYNC-SETUP.md](SYNC-SETUP.md)।
-
----
-
-## ব্যাকআপ ও পুরোনো ডেটা
-
-### Windows-এ ডেটা কোথায় থাকে
-
-- মূল ডেটা: `%APPDATA%\Campaign Management Software by Digi Bhai\data.json`
-- অটো-ব্যাকআপ: `Documents\Campaign Management Software by Digi Bhai Backups`
-
-### v1 থেকে মাইগ্রেশন
-
-v1 ব্যবহার করে থাকলে, v2 প্রথমবার চালালে v1-এর ডেটা নিজে থেকে চলে আসে:
-
-- পুরোনো জায়গা: `%APPDATA%\ITC-CB Tracker`
-- মাইগ্রেশন একবারই হয়; আপনার v1 ডেটা মুছে ফেলা হয় না।
-
-### .itcb ব্যাকআপ
-
-- ডেটার গঠন (shape) v1-এর মতোই (`settings` / `customers` / `tx` / `fund`) — শুধু `db.syncMeta` যোগ হয়েছে।
-- তাই পুরোনো `.itcb` ব্যাকআপ ও পুরোনো `data.json` এখনো Restore করা যায়।
-- Restore দুই ধরনের অ্যাপ আইডিই মানে: নতুন `"CMS-DB"` এবং v1-এর `"ITC-CB"`।
-
----
-
-## ফোল্ডার পরিচিতি (আরেকজন AI / ডেভেলপারের জন্য)
-
-```
-main.js                    Electron-এর মূল প্রক্রিয়া (main process)
-preload.js                 Electron preload — window.api তৈরি করে
-package.json               স্ক্রিপ্ট, ভার্সন 2.1.1, Electron 33, Capacitor 6.2.4
-capacitor.config.json      Capacitor সেটিংস (appId, webDir: src)
-.gitignore                 firebase-config.js সহ গোপন ফাইল বাদ দেয়
-src/
-  core.js                  হিসাবের নিয়ম — v1 থেকে হুবহু; গণিত কখনো বদলাবেন না
-  i18n.js                  EN + BN শব্দকোষ, 352টি কী
-  store.js                 ডেটা সংরক্ষণ (Electron-এ window.api, না হলে localStorage)
-  sync.js                  লোকাল-ফার্স্ট সিঙ্ক ইঞ্জিন (outbox, last-write-wins, tombstone)
-  sync-github.js           GitHub অ্যাডাপ্টার — প্রাইভেট repo + প্রতি-ডিভাইস টোকেন (ঐচ্ছিক বিকল্প)
-  sync-firebase.js         Firebase Auth (Email/Password) + Firestore অ্যাডাপ্টার — শুধু firebase-config.js থাকলে চলে (সুপারিশ করা)
-  firebase-config.example.js  নমুনা কনফিগ — আসল কী এখানে কখনো লিখবেন না
-  app.js                   সব UI
-  index.html               মূল পেজ
-  styles.css               আধুনিক থিম (নেভি/নীল/ভায়োলেট গ্রেডিয়েন্ট, ডার্ক মোড)
-  assets/logo.png          আপনার দেওয়া লোগো — অপরিবর্তিত
-  xlsxReader.js            Excel পড়ার কোড
-build/
-  icon.png                 512×512 আইকন (লোগো থেকে বানানো)
-  icon.ico                 Windows আইকন
-android/                   আসল Capacitor Android প্রজেক্ট (npx cap add android দিয়ে বানানো)
-installer/
-  installer.nsi            NSIS ইনস্টলার স্ক্রিপ্ট (নতুন ব্র্যান্ড)
-test/
-  core.test.js  i18n.test.js  sync.test.js  github-sync.test.js  firebase-auth.test.js
-```
-
-বিস্তারিত স্থাপত্য: [ARCHITECTURE.md](ARCHITECTURE.md)।
-
----
-
-## কমান্ডের তালিকা
-
-| কমান্ড | কাজ |
-|---|---|
-| `npm install` | প্যাকেজ ইনস্টল (প্রথমবার) |
-| `npm start` | Electron ডেস্কটপ অ্যাপ চালু |
-| `npm test` | পাঁচটি টেস্ট ফাইল চালায় — সব পাস করে |
-| `npm run dist` | Windows ইনস্টলার বানায় (Windows লাগে) |
-| `npx cap sync android` | `src/`-এর নতুন কোড Android প্রজেক্টে কপি করে |
-| `npx cap open android` | Android Studio-তে `android/` খোলে |
-| `npm run android:build` | Sync + Android ডিবাগ বিল্ড (Gradle) চালায় |
-
----
-
-## গোপনীয়তা ও নিরাপত্তা
-
-- কোনো ট্র্যাকিং/অ্যানালিটিক্স নেই।
-- রিপোতে কোনো গোপন কী (secret) নেই।
-- আসল Firebase কনফিগ `src/firebase-config.js`-এ থাকে — ফাইলটি `.gitignore`-এ আছে, তাই গিটে যায় না। শুধু `src/firebase-config.example.js` (নমুনা) রিপোতে থাকে। Firebase-এর `apiKey` ইচ্ছে করেই প্রকাশ্য — আসল সুরক্ষা লগইন (Auth) + Firestore Rules-এ, কী লুকিয়ে রাখায় নয়। GitHub টোকেনও একইভাবে গিটে যায় না — সেটি প্রতি ডিভাইসের আলাদা ফাইলে থাকে (`userData/github-config.json`, বা ফোনে আলাদা localStorage key)।
-
----
-
-## সীমাবদ্ধতা — সংক্ষেপে (আবার, স্পষ্ট করে)
-
-1. **কোনো .apk দেওয়া নেই** — Android Studio-তে বানাতে হবে।
-2. **কোনো Windows ইনস্টলার বানানো হয়নি** — `npm run dist` Windows-এ চালাতে হবে।
-3. **সিঙ্ক সেটআপ করা হয়নি** — প্রায় ১৫ মিনিটের ফ্রি সেটআপ আপনাকেই করতে হবে ([SYNC-SETUP.md](SYNC-SETUP.md) — Firebase লগইন সিঙ্ক, সুপারিশ করা)।
-4. **কোড-সাইনিং সার্টিফিকেট নেই** — তাই প্রথমবার ইনস্টলের সময় Windows SmartScreen সতর্কবার্তা দেখাতে পারে।
-
----
-
-## পরিকল্পনা (Roadmap — ভবিষ্যতের সংস্করণ, এখনো বানানো হয়নি)
-
-### v2.2 (পরিকল্পিত) — Google লগইন + Drive ব্যাকআপ + ইন-অ্যাপ আপডেট
-
-**Google লগইন (ইমেইল/পাসওয়ার্ডের পাশাপাশি, বদলে নয়)** — Google
-সাইন-ইন আসবে, তবে ইমেইল/পাসওয়ার্ড লগইন থাকবেই; ব্যবহারকারী যেকোনো
-একটি দিয়ে লগইন করতে পারবে। Google লগইন, Drive ব্যাকআপ ও ইন-অ্যাপ
-আপডেটার — তিনটিই একই Google OAuth সেটআপে চলে বলে একসঙ্গে v2.2-এ আসছে।
-
-**ইন-অ্যাপ আপডেটার (ডিজাইন — v2.1.1-এ বানানো হয়নি, v2.2-এ আসবে):**
-Settings-এ "আপডেট চেক করুন / নতুন সংস্করণ" বোতাম থাকবে; অ্যাপ GitHub
-Release থেকে সর্বশেষ সংস্করণের খবর নেবে, নতুন Setup.exe (PC) বা APK
-(Android) GitHub Releases থেকে ডাউনলোড করে একই জায়গায় ইনস্টল করবে —
-PC: একই ইনস্টল লোকেশন; Android: একই প্যাকেজ + বেশি versionCode, আনইনস্টল
-ছাড়াই — ব্যবহারকারীর ডেটা অপরিবর্তিত থাকবে। APK ডাউনলোড লিংক অ্যাপের
-ভেতরেও দেখানো হবে।
-
-Google লগইন + ব্যবহারকারীর নিজের Google Drive-এ (লুকানো `appDataFolder`)
-স্বয়ংক্রিয় ব্যাকআপ ও সেখান থেকে রিস্টোর — সফটওয়্যার মুছে গেলেও ডেটা ফিরে
-পাওয়া যাবে। Firebase সিঙ্ক থাকলেই লগইন করলে ডেটা ফিরে আসে; Drive ব্যাকআপ
-হবে দ্বিতীয় নিরাপত্তা-জাল।
-
-### v2.3 (পরিকল্পিত) — Meta খরচ সিঙ্ক, হাইব্রিড মডেল (লোকাল MCP সার্ভার — optional, opt-in, off by default)
-
-অ্যাপের ভেতরে (Electron/PC) একটি লোকাল MCP সার্ভার চলবে, যার সঙ্গে শুধু
-ব্যবহারকারীর নিজের Muse যুক্ত হতে পারবে — অন্য কোনো AI এজেন্ট বা ওয়েবসাইট
-নয়, অ্যাপে কোনো Meta টোকেন রাখা হবে না। MCP সংযোগ ঐচ্ছিক (optional,
-opt-in, off by default): ডিফল্টে বন্ধ থাকবে, অ্যাপ MCP ছাড়াই পুরোপুরি
-চলবে; যার ইচ্ছা সে Settings-এর টগল দিয়ে চালু করবে, যার ইচ্ছা নেই সে
-করবে না। MCP-এর কাজ ঠিক তিনটি — (১) প্রতি-ক্লায়েন্ট খরচ ও বাকি ব্যালান্স
-পড়া/ট্র্যাক করা, (২) দৈনিক খরচের হিসাব দেওয়া, (৩) ব্যবহারকারী বললে
-নতুন কাস্টমার যোগ করা (নাম, পেজের নাম, ফোন নম্বর, ঠিক যেমন বলা হয়);
-ফান্ড/রেট/পার্সেন্টেজের কোনো টুল নেই, অন্য কোনো লেখা বা ডিলিট নেই — আর প্রতিটি
-লেখা অডিট লগে রেকর্ড থাকবে। **ফান্ড ম্যানেজমেন্ট সবসময় হাতে (HARD RULE):**
-ডলার যোগ করা, রেট ও পার্সেন্টেজ সমন্বয় — শুধু অ্যাপের ভেতরে ম্যানুয়াল
-কন্ট্রোল দিয়ে; কখনো স্বয়ংক্রিয় নয়, কখনো MCP দিয়ে নয়। MCP শুধু দৈনিক
-খরচ আপডেট করবে। ধারা: Muse Ads Manager থেকে খরচ দেখে
-(read-only), ব্যবহারকারী বললে MCP দিয়ে অ্যাপে খরচ আপডেট করে; ব্যালান্স
-$5-এর নিচে নামলে তৈরি WhatsApp মেসেজ + এক-ট্যাপ wa.me লিংক দেবে
-(ব্যবহারকারী নিজে পাঠাবে; পুরো স্বয়ংক্রিয় পাঠানো পরের ধাপ)। হাতে লেখা
-সবসময় থাকবে। বিস্তারিত: [CHANGELOG.md](CHANGELOG.md)।
-
-## আরও পড়ুন
-
-- [ARCHITECTURE.md](ARCHITECTURE.md) — কোডের গঠন, ডেটা মডেল, নতুন ফিচার যোগ করার নিয়ম
-- [SYNC-SETUP.md](SYNC-SETUP.md) — Firebase লগইন সিঙ্ক সেটআপ (প্রায় ১৫ মিনিট, ফ্রি, সুপারিশ করা)
-- [GITHUB-SYNC-SETUP.md](GITHUB-SYNC-SETUP.md) — GitHub সিঙ্ক সেটআপ (ঐচ্ছিক বিকল্প)
-- [BUILD-APK.md](BUILD-APK.md) — Android Studio দিয়ে APK বানানো
-- [CHANGELOG.md](CHANGELOG.md) — v1.0.0 → v2.1.1-তে কী বদলেছে
+**পরের ধাপ:** v2.2-তে Google লগইন + Drive ব্যাকআপ + ইন-অ্যাপ আপডেটার; v2.3-তে Muse-এর সাথে (শুধু Muse) MCP কানেকশন — খরচের হিসাব দেখা ও বসানো, নতুন কাস্টমার যোগ করা।

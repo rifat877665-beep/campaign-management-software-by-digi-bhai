@@ -13,6 +13,10 @@ const crypto = require('crypto');
 const { readLegacy } = require('./src/xlsxReader');
 
 const APP_NAME = 'Campaign Management Software by Digi Bhai';
+// v2.1.2: user-facing display name. APP_NAME must NOT change — it is the
+// Windows data folder name (userData) and backup folder name; renaming it
+// would orphan the user's existing data.
+const DISPLAY_NAME = 'CM Software';
 const APP_ID = 'CMS-DB';
 const LEGACY_APP_ID = 'ITC-CB'; // v1 ব্যাকআপ রিস্টোরের জন্য গৃহীত হয়
 const LEGACY_USERDATA = 'ITC-CB Tracker';
@@ -196,7 +200,7 @@ ipcMain.handle('wa:open', (_e, url) => {
 function createWindow() {
   win = new BrowserWindow({
     width: 1360, height: 860, minWidth: 1100, minHeight: 680,
-    backgroundColor: '#eef1fb', title: APP_NAME, show: false,
+    backgroundColor: '#eef1fb', title: DISPLAY_NAME, show: false,
     icon: path.join(__dirname, 'build', 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

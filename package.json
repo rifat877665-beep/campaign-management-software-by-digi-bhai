@@ -70,12 +70,12 @@
   "scripts": {
     "android:build": "npx cap sync android && cd android && ./gradlew assembleDebug",
     "cap:add:android": "npx cap add android",
-    "cap:init": "npx cap init \"Campaign Management Software by Digi Bhai\" com.digibhai.campaignmanager --web-dir=src",
+    "cap:init": "npx cap init \"CM Software\" com.digibhai.campaignmanager --web-dir=src",
     "cap:open:android": "npx cap open android",
     "cap:sync": "npx cap sync android",
     "dist": "electron-builder --win nsis portable --x64",
     "start": "electron .",
     "test": "node test/core.test.js && node test/i18n.test.js && node test/sync.test.js && node test/github-sync.test.js && node test/firebase-auth.test.js"
   },
-  "version": "2.1.1"
+  "version": "2.1.2"
 }

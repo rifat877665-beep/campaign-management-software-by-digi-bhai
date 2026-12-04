@@ -4,7 +4,94 @@
 
 ---
 
-## v2.1.1 — বর্তমান সংস্করণ (5 Dec 2026)
+## v2.1.2 — বর্তমান সংস্করণ (5 Dec 2026)
+
+**আগের সংস্করণ:** v2.1.1। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **নতুন ডিসপ্লে নাম:** CM Software (আগে পুরো নাম দেখাত)।
+
+### কেন v2.1.2 — ব্যবহারকারীর তিনটি ফিডব্যাক
+
+1. **সাইডবারের আইকন পড়া যাচ্ছিল না** — উজ্জ্বল gradient-এর ওপর রঙিন আইকন
+   মিশে যাচ্ছিল। আইকনের রং বদলানো হয়নি (ব্যবহারকারী রং পছন্দ করেছেন);
+   বদলে প্রতিটি আইকনের পেছনে গাঢ় কাচের চিপ (৩৬px, অর্ধ-স্বচ্ছ গাঢ় নেভি,
+   হালকা বর্ডার) বসানো হয়েছে, আর সাইডবারের gradient এক ধাপ গাঢ় করা হয়েছে।
+2. **অ্যাপের নাম বদলানো হয়েছে: CM Software** — "Campaign Management
+   Software by Digi Bhai" নামটা ফোনের লঞ্চারে অনেক বড় লাগত; আর CMS লিখলে
+   Content Management System-এর সঙ্গে গুলিয়ে যায়, তাই **CM Software**।
+   পুরো নাম ছোট সাবটাইটেল/ট্যাগলাইন হিসেবে আছে (হেডার + Settings → About)।
+   Windows-এর ডেটা ফোল্ডারের নাম বদলানো হয়নি, তাই পুরনো ডেটা আগের জায়গাতেই
+   থাকবে।
+3. **Android APK খুলছিল না (v2.1.1)** — ফোনে ইনস্টল হলেও অ্যাপ খুলত না;
+   দেখাত "Failed to start server" ধরনের ত্রুটি। ওই লেখা অ্যাপের কোডে,
+   Capacitor-এ বা APK-তে কোথাও নেই — এটি ফোনের System WebView / লোকাল
+   সার্ভার স্তরের ত্রুটির পাতা। সবচেয়ে সম্ভাব্য কারণ: ফোনের WebView-এর
+   ডেটা নষ্ট/পুরনো হওয়া, বা `https://localhost` ভার্চুয়াল সার্ভার ওই
+   ফোনের WebView-এ লোড হতে না পারা। ঠিক করা হয়েছে চার স্তরে:
+   (ক) লোকাল সার্ভারের স্কিম `https` থেকে `http`-তে বদলানো হয়েছে
+   (TLS আর জড়িত নয় — Capacitor-এর পরিচিত ফলব্যাক); (খ) মূল পাতা লোড
+   না হলে Capacitor-এর `errorPath` এখন `error.html` ডায়াগনস্টিক পাতা
+   দেখায়; (গ) অ্যাপ ১০ সেকেন্ডে চালু না হলে `boot-diag.js` ওয়াচডগ
+   বাংলায় ডায়াগনস্টিক ওভারলে দেখায় (ডিভাইসের তথ্যসহ); (ঘ) MainActivity-তে
+   নেটিভ ফলব্যাক — লোড ত্রুটির ৪ সেকেন্ড পরেও পাতা না খুললে APK-র ভেতর
+   থেকেই `file:///android_asset/public/error.html` খোলে (লোকাল সার্ভার
+   ছাড়াই চলে)। আর কখনো ফাঁকা/মরা স্ক্রিন নয় — সবসময় কারণ ও করণীয় দেখাবে।
+   **সতর্কতা:** স্কিম বদলের কারণে ফোনের পুরনো লোকাল ডেটা
+   (`https://localhost` origin) নতুন origin-এ দেখা যাবে না; লগইন করলে
+   Firebase থেকে ডেটা ফিরে আসবে (আর `.itcb` ব্যাকআপ তো আছেই)।
+
+### আরও বদল
+
+- **ন্যূনতম Android সংস্করণ এখন Android 10 (API 29)** — নিরাপত্তার জন্য
+  (আগে API 22 ছিল)। Android 10-এর নিচে অ্যাপ ইনস্টল/চলবে না। targetSdk 34-ই
+  আছে।
+- **GitHub Release চালু হয়েছে** — v2.1.2 থেকে প্রতিটি সংস্করণ
+  [Releases](https://github.com/rifat877665-beep/campaign-management-software-by-digi-bhai/releases)-এ
+  পাওয়া যাবে (Setup.exe, APK, Portable, Windows zip, সোর্স zip)।
+- **নতুন ওপেন-সোর্স README.md** — রিপো রুটে ইংরেজি মূল লেখা + সংক্ষিপ্ত
+  বাংলা সারাংশ: অ্যাপটি কী, কেন, কীভাবে চলে, ফিচার, ডাউনলোড, রোডম্যাপ।
+- **সাইনিং সতর্কতা:** আগের ডিবাগ keystore এই VM-এ আর নেই (আগের
+  বিল্ড `/root/.android/debug.keystore` ব্যবহার করেছিল, যা VM বদলে মুছে
+  গেছে)। v2.1.2 APK নতুন keystore
+  (`~/workspace/.build-tools/debug.keystore`, ভবিষ্যতের বিল্ডেও এটাই
+  ব্যবহার করতে হবে) দিয়ে সাইন করা — তাই **পুরনো অ্যাপ আনইনস্টল করে
+  তারপর v2.1.2 ইনস্টল করতে হবে** (আপডেট হিসেবে বসবে না)। লগইন করলে ডেটা
+  Firebase থেকে ফিরে আসবে।
+
+### বদলানো হয়েছে (Changed)
+
+- `capacitor.config.json` — `appName` "CM Software"; `server` এখন
+  `{"androidScheme":"http","cleartext":true,"errorPath":"error.html"}`।
+- `android/variables.gradle` — `minSdkVersion` 22 → 29।
+- `android/app/src/main/res/values/strings.xml` — `app_name` ও
+  `title_activity_main` "CM Software"।
+- `android/app/src/main/AndroidManifest.xml` —
+  `android:usesCleartextTraffic="true"` যোগ।
+- `android/.../MainActivity.java` — WebViewListener ফলব্যাক (ওপরে দেখুন)।
+- `src/index.html` — `<title>` ও ব্র্যান্ড "CM Software", সাবটাইটেলে পুরো
+  নাম; `boot-diag.js` স্ক্রিপ্ট যোগ; সংস্করণ 2.1.2।
+- `src/i18n.js` — `app.name` "CM Software" / "সিএম সফটওয়্যার"; নতুন
+  `app.full` (পুরো নাম, EN+BN)।
+- `src/app.js` — Settings → About কার্ডে "CM Software" + পুরো নাম;
+  সংস্করণ 2.1.2; `window.__CMSDB_READY__` ফ্ল্যাগ (boot watchdog-এর জন্য)।
+- `main.js` — উইন্ডো টাইটেল "CM Software"; ডেটা ফোল্ডারের নাম আগেরটাই
+  (`APP_NAME` আলাদা রাখা হয়েছে)।
+- `package.json` — সংস্করণ 2.1.2; `cap:init` নাম "CM Software"।
+- `android/app/build.gradle` — versionCode 5, versionName 2.1.2।
+- `installer/installer.nsi` — APPVER 2.1.2 (APPNAME/EXE আগেরটাই, তাই
+  ইনস্টল ফোল্ডার ও ডেটা ফোল্ডার বদলাবে না)।
+- নতুন ফাইল: `src/error.html` (ডায়াগনস্টিক পাতা), `src/boot-diag.js`
+  (স্টার্টআপ ওয়াচডগ)।
+- README.md — নতুন ওপেন-সোর্স README (ইংরেজি + বাংলা সারাংশ)।
+- পরীক্ষা: `npm test` ৫/৫ পাস (i18n ৩৫৫টি key); আসল Electron অ্যাপ
+  headless QA (xvfb + CDP) — টাইটেল/ব্র্যান্ড "CM Software", আইকন চিপ
+  ৩৬px গাঢ় ব্যাকগ্রাউন্ড, সংস্করণ 2.1.2, Margin ডিফল্টভাবে লুকানো,
+  eye বাটনে দেখা/লুকানো কাজ করে, লগইন স্ক্রিন আছে, ডেস্কটপ ১২৮০px ও
+  ফোন ৩৯০px স্ক্রিনশট যাচাই করা হয়েছে। APK: `aapt2 dump badging` —
+  package `com.digibhai.campaignmanager`, versionCode 5, versionName
+  2.1.2, sdkVersion 29, targetSdk 34, label "CM Software"; apksigner
+  verify পাস। লাইভ লগইন/সিঙ্ক যাচাই হয়নি (ব্যবহারকারীকে PC-তে Register
+  ও ফোনে Login করে দেখতে হবে)।
+
+## v2.1.1 — (5 Dec 2026)
 
 **আগের সংস্করণ:** v2.1.0। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)।
 

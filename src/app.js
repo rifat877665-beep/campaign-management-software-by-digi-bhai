@@ -593,7 +593,7 @@ async function viewSettings(v, top) {
   <div class="grid two eq" style="margin-top:14px">
     <div class="card"><h3>${esc(t('set.dataTitle'))}</h3><p class="muted" style="margin-top:0;line-height:1.8">${t('set.dataDesc')}<br><span style="font-size:12.5px;word-break:break-all">${esc(t('set.dataPath'))} ${esc(meta.dataPath || '')}</span></p>
     <div class="row"><button class="btn danger sm" data-act="resetAll">${esc(t('set.deleteAll'))}</button></div></div>
-    <div class="card"><h3>ℹ️ ${esc(t('app.name'))}</h3><div class="about-logo"><img src="assets/cas/CAS-Primary-Horizontal-1200x617.png" alt="CAS — Campaign Management Software by Digi Bhai"></div><p class="muted" style="margin-top:0;line-height:1.8">${esc(t('app.by'))}<br>${esc(t('app.version'))} 2.1.1<br>${esc(t('sync.device'))}: ${esc((db.syncMeta || {}).deviceId || '')}</p></div>
+    <div class="card"><h3>ℹ️ ${esc(t('app.name'))}</h3><div class="about-logo"><img src="assets/cas/CAS-Primary-Horizontal-1200x617.png" alt="CAS — Campaign Management Software by Digi Bhai"></div><p class="muted" style="margin-top:0;line-height:1.8">${esc(t('app.full'))}<br>${esc(t('app.version'))} 2.1.2<br>${esc(t('sync.device'))}: ${esc((db.syncMeta || {}).deviceId || '')}</p></div>
     <div class="card"><h3>${esc(t('diag.title'))}</h3><p class="muted" style="margin-top:0;line-height:1.8" id="diagLine">${esc(diagLineText())}</p>
     <div class="row"><button class="btn sm" data-act="testSave">${esc(t('diag.testSave'))}</button></div></div></div>`;
   if (isElectron()) {
@@ -942,4 +942,8 @@ window.addEventListener('offline', () => updateSyncPill());
     }
   } catch (e) { /* সিঙ্ক ছাড়াই চলবে */ }
   render();
+  // v2.1.2: boot watchdog (boot-diag.js) — অ্যাপ চালু হয়েছে জানাও, আর দেরিতে
+  // চালু হলে দেখানো ডায়াগনস্টিক ওভারলে থাকলে সরিয়ে দাও।
+  window.__CMSDB_READY__ = true;
+  var __ov = document.getElementById('cmsdb-bootdiag'); if (__ov) __ov.remove();
 })();

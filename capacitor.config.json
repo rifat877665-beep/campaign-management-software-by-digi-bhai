@@ -1,1 +1,1 @@
-{"appId":"com.digibhai.campaignmanager","appName":"Campaign Management Software by Digi Bhai","backgroundColor":"#0a1e5b","server":{"androidScheme":"https"},"webDir":"src"}
+{"appId":"com.digibhai.campaignmanager","appName":"CM Software","backgroundColor":"#0a1e5b","server":{"androidScheme":"http","cleartext":true,"errorPath":"error.html"},"webDir":"src"}

@@ -44,7 +44,9 @@ h1,h2,h3,.card h3,.modal header h2{font-family:"Poppins","Inter","Nirmala UI","V
 [data-theme=dark]{scrollbar-color:#7A00FF transparent}
 
 /* ---------- Sidebar: gradient brand ---------- */
-.sidebar{width:248px;background:var(--grad);color:#fff;display:flex;flex-direction:column;padding:18px 12px;flex-shrink:0}
+/* v2.1.2: gradient deepened a step (cyan kept, blues darker) so the nav
+   icons read clearly; icon colours themselves are NOT changed. */
+.sidebar{width:248px;background:linear-gradient(165deg,#0090d9 0%,#0052cc 46%,#5b00d9 82%,#4c1d95 100%);color:#fff;display:flex;flex-direction:column;padding:18px 12px;flex-shrink:0}
 .brand{display:flex;gap:10px;align-items:center;padding:6px 8px 18px}
 .brand-logo{width:52px;height:52px;border-radius:14px;background:#fff;object-fit:contain;padding:4px;box-shadow:0 4px 14px rgba(0,0,0,.25);flex-shrink:0}
 .brand-text b{display:block;font-size:15px;line-height:1.25}
@@ -53,7 +55,10 @@ h1,h2,h3,.card h3,.modal header h2{font-family:"Poppins","Inter","Nirmala UI","V
 #nav button{all:unset;cursor:pointer;display:flex;gap:11px;align-items:center;padding:11px 12px;border-radius:12px;font-size:15px;color:#e6eaff}
 #nav button:hover{background:rgba(255,255,255,.12)}
 #nav button.on{background:rgba(255,255,255,.2);color:#fff;box-shadow:0 4px 12px rgba(0,0,0,.25);font-weight:700}
-#nav .ic{width:20px;text-align:center}
+/* v2.1.2: dark glass chip behind each nav icon — a dark backdrop so the
+   (unchanged) coloured icons stay readable on the bright gradient. */
+#nav .ic{width:36px;height:36px;flex-shrink:0;display:flex;align-items:center;justify-content:center;background:rgba(6,12,40,.55);border:1px solid rgba(255,255,255,.20);border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+#nav button.on .ic{background:rgba(6,12,40,.70);border-color:rgba(255,255,255,.38)}
 #nav .ic .nav-ic{width:22px;height:22px;display:block}
 #nav .nav-ic{filter:brightness(1.7) saturate(1.15)}
 #nav button.on .nav-ic{filter:brightness(1.9) saturate(1.1) drop-shadow(0 1px 2px rgba(0,0,0,.3))}
