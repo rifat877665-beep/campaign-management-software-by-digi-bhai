@@ -256,7 +256,7 @@ public class GoogleAuth extends Plugin {
     }
     Activity activity = getActivity();
     if (activity == null) {
-      call.reject("Something went wrong while retrieving access token", DRIVE_CONSENT_REQUIRED, null);
+      call.reject("Something went wrong while retrieving access token", DRIVE_CONSENT_REQUIRED, (Exception) null);
       return;
     }
     AccountManager manager = AccountManager.get(getContext());
@@ -270,7 +270,7 @@ public class GoogleAuth extends Plugin {
               Bundle bundle = future.getResult();
               String authToken = bundle.getString(AccountManager.KEY_AUTHTOKEN);
               if (authToken == null) {
-                call.reject("Something went wrong while retrieving access token", DRIVE_CONSENT_REQUIRED, null);
+                call.reject("Something went wrong while retrieving access token", DRIVE_CONSENT_REQUIRED, (Exception) null);
                 return;
               }
               JSONObject verified = verifyToken(authToken);
