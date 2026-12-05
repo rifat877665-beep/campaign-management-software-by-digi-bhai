@@ -311,7 +311,9 @@ function freshFirebase() {
     '/releases/latest': rel230,
     '/same': { ...rel230, tag_name: 'v2.2.0' },
     '/draft': { ...rel230, draft: true },
-    '/broken': { status: 500, body: { message: 'boom' } }
+    '/broken': { status: 500, body: { message: 'boom' } },
+    '/forbidden': { status: 403, body: { message: 'Not Found' } },
+    '/rate-limited': { status: 403, body: { message: 'API rate limit exceeded for 1.2.3.4.' } }
   });
   const ghBase = 'http://127.0.0.1:' + gh.port;
   let r = await DU.checkForUpdate({ fetchImpl: fetch, currentVersion: '2.2.0', apiUrl: ghBase + '/releases/latest' });
@@ -327,6 +329,16 @@ function freshFirebase() {
   r = await DU.checkForUpdate({ fetchImpl: fetch, currentVersion: '2.2.0', apiUrl: ghBase + '/broken' });
   assert.strictEqual(r.ok, false);
   assert.strictEqual(r.error, 'http-500');
+  // v2.3.4: private repo → GitHub answers 403 (unauthenticated). The app
+  // shows the private-repo hint for exactly this code (app.js failed case).
+  r = await DU.checkForUpdate({ fetchImpl: fetch, currentVersion: '2.2.0', apiUrl: ghBase + '/forbidden' });
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(r.error, 'http-403');
+  // v2.3.4: 403 with a rate-limit body is classified separately, so the
+  // app never blames a private repo when GitHub is rate-limiting.
+  r = await DU.checkForUpdate({ fetchImpl: fetch, currentVersion: '2.2.0', apiUrl: ghBase + '/rate-limited' });
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(r.error, 'http-403-rate-limit');
   // Offline / unreachable host → { ok:false, error:'network' }, never throws.
   r = await DU.checkForUpdate({ fetchImpl: fetch, currentVersion: '2.2.0', apiUrl: 'http://127.0.0.1:1/releases/latest' });
   assert.strictEqual(r.ok, false);

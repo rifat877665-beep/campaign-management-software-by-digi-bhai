@@ -226,6 +226,9 @@ tr.bal-due td{background:rgba(217,45,32,.08)}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .muted{color:var(--muted)}.sp{flex:1}
 .list{display:flex;flex-direction:column}
+/* v2.3.4 — Settings log lists: fixed-height box with internal scroll, so
+   Settings stays compact no matter how long the log grows. */
+.list-scroll{max-height:220px;overflow-y:auto;padding-right:4px}
 .list .it{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);align-items:center}
 .list .it:last-child{border:0}
 .bars{display:flex;align-items:flex-end;gap:14px;height:190px;padding:6px 4px 0}

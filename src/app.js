@@ -968,7 +968,7 @@ function updaterResultHtml() {
     case 'uptodate': return esc(t('upd.upToDate')) + (updaterState.latest ? ' (v' + esc(updaterState.latest) + ')' : '');
     case 'available': return '<b>' + esc(t('upd.available')) + ' — v' + esc(updaterState.latest || '') + '</b>' +
       (updaterState.notes ? '<br><small class="muted">' + esc(t('upd.releaseNotes')) + ': ' + esc(updaterState.notes.slice(0, 200)) + '</small>' : '');
-    case 'failed': return esc(t('upd.failed')) + (updaterState.error ? ' (' + esc(updaterState.error) + ')' : '') + '<br><small class="muted">' + esc(t('upd.failedHint')) + '</small>';
+    case 'failed': return esc(t('upd.failed')) + (updaterState.error ? ' (' + esc(updaterState.error) + ')' : '') + '<br><small class="muted">' + esc(updaterState.error === 'http-403' ? t('upd.failedPrivateRepo') : updaterState.error === 'http-403-rate-limit' ? t('upd.failedRateLimit') : t('upd.failedHint')) + '</small>';
     default: return '';
   }
 }
@@ -1679,13 +1679,13 @@ async function viewSettings(v, top) {
     <pre id="mcpConnDetails" class="mcp-conn">${esc(t('common.loading'))}</pre>
     <div class="sect">${esc(t('mcp.auditTitle'))}</div>
     <p class="hint" style="margin-top:0">${esc(t('mcp.auditDesc'))}</p>
-    <div id="mcpAuditList" class="list"><span class="muted">${esc(t('common.loading'))}</span></div></section>`
+    <div id="mcpAuditList" class="list list-scroll"><span class="muted">${esc(t('common.loading'))}</span></div></section>`
   : `<section class="card" id="mcpSection"><h3>${esc(t('mcp.title'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('mcp.unavailable'))} — ${esc(t('mcp.unavailableDesc'))}</p></section>`}
   <section class="card" id="auditSection"><h3>${esc(t('audit.title'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('audit.desc'))}</p>
     <div class="row" style="margin-top:12px"><button class="btn sm" data-act="auditRefresh">${esc(t('audit.refresh'))}</button></div>
-    <div id="auditList" class="list" style="margin-top:10px"><span class="muted">${esc(t('common.loading'))}</span></div></section>
+    <div id="auditList" class="list list-scroll" style="margin-top:10px"><span class="muted">${esc(t('common.loading'))}</span></div></section>
   <section class="card"><h3>${esc(t('set.generalTitle'))}</h3>
     <div class="form"><label>${esc(t('dash.baseRate'))}<input type="number" step="any" id="sBase" value="${s.baseRate}"></label>
     <label>${esc(t('dash.baseMargin'))}<input type="number" step="any" id="sMargin" value="${s.marginPct}"></label>
@@ -1705,7 +1705,7 @@ async function viewSettings(v, top) {
     <div class="sect">${esc(t('set.autoTitle'))}</div>
     <p class="hint" style="margin-top:0">${t('set.autoDesc')}</p>
     <div class="row"><button class="btn sm" data-act="openBackups">${esc(t('set.autoFolder'))}</button></div>
-    <div id="bl" class="list" style="margin-top:10px"><span class="muted">${esc(t('common.loading'))}</span></div></section>
+    <div id="bl" class="list list-scroll" style="margin-top:10px"><span class="muted">${esc(t('common.loading'))}</span></div></section>
   <section class="card" id="driveSection"><h3>${esc(t('drive.title'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('drive.desc'))}</p>
     <div class="list">
