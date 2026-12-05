@@ -13,11 +13,17 @@ package com.codetrixstudio.capacitor.GoogleAuth;
  *      also yields an access token the Drive backup/bridge can use.
  *  (2) verifyToken()'s Log.d that printed the raw access token is REMOVED
  *      — a raw token must never go to logcat.
- *  (3) The R import points at the APP module's R
+ *  (3) The R import originally pointed at the APP module's R
  *      (com.digibhai.campaignmanager.R) instead of the plugin library's
- *      generated R, because this file now compiles inside the app module;
- *      R.string.server_client_id comes from res/values/strings.xml.
- * If the upstream plugin is ever updated, re-apply (1)–(3) to the new file.
+ *      generated R, because this file now compiles inside the app module.
+ *      SUPERSEDED by (4) — the import is gone.
+ *  (4) server_client_id is resolved by NAME at runtime
+ *      (Resources.getIdentifier), NOT via R.string.server_client_id:
+ *      the APK reuses the frozen v2.1.4 dex, whose R class predates that
+ *      string (added in v2.3.3) — the R constant does not exist at
+ *      runtime and initialize() would fail with NoSuchFieldError.
+ *      The value still comes from res/values/strings.xml either way.
+ * If the upstream plugin is ever updated, re-apply (1), (2) and (4) to the new file.
  */
 
 import android.accounts.Account;
@@ -29,7 +35,6 @@ import android.util.Log;
 
 import androidx.activity.result.ActivityResult;
 
-import com.digibhai.campaignmanager.R; // FORK (v2.3.3): app module R — see header note (3)
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -190,12 +195,24 @@ public class GoogleAuth extends Plugin {
       });
   }
 
+  // FORK (v2.3.3, patch 4): resolve server_client_id by name, not via the
+  // R constant — the frozen v2.1.4 dex's R class has no such field (see
+  // header note (4)). Returns "" when the string is absent; initialize()
+  // then falls back to the clientId passed from JS/config.
+  private String getServerClientIdString() {
+    try {
+      int id = this.getContext().getResources().getIdentifier(
+          "server_client_id", "string", this.getContext().getPackageName());
+      if (id != 0) return this.getContext().getString(id);
+    } catch (Exception ignored) {}
+    return "";
+  }
+
   @PluginMethod()
   public void initialize(final PluginCall call) {
     // get data from config
     String configClientId = getConfig().getString("androidClientId",
-      getConfig().getString("clientId",
-        this.getContext().getString(R.string.server_client_id)));
+      getConfig().getString("clientId", getServerClientIdString()));
     boolean configForceCodeForRefreshToken = getConfig().getBoolean("forceCodeForRefreshToken", false);
     // need to get this as string so as to standardize with data from plugin call
     String configScopeArray = getConfig().getString("scopes", new String());
