@@ -645,6 +645,44 @@ function fireDailyReport() {
   toast(t('rep.reportDueToast'));
 }
 
+/* ---------- সিঙ্ক ইন্টারভালের ইন-অ্যাপ চেক (v2.3.1 — H1) ----------
+   অ্যাপ খোলা থাকলে প্রতি ইন্টারভালে (Settings, ডিফল্ট ২ ঘণ্টা)
+   লোকাল ডাটা থেকে সব ব্যালেন্স আবার হিসাব হয়, রিপোর্ট/সকালের
+   সারাংশ তাজা হয়, আর "শেষ চেক" সময় দেখায়। এই টাইমার কখনো
+   খরচ টানে না — অ্যাপের কোনো Meta সংযোগ নেই; খরচ PC-র Muse
+   প্রতি চক্রে MCP (অ্যাপ খোলা) বা Firestore (অ্যাপ বন্ধ) দিয়ে লেখে
+   (PC-SCHEDULE.md), আর অ্যাপের এই চেক সেটা দেখিয়ে দেয়।
+   সতর্কতা: $৫-এর নিচে প্রথমবার নামলে টোস্ট + অডিট এন্ট্রি; একই
+   কাস্টমারকে একই দিনে দ্বিতীয়বার নয় (Report.lowBalanceAlerts)।
+   কখনো "সিঙ্ক হয়েছে" বলে ভান করা হয় না — এটা শুধু লোকাল চেক,
+   সিঙ্কের পিল/অবস্থা আগের কঠোর নিয়মেই (v2.1.4) থাকে।
+   মোডাল খোলা থাকলে রি-রেন্ডার নয় — ব্যবহারকারীর লেখা নষ্ট হবে না। */
+let intervalCheckTimer = null, lastBalanceCheckAt = null;
+function scheduleIntervalCheck() {
+  try {
+    if (intervalCheckTimer) { clearInterval(intervalCheckTimer); intervalCheckTimer = null; }
+    if (!db || !db.settings) return;
+    lastBalanceCheckAt = new Date().toISOString(); /* চালু হওয়াই একটা চেক — লোকাল ডাটা থেকে ব্যালেন্স দেখানো হয়েছে */
+    intervalCheckTimer = setInterval(runIntervalCheck, Report.intervalMs(Report.syncIntervalHours(db)));
+  } catch (e) { /* টাইমার না বসলে মূল অ্যাপ থামবে না */ }
+}
+async function runIntervalCheck() {
+  try {
+    if (!db) return;
+    lastBalanceCheckAt = new Date().toISOString();
+    const res = Report.lowBalanceAlerts(db, C, (db.settings && db.settings.lowBalanceAlerted) || {}, C.todayISO());
+    if (res.newlyLow.length) {
+      db.settings.lowBalanceAlerted = res.alerted;
+      await Store.save(db).catch(() => {});
+      scheduleSync(); /* সতর্কতার অবস্থা পরের সিঙ্কে অন্য ডিভাইসেও যাবে (সেটিংস সিঙ্ক) */
+      toast(t('rep.lowAlertToast') + ': ' + res.newlyLow.map(r => r.c.name + ' ($' + r.s.remaining.toFixed(2) + ')').join(', '));
+      audit('report.lowAlert', res.newlyLow.map(r => r.c.name + ' $' + r.s.remaining.toFixed(2)).join('; '));
+    }
+    const ov = $('#overlay');
+    if (!ov || ov.classList.contains('hidden')) render();
+  } catch (e) { /* চেক ব্যর্থ হলেও অ্যাপ চলবে; পরের চক্রে আবার হবে */ }
+}
+
 /* ---------- বাইরের বদল (v2.2.0 Phase D — standalone MCP লিখেছে) ----------
    main.js data.json-এর বদল ধরে 'db:external-change' পাঠায়। মোডাল খোলা
    থাকলে (ফর্মে লেখা চলছে) এখনই reload নয় — মোডাল বন্ধ হলে হবে
@@ -1454,7 +1492,7 @@ function viewReports(v, top) {
   <div class="card" style="margin-bottom:14px"><h3>${esc(t('rep.dailyTitle'))}</h3>
   ${dailyReportAuto ? `<div class="alert bad" style="margin-bottom:10px">${esc(t('rep.autoBanner'))}</div>` : ''}
   <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('rep.dailyDesc'))}<br>${esc(t('rep.dailyLocalNote'))}</p>
-  <div class="row" style="margin-bottom:12px"><button class="btn pri sm" data-act="genDailyReport">${esc(t('rep.generateNow'))}</button><button class="btn sm" data-act="copyDailyReport">${esc(t('rep.copyAll'))}</button>${dailyReportAt ? `<span class="muted">${esc(t('rep.generatedAt'))}: ${esc(new Date(dailyReportAt).toLocaleString())}</span>` : ''}</div>
+  <div class="row" style="margin-bottom:12px"><button class="btn pri sm" data-act="genDailyReport">${esc(t('rep.generateNow'))}</button><button class="btn sm" data-act="copyDailyReport">${esc(t('rep.copyAll'))}</button>${dailyReportAt ? `<span class="muted">${esc(t('rep.generatedAt'))}: ${esc(new Date(dailyReportAt).toLocaleString())}</span>` : ''}${lastBalanceCheckAt ? `<span class="muted">${esc(t('rep.lastChecked'))}: ${esc(new Date(lastBalanceCheckAt).toLocaleString())}</span>` : ''}</div>
   ${balRows.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.name'))}</th><th class="r">${esc(t('cust.received'))}</th><th class="r">${esc(t('cust.used'))}</th><th class="r">${esc(t('cust.remaining'))}</th><th class="r">${esc(t('rep.daysLeft'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>${balRows.map(r => `<tr class="${balRowCls(r)}"><td><b>${esc(r.c.name)}</b></td><td class="r">${usd(r.received)}</td><td class="r">${usd(r.used)}</td><td class="r ${negCls(r.remaining)}">${usd(r.remaining)}</td><td class="r">${r.daysLeft == null ? '—' : r.daysLeft}</td><td>${balFlag(r)}</td><td class="act">${r.c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${r.c.id}" data-kind="${Report.waKindForRow(r)}">WhatsApp</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
   <div class="phone-cards">${balRows.map(r => `<article class="pcard ${balRowCls(r)}"><div class="pc-row1"><b class="pc-name">${esc(r.c.name)}</b>${balFlag(r)}</div><div class="pc-money"><div class="pc-amounts"><span>${esc(t('cust.received'))} ${usd(r.received)}</span><span class="muted">${esc(t('cust.used'))} ${usd(r.used)} · ${esc(t('rep.daysLeft'))} ${r.daysLeft == null ? '—' : r.daysLeft}</span></div><div class="pc-remaining"><small class="muted">${esc(t('cust.remaining'))}</small><br><b class="amt ${negCls(r.remaining)}">${usd(r.remaining)}</b></div></div>${r.c.phone ? `<div class="pc-actions"><button class="btn wa" data-act="wa" data-id="${r.c.id}" data-kind="${Report.waKindForRow(r)}">💬 WhatsApp</button></div>` : ''}</article>`).join('')}</div>` : '<div class="empty">' + esc(t('rep.noClients')) + '</div>'}</div>
   <div class="card rep-donut" style="margin-bottom:14px"><h3>${esc(t('dash.statusTitle'))}</h3>${donut([{ l: t('dash.statusRunning'), v: st.Running, c: '#12a150' }, { l: t('dash.statusCompleted'), v: st.Completed, c: '#6d63ff' }, { l: t('dash.statusPending'), v: st.Pending, c: '#d98a00' }, { l: t('dash.statusDue'), v: st.Due, c: '#d92d20' }])}</div>
@@ -1494,7 +1532,7 @@ async function viewSettings(v, top) {
   v.innerHTML = `<div class="set-stack">
   <section class="card span2"><h3>${esc(t('set.aboutTitle'))}</h3>
     <div class="about-logo"><img src="assets/cas/CAS-Primary-Horizontal-1200x617.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
-    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))} · ${esc(t('app.version'))} 2.3.0</p>
+    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))} · ${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.3.1')}</p>
     <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
     <details><summary>${esc(t('set.aboutMore'))}</summary><p class="muted" style="line-height:1.8">${esc(t('set.dataDesc'))}<br><span class="data-path-line" style="font-size:12.5px;word-break:break-all">${esc(t('set.dataPath'))} ${esc(meta.dataPath || '')}</span><span class="phone-only">${esc(t('set.dataLocalOnly'))}</span></p></details>
   </section>
@@ -1551,19 +1589,22 @@ async function viewSettings(v, top) {
     <div id="mcpAuditList" class="list"><span class="muted">${esc(t('common.loading'))}</span></div></section>`
   : `<section class="card" id="mcpSection"><h3>${esc(t('mcp.title'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('mcp.unavailable'))} — ${esc(t('mcp.unavailableDesc'))}</p></section>`}
-  ${isElectron() ? '' : `<section class="card" id="auditSection"><h3>${esc(t('audit.title'))}</h3>
+  <section class="card" id="auditSection"><h3>${esc(t('audit.title'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('audit.desc'))}</p>
     <div class="row" style="margin-top:12px"><button class="btn sm" data-act="auditRefresh">${esc(t('audit.refresh'))}</button></div>
-    <div id="auditList" class="list" style="margin-top:10px"><span class="muted">${esc(t('common.loading'))}</span></div></section>`}
+    <div id="auditList" class="list" style="margin-top:10px"><span class="muted">${esc(t('common.loading'))}</span></div></section>
   <section class="card"><h3>${esc(t('set.generalTitle'))}</h3>
     <div class="form"><label>${esc(t('dash.baseRate'))}<input type="number" step="any" id="sBase" value="${s.baseRate}"></label>
     <label>${esc(t('dash.baseMargin'))}<input type="number" step="any" id="sMargin" value="${s.marginPct}"></label>
     <label>${esc(t('set.lowFundLabel'))}<input type="number" step="any" id="sLow" value="${s.lowFundUsd}"></label>
     <label>${esc(t('set.lowBalLabel'))}<input type="number" step="any" id="sLowB" value="${s.lowBalanceUsd}"></label>
     <label>${esc(t('set.reportTimeLabel'))}<input type="time" id="sReportTime" value="${esc(Report.reportTime(db))}"></label>
+    <label>${esc(t('set.syncIntervalLabel'))}<select id="sSyncInterval">${Report.SYNC_INTERVAL_PRESETS.map(h => `<option value="${h}" ${Report.syncIntervalHours(db) === h ? 'selected' : ''}>${esc(t('set.syncIntervalOpt').replace('{h}', String(h)))}</option>`).join('')}</select></label>
     <label>${esc(t('set.ownerLabel'))}<input id="sOwner" value="${esc(s.ownerName)}"></label>
     <label>${esc(t('set.themeLabel'))}<select id="sTheme"><option value="light" ${s.theme === 'light' ? 'selected' : ''}>${esc(t('set.themeLight'))}</option><option value="dark" ${s.theme === 'dark' ? 'selected' : ''}>${esc(t('set.themeDark'))}</option><option value="system" ${s.theme === 'system' ? 'selected' : ''}>${esc(t('set.themeSystem'))}</option></select></label></div>
     <p class="hint">${esc(t('set.reportTimeHint'))}</p>
+    <p class="hint">${esc(t('set.syncIntervalHint'))}</p>
+    ${lastBalanceCheckAt ? `<p class="hint">${esc(t('rep.lastChecked'))}: ${esc(new Date(lastBalanceCheckAt).toLocaleString())}</p>` : ''}
     <div class="row" style="margin-top:12px"><span class="sp"></span><button class="btn pri" data-act="saveSettings">${esc(t('set.saveSettings'))}</button></div></section>
   <section class="card"><h3>${esc(t('set.backupTitle'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${t('set.backupDesc')}</p>
@@ -1587,7 +1628,7 @@ async function viewSettings(v, top) {
   <section class="card" id="updaterSection"><h3>${esc(t('upd.title'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('upd.desc'))}</p>
     <div class="list">
-      <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.3.0')}</b></div>
+      <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.3.1')}</b></div>
     </div>
     <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
     <div class="row" style="margin-top:12px"><button class="btn pri sm" data-act="updCheck">${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.downloadedPath && isElectron() ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>
@@ -1962,17 +2003,19 @@ const actions = {
   saveSettings: () => {
     const s = db.settings, b = +$('#sBase').value, m = +$('#sMargin').value;
     if (!(b > 0) || m < 0 || m >= 100) return toast(t('set.invalidRate'), true);
-    const old = { baseRate: s.baseRate, marginPct: s.marginPct, lowFundUsd: s.lowFundUsd, lowBalanceUsd: s.lowBalanceUsd, ownerName: s.ownerName, theme: s.theme, reportTime: Report.reportTime(db), templates: JSON.stringify(s.templates || {}) };
-    Object.assign(s, { baseRate: b, marginPct: m, lowFundUsd: +$('#sLow').value || 0, lowBalanceUsd: +$('#sLowB').value || 0, ownerName: $('#sOwner').value.trim(), theme: $('#sTheme').value, reportTime: Report.parseReportTime($('#sReportTime').value) });
+    const old = { baseRate: s.baseRate, marginPct: s.marginPct, lowFundUsd: s.lowFundUsd, lowBalanceUsd: s.lowBalanceUsd, ownerName: s.ownerName, theme: s.theme, reportTime: Report.reportTime(db), syncIntervalHours: Report.syncIntervalHours(db), templates: JSON.stringify(s.templates || {}) };
+    Object.assign(s, { baseRate: b, marginPct: m, lowFundUsd: +$('#sLow').value || 0, lowBalanceUsd: +$('#sLowB').value || 0, ownerName: $('#sOwner').value.trim(), theme: $('#sTheme').value, reportTime: Report.parseReportTime($('#sReportTime').value), syncIntervalHours: Report.parseSyncIntervalHours($('#sSyncInterval').value) });
     s.templates = { update: $('#tUp').value, due: $('#tDue').value, paused: $('#tPa').value, lowbalance: $('#tLow').value, complete: $('#tCom').value, payment: $('#tPay').value, started: $('#tSt').value };
     commit(t('set.savedSettings'));
     scheduleDailyReport(); /* v2.3.0 Phase 2 (H1): রিপোর্টের সময় বদলালে টাইমার আবার বসে */
+    scheduleIntervalCheck(); /* v2.3.1 (H1): ইন্টারভাল বদলালে চেকের টাইমার আবার বসে */
     const ch = [];
     if (old.baseRate !== s.baseRate) ch.push('baseRate ' + old.baseRate + ' → ' + s.baseRate);
     if (old.marginPct !== s.marginPct) ch.push('margin ' + old.marginPct + '% → ' + s.marginPct + '%');
     if (old.lowFundUsd !== s.lowFundUsd) ch.push('lowFund $' + old.lowFundUsd + ' → $' + s.lowFundUsd);
     if (old.lowBalanceUsd !== s.lowBalanceUsd) ch.push('lowBalance $' + old.lowBalanceUsd + ' → $' + s.lowBalanceUsd);
     if (old.reportTime !== s.reportTime) ch.push('reportTime ' + old.reportTime + ' → ' + s.reportTime);
+    if (old.syncIntervalHours !== s.syncIntervalHours) ch.push('syncInterval ' + old.syncIntervalHours + 'h → ' + s.syncIntervalHours + 'h');
     if (old.ownerName !== s.ownerName) ch.push('owner ' + (old.ownerName || '—') + ' → ' + (s.ownerName || '—'));
     if (old.theme !== s.theme) ch.push('theme ' + old.theme + ' → ' + s.theme);
     if (old.templates !== JSON.stringify(s.templates)) ch.push('WhatsApp templates');
@@ -2321,6 +2364,7 @@ window.addEventListener('offline', () => updateSyncPill());
   } catch (e) { /* সিঙ্ক ছাড়াই চলবে */ }
   render();
   scheduleDailyReport(); /* v2.3.0 Phase 2 (H1): নির্ধারিত সময়ে দৈনিক ব্যালেন্স রিপোর্ট — শুধু অ্যাপ খোলা থাকলে */
+  scheduleIntervalCheck(); /* v2.3.1 (H1): প্রতি ইন্টারভালে লোকাল ব্যালেন্স চেক + $৫ সতর্কতা — শুধু অ্যাপ খোলা থাকলে */
   // "Follow system" থিম: সিস্টেমের থিম বদলালে অ্যাপও বদলাবে (শুধু
   // theme==='system' হলে; v2.2.0 Phase B)।
   try {

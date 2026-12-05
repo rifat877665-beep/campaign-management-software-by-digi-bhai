@@ -171,6 +171,47 @@
     return best;
   }
 
+  /* ---------- তারিখ-সহ খরচের নির্ধারিত লেখা (v2.3.1 — H1 ডুয়াল মোড) ----------
+     একই দিনের একই উৎসের খরচের নির্ধারিত পরিচয়: spendLog এন্ট্রি
+     {date, source} — source 'mcp' (PC-Muse-র দৈনিক টান) বা 'csv'।
+     - একই তারিখ + একই উৎস + একই অঙ্ক আবার এলে: কিছুই বদলায় না
+       (duplicate: true) — চক্র দুইবার চললেও, বা MCP + Firestore
+       দুই পথে একই খরচ লেখা হলেও, টাকা দুইবার যোগ হয় না।
+     - একই তারিখ + একই উৎস, কিন্তু অঙ্ক বদলেছে (Meta-র সংখ্যা শুধরে
+       গেছে): পার্থক্য (delta) দিয়ে tx.used শুধরে নেওয়া হয় — পুরো
+       অঙ্ক আবার যোগ করা হয় না।
+     - নতুন তারিখ/উৎস: এন্ট্রি যোগ হয় + tx.used বাড়ে।
+     হাতে যোগ করা খরচ (+Spend) spendLog-এ থাকে না, তাই delta শুধু
+     এই উৎসের আগের এন্ট্রির সঙ্গেই হিসাব হয় — হাতের এন্ট্রি অক্ষত।
+     ফেরত: { applied, duplicate, delta, used } — pure লজিক, tx-কে
+     জায়গাতেই বদলায় (applySpendImport-এর মতো); সংরক্ষণ ডাকার কাজ। */
+  function applyDatedSpend(tx, date, amount, source) {
+    var d = String(date || '').slice(0, 10);
+    var amt = Math.round((+amount || 0) * 100) / 100;
+    var src = String(source || 'mcp');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !(amt > 0)) {
+      return { applied: false, duplicate: false, delta: 0, used: Math.round(((tx && +tx.used) || 0) * 100) / 100, error: 'invalid' };
+    }
+    if (!tx || typeof tx !== 'object') return { applied: false, duplicate: false, delta: 0, used: 0, error: 'invalid' };
+    if (!Array.isArray(tx.spendLog)) tx.spendLog = [];
+    var prev = null;
+    tx.spendLog.forEach(function (e) {
+      if (e && e.date === d && String(e.source || '') === src) prev = e;
+    });
+    if (prev) {
+      if (+prev.amount === amt) {
+        return { applied: false, duplicate: true, delta: 0, used: Math.round(((+tx.used || 0)) * 100) / 100 };
+      }
+      var delta = Math.round((amt - (+prev.amount || 0)) * 100) / 100;
+      prev.amount = amt;
+      tx.used = Math.round(((+tx.used || 0) + delta) * 100) / 100;
+      return { applied: true, duplicate: false, delta: delta, used: tx.used };
+    }
+    tx.spendLog.push({ date: d, amount: amt, source: src });
+    tx.used = Math.round(((+tx.used || 0) + amt) * 100) / 100;
+    return { applied: true, duplicate: false, delta: amt, used: tx.used };
+  }
+
   /* dedup চাবি: কাস্টমার + তারিখ + অঙ্ক। আগের ইমপোর্টের spendLog-এ
      থাকলে, বা একই ফাইলের ভেতরে দুইবার থাকলে — দ্বিতীয়টি ডুপ্লিকেট। */
   function hasSpendEvent(db, customerId, date, amount) {
@@ -236,6 +277,7 @@
     parseSpendCsv: parseSpendCsv, splitCsvLines: splitCsvLines,
     findCustomerByPage: findCustomerByPage, findRunningTx: findRunningTx,
     hasSpendEvent: hasSpendEvent,
-    previewSpendImport: previewSpendImport, applySpendImport: applySpendImport
+    previewSpendImport: previewSpendImport, applySpendImport: applySpendImport,
+    applyDatedSpend: applyDatedSpend
   };
 });

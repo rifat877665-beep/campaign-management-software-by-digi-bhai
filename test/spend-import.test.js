@@ -141,5 +141,32 @@ function mkTx(db, c, o) {
   assert.strictEqual(pending.changes[0].type, 'tx');
   assert.strictEqual(pending.changes[0].record.spendLog.length, 1, 'the queued record carries the dated spend log');
 
+  // 7. applyDatedSpend (v2.3.1 — H1 ডুয়াল মোড): নির্ধারিত পরিচয়
+  // {date, source} — একই দিনের খরচ দুইবার লেখা হলেও দুইবার যোগ হয় না।
+  const dbD = freshDb();
+  const cD = mkCustomer(dbD, 'Dated', 'Dated Page');
+  const txD2 = mkTx(dbD, cD, { used: 10 }); // হাতে যোগ করা $10 — অক্ষত থাকতে হবে
+  let ap = SI.applyDatedSpend(txD2, '2026-12-05', 5, 'mcp');
+  assert.deepStrictEqual(ap, { applied: true, duplicate: false, delta: 5, used: 15 }, 'first write adds the amount');
+  assert.deepStrictEqual(txD2.spendLog, [{ date: '2026-12-05', amount: 5, source: 'mcp' }], 'dated entry recorded');
+  ap = SI.applyDatedSpend(txD2, '2026-12-05', 5, 'mcp');
+  assert.deepStrictEqual(ap, { applied: false, duplicate: true, delta: 0, used: 15 }, 'same date+source+amount again -> no-op duplicate');
+  assert.strictEqual(txD2.spendLog.length, 1, 'no second entry on duplicate');
+  ap = SI.applyDatedSpend(txD2, '2026-12-05', 7, 'mcp');
+  assert.deepStrictEqual(ap, { applied: true, duplicate: false, delta: 2, used: 17 }, 'restated amount updates by delta only, not the full amount again');
+  assert.deepStrictEqual(txD2.spendLog, [{ date: '2026-12-05', amount: 7, source: 'mcp' }], 'entry amount replaced by the restated value');
+  ap = SI.applyDatedSpend(txD2, '2026-12-05', 7, 'csv');
+  assert.strictEqual(ap.applied, true, 'a different source on the same date is a separate entry');
+  assert.strictEqual(txD2.used, 24, 'csv entry adds its own amount on top');
+  ap = SI.applyDatedSpend(txD2, '2026-12-06', 3, 'mcp');
+  assert.strictEqual(ap.applied, true, 'a different date is a separate entry');
+  assert.strictEqual(txD2.used, 27);
+  ap = SI.applyDatedSpend(txD2, '2026-12-06', 1, 'mcp');
+  assert.deepStrictEqual(ap, { applied: true, duplicate: false, delta: -2, used: 25 }, 'restated DOWN also works by negative delta');
+  assert.strictEqual(SI.applyDatedSpend(txD2, 'bad-date', 5, 'mcp').applied, false, 'invalid date rejected');
+  assert.strictEqual(SI.applyDatedSpend(txD2, '2026-12-07', 0, 'mcp').applied, false, 'zero amount rejected');
+  assert.strictEqual(SI.applyDatedSpend(txD2, '2026-12-07', -3, 'mcp').applied, false, 'negative amount rejected');
+  assert.strictEqual(txD2.used, 25, 'rejected writes change nothing');
+
   console.log('spend-import tests passed (CSV parse + match + preview + dedup + report hook + outbox)');
 })();

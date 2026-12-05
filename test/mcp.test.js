@@ -74,7 +74,7 @@ async function unitProtocol() {
   const init = await Mcp.handleRequest('/nonexistent-dir', { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '0' } } });
   assert.strictEqual(init.result.protocolVersion, '2024-11-05');
   assert.strictEqual(init.result.serverInfo.name, 'cm-software-mcp');
-  assert.strictEqual(init.result.serverInfo.version, '2.3.0');
+  assert.strictEqual(init.result.serverInfo.version, '2.3.1');
   assert.ok(init.result.capabilities.tools);
 
   const ping = await Mcp.handleRequest('/nonexistent-dir', { jsonrpc: '2.0', id: 2, method: 'ping' });
@@ -157,6 +157,36 @@ async function unitTools() {
   assert.strictEqual(auditC.length, 2, 'one audit line per successful write');
   assert.deepStrictEqual(auditC.map(a => a.tool), ['add_daily_spend', 'add_customer']);
 
+  // v2.3.1 — add_daily_spend idempotency: same date + amount twice is a
+  // no-op (duplicate:true, no second audit line, used unchanged);
+  // a restated amount for the same date updates by the delta only.
+  const dirD = tmpDir('unit-dedup');
+  writeSeed(dirD);
+  const first = await Mcp.callTool(dirD, 'add_daily_spend', { code: 'CUST-001', amount: 5, date: '2026-12-05' });
+  assert.strictEqual(first.duplicate, false);
+  assert.strictEqual(first.date, '2026-12-05');
+  assert.strictEqual(first.amountAddedUsd, 5);
+  assert.strictEqual(first.usedUsd, 15);
+  assert.deepStrictEqual(readDbOnDisk(dirD).tx.find(t => t.id === 'tx-1').spendLog, [{ date: '2026-12-05', amount: 5, source: 'mcp' }]);
+  const again = await Mcp.callTool(dirD, 'add_daily_spend', { code: 'CUST-001', amount: 5, date: '2026-12-05' });
+  assert.strictEqual(again.duplicate, true, 'same date + same amount -> duplicate, no double-count');
+  assert.strictEqual(again.amountAddedUsd, 0);
+  assert.strictEqual(again.usedUsd, 15);
+  assert.strictEqual(readDbOnDisk(dirD).tx.find(t => t.id === 'tx-1').used, 15);
+  assert.strictEqual(auditLines(dirD).length, 1, 'duplicate write adds no audit line');
+  const restated = await Mcp.callTool(dirD, 'add_daily_spend', { code: 'CUST-001', amount: 7, date: '2026-12-05' });
+  assert.strictEqual(restated.duplicate, false);
+  assert.strictEqual(restated.amountAddedUsd, 2, 'restated $5 -> $7 adds only the $2 delta');
+  assert.strictEqual(restated.usedUsd, 17);
+  assert.deepStrictEqual(readDbOnDisk(dirD).tx.find(t => t.id === 'tx-1').spendLog, [{ date: '2026-12-05', amount: 7, source: 'mcp' }]);
+  const otherDay = await Mcp.callTool(dirD, 'add_daily_spend', { code: 'CUST-001', amount: 3, date: '2026-12-06' });
+  assert.strictEqual(otherDay.usedUsd, 20, 'a different date is a separate entry');
+  assert.strictEqual(auditLines(dirD).length, 3, 'three real writes -> three audit lines');
+  // Overspend guard is judged on the delta, not the full amount:
+  // remaining is 36.41; restating 2026-12-06 from $3 to $40 would add $37 -> rejected.
+  await assertToolError(Mcp.callTool(dirD, 'add_daily_spend', { code: 'CUST-001', amount: 40, date: '2026-12-06' }), 'exceeds the remaining balance');
+  assert.strictEqual(readDbOnDisk(dirD).tx.find(t => t.id === 'tx-1').used, 20, 'rejected restatement changes nothing');
+
   // get_screen_state: app closed → appOpen false; planted secret is stripped.
   const noState = await Mcp.callTool(dirC, 'get_screen_state', {});
   assert.strictEqual(noState.appOpen, false);
@@ -189,7 +219,7 @@ async function unitNewTools() {
     assert.ok(k in appState, 'get_app_state must include ' + k);
   }
   assert.strictEqual(appState.mcp.tools, 8);
-  assert.strictEqual(appState.mcp.serverVersion, '2.3.0');
+  assert.strictEqual(appState.mcp.serverVersion, '2.3.1');
   assert.strictEqual(appState.mcp.enabled, false, 'MCP off by default in seed db');
   assert.strictEqual(appState.customers.length, 2);
   assert.ok(Math.abs(appState.customers[0].remainingUsd - 46.41) < 0.01);

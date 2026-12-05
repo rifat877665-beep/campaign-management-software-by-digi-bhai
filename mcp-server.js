@@ -42,10 +42,11 @@ const os = require('os');
 const path = require('path');
 const readline = require('readline');
 const Core = require('./src/core.js');
+const SpendImport = require('./src/spend-import.js'); /* v2.3.1 — তারিখ-সহ খরচের নির্ধারিত লেখা (applyDatedSpend) */
 
 const APP_NAME = 'Campaign Management Software by Digi Bhai';
 const SERVER_NAME = 'cm-software-mcp';
-const SERVER_VERSION = '2.3.0';
+const SERVER_VERSION = '2.3.1';
 const PROTOCOL_VERSION = '2024-11-05';
 const SECRET_KEY_RE = /apiKey|api_key|authToken|idToken|refreshToken|accessToken|password|passwd|secret|privateKey|firebase|firestore|metaSecret/i;
 const WRITE_TIMEOUT_MS = 10000;
@@ -184,7 +185,7 @@ const TOOLS = [
   },
   {
     name: 'add_daily_spend',
-    description: 'Add daily ad spend ($) to a transaction. Uses the customer\'s latest Running transaction unless transactionId is given. Amount must be > 0 and not exceed the remaining balance (plus a tiny tolerance) unless allowOverspend:true is passed explicitly.',
+    description: 'Add daily ad spend ($) to a transaction. Uses the customer\'s latest Running transaction unless transactionId is given. date is YYYY-MM-DD (default: today). Idempotent per date: the same date + amount twice is a no-op (duplicate:true); a changed amount for the same date updates by the difference only — so a repeated cycle, or MCP + Firestore writing the same day\'s spend, never double-counts. Amount must be > 0 and not exceed the remaining balance (plus a tiny tolerance) unless allowOverspend:true is passed explicitly.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -193,6 +194,7 @@ const TOOLS = [
         name: { type: 'string', description: 'Customer name' },
         transactionId: { type: 'string', description: 'Transaction id; defaults to the latest Running transaction' },
         amount: { type: 'number', description: 'Spend in USD, must be > 0' },
+        date: { type: 'string', description: 'Spend date YYYY-MM-DD; default today' },
         allowOverspend: { type: 'boolean', description: 'Allow spend past the remaining balance (creates a Due). Default false.' }
       },
       required: ['amount'],
@@ -438,8 +440,13 @@ async function callTool(dir, name, args) {
   }
 
   if (name === 'add_daily_spend') {
-    const amount = +args.amount;
+    const amount = Math.round((+args.amount || 0) * 100) / 100;
     if (!isFinite(amount) || amount <= 0) throw toolError('amount must be a number greater than 0 (got: ' + JSON.stringify(args.amount) + ')');
+    /* v2.3.1 — তারিখ: বৈধ YYYY-MM-DD হলে সেটাই, না হলে আজ (লোকাল)।
+       নির্ধারিত পরিচয় {date, source:'mcp'} — একই দিনের খরচ দুইবার
+       লেখা হলেও (চক্র আবার চললে, বা Firestore মোডেও লেখা হলে)
+       টাকা দুইবার যোগ হয় না; অঙ্ক বদলালে শুধু পার্থক্যটুকু যোগ হয়। */
+    const date = (typeof args.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.date)) ? args.date : Core.todayISO();
     const c = findCustomer(db, args);
     if (!c) throw toolError('add_daily_spend needs a customer: pass customerId, code or name');
     let tx = null;
@@ -454,28 +461,46 @@ async function callTool(dir, name, args) {
       if (!tx) throw toolError('customer ' + c.code + ' (' + c.name + ') has no Running transaction — add a transaction in the app first, then add spend to it');
     }
     const before = Core.calcTx(tx);
-    if (amount > before.remaining + Core.EPS && !args.allowOverspend) {
+    /* ওভারস্পেন্ড যাচাই পার্থক্যের (delta) ওপর — আগের এন্ট্রি থাকলে
+       পুরো অঙ্ক নয়, শুধু বাড়তি অংশটুকু বাকির সঙ্গে মেলানো হয়।
+       ডুপ্লিকেট (delta ০) হলে কিছুই লেখা হয় না — সফলভাবে ফেরে। */
+    const prevEntry = (tx.spendLog || []).find(e => e && e.date === date && String(e.source || '') === 'mcp');
+    const prevAmt = prevEntry ? (+prevEntry.amount || 0) : 0;
+    const delta = Math.round((amount - prevAmt) * 100) / 100;
+    if (delta === 0 && prevEntry) {
+      const dup = sanitizeOutput({
+        customer: { code: c.code, name: c.name },
+        transactionId: tx.id, date: date, amountAddedUsd: 0,
+        usedUsd: r2(before.used), remainingUsd: r2(before.remaining),
+        status: before.status, dueBdt: r2(Math.max(0, -before.remaining) * Core.customerRate(db.settings)),
+        overspend: before.remaining < -Core.EPS, duplicate: true
+      });
+      assertNoSecrets(dup);
+      return dup;
+    }
+    if (delta > before.remaining + Core.EPS && !args.allowOverspend) {
       throw toolError(
-        'spend $' + r2(amount).toFixed(2) + ' exceeds the remaining balance $' + r2(before.remaining).toFixed(2) +
+        'spend $' + r2(delta).toFixed(2) + ' for ' + date + ' exceeds the remaining balance $' + r2(before.remaining).toFixed(2) +
         ' for ' + c.code + ' (' + c.name + '). Pass allowOverspend:true to record it anyway (it will create a Due).',
-        { code: 'overspend', customerCode: c.code, transactionId: tx.id, amount: r2(amount), remainingUsd: r2(before.remaining) }
+        { code: 'overspend', customerCode: c.code, transactionId: tx.id, amount: r2(delta), remainingUsd: r2(before.remaining) }
       );
     }
-    tx.used = (+tx.used || 0) + amount;
+    const applied = SpendImport.applyDatedSpend(tx, date, amount, 'mcp');
+    if (!applied.applied) throw toolError('could not record spend for ' + date + ' (invalid date or amount)');
     tx.updatedAt = now;
     markOutbox(db, 'tx', tx.id);
     const after = Core.calcTx(tx);
     const result = sanitizeOutput({
       customer: { code: c.code, name: c.name },
-      transactionId: tx.id, date: tx.date || '', amountAddedUsd: r2(amount),
+      transactionId: tx.id, date: date, amountAddedUsd: r2(applied.delta),
       usedUsd: r2(after.used), remainingUsd: r2(after.remaining),
       status: after.status, dueBdt: r2(Math.max(0, -after.remaining) * Core.customerRate(db.settings)),
-      overspend: after.remaining < -Core.EPS
+      overspend: after.remaining < -Core.EPS, duplicate: false
     });
     assertNoSecrets(result);
     await persistDb(dir, db, {
       ts: now, tool: name, source,
-      args: { customerCode: c.code, transactionId: tx.id, amount: r2(amount), allowOverspend: !!args.allowOverspend },
+      args: { customerCode: c.code, transactionId: tx.id, date: date, amount: r2(amount), allowOverspend: !!args.allowOverspend },
       result: { usedUsd: result.usedUsd, remainingUsd: result.remainingUsd, status: result.status }
     });
     return result;

@@ -200,6 +200,52 @@
     return ms;
   }
 
+  /* ---------- সিঙ্ক ইন্টারভাল (v2.3.1 — H1) ----------
+     Settings-এ বসানো যায়: ১ / ২ / ৪ / ৬ / ১২ ঘণ্টা, ডিফল্ট ২।
+     ইন্টারভাল নিজে খরচ টানে না — অ্যাপের কোনো Meta সংযোগ নেই;
+     PC-র Muse প্রতি ইন্টারভালে MCP (অ্যাপ খোলা) বা Firestore
+     (অ্যাপ বন্ধ) দিয়ে খরচ লেখে (PC-SCHEDULE.md)। অ্যাপ খোলা থাকলে
+     এই ইন্টারভালে শুধু লোকাল ডাটা থেকে ব্যালেন্স আবার হিসাব হয়,
+     রিপোর্ট/সতর্কতা তাজা হয়, আর "শেষ চেক" সময় দেখায়। */
+  var SYNC_INTERVAL_PRESETS = [1, 2, 4, 6, 12];
+  var DEFAULT_SYNC_INTERVAL_HOURS = 2;
+  function parseSyncIntervalHours(v) {
+    var n = +v;
+    if (SYNC_INTERVAL_PRESETS.indexOf(n) !== -1) return n;
+    return DEFAULT_SYNC_INTERVAL_HOURS;
+  }
+  function syncIntervalHours(db) {
+    return parseSyncIntervalHours(db && db.settings ? db.settings.syncIntervalHours : null);
+  }
+  function intervalMs(hours) {
+    return parseSyncIntervalHours(hours) * 60 * 60 * 1000;
+  }
+
+  /* ---------- $৫ সতর্কতা: প্রথমবার নিচে নামলে, তারপর দিনে ১ বার ----------
+     prevAlerted: { customerId: 'YYYY-MM-DD' } — কোন কাস্টমারকে শেষ
+     কোন দিন সতর্ক করা হয়েছে (db.settings.lowBalanceAlerted-এ থাকে,
+     লোকাল সেটিংসের মতোই সংরক্ষিত হয়; সিঙ্কে গেলে অন্য ডিভাইসও জানে)।
+     নিয়ম: ব্যালেন্স সীমার নিচে (isLowBalance — Due নয়, Due-র নিজের
+     সারি সকালের সারাংশে আছে) আর আজ এখনো সতর্ক করা হয়নি → নতুন সতর্কতা।
+     একই দিনে একই কাস্টমারকে দ্বিতীয়বার নয় — চক্র যতবারই চলুক।
+     ফেরত: { newlyLow: [সারি], alerted: আপডেট করা ম্যাপ } — pure, কোনো
+     মিউটেশন নয়; ম্যাপ সংরক্ষণ app.js-এর কাজ। */
+  function lowBalanceAlerts(db, core, prevAlerted, todayISO) {
+    var today = String(todayISO || '').slice(0, 10);
+    var prev = (prevAlerted && typeof prevAlerted === 'object') ? prevAlerted : {};
+    var alerted = {};
+    Object.keys(prev).forEach(function (k) { alerted[k] = prev[k]; });
+    var newlyLow = [];
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(today)) return { newlyLow: newlyLow, alerted: alerted };
+    balanceRows(db, core).forEach(function (r) {
+      if (!r.low) return;
+      if (alerted[r.c.id] === today) return;
+      alerted[r.c.id] = today;
+      newlyLow.push(r);
+    });
+    return { newlyLow: newlyLow, alerted: alerted };
+  }
+
   /* ---------- শেয়ার করার টেক্সট (বাংলা, ব্যবহারকারীর নিজের ব্যবহারের জন্য) ---------- */
   function usd2(n) {
     var v = +n || 0;
@@ -241,6 +287,9 @@
     datedSpendEvents, daysLeftFromEvents, daysLeftFor,
     balanceRows, waKindForRow,
     morningItems, waKindForItem, KIND_RANK,
-    msUntilReportTime, reportShareText, morningShareText
+    msUntilReportTime, reportShareText, morningShareText,
+    SYNC_INTERVAL_PRESETS, DEFAULT_SYNC_INTERVAL_HOURS,
+    parseSyncIntervalHours, syncIntervalHours, intervalMs,
+    lowBalanceAlerts
   };
 });
