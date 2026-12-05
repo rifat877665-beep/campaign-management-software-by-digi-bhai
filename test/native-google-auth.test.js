@@ -106,22 +106,22 @@ function fakeStorage() {
   assert.ok(F0.GOOGLE_SCOPES.includes('https://www.googleapis.com/auth/drive.appdata'));
   assert.ok(F0.GOOGLE_SCOPES.includes('https://www.googleapis.com/auth/drive.file'));
 
-  // (2) Re-login decision matrix (B) — current versionCode is 15 (v2.3.4).
+  // (2) Re-login decision matrix (B) — current versionCode is 16 (v2.4.0).
   const F = F0;
-  assert.strictEqual(F.shouldForceRelogin({ storedCode: '15', currentCode: 15, hasSession: true, platform: 'capacitor' }), false, 'same code: no relogin');
-  assert.strictEqual(F.shouldForceRelogin({ storedCode: '14', currentCode: 15, hasSession: true, platform: 'capacitor' }), true, 'old code: relogin');
-  assert.strictEqual(F.shouldForceRelogin({ storedCode: null, currentCode: 15, hasSession: true, platform: 'capacitor' }), true, 'no marker + session (v2.3.2 updater): relogin once');
-  assert.strictEqual(F.shouldForceRelogin({ storedCode: null, currentCode: 15, hasSession: false, platform: 'capacitor' }), false, 'no marker + no session (fresh install): just store marker');
-  assert.strictEqual(F.shouldForceRelogin({ storedCode: '', currentCode: 15, hasSession: true, platform: 'capacitor' }), true, 'empty marker counts as missing');
-  assert.strictEqual(F.shouldForceRelogin({ storedCode: '14', currentCode: 15, hasSession: true, platform: 'electron' }), false, 'PC never force-relgoins');
-  assert.strictEqual(F.shouldForceRelogin({ storedCode: '14', currentCode: 15, hasSession: true, platform: 'web' }), false, 'web never force-relogins');
+  assert.strictEqual(F.shouldForceRelogin({ storedCode: '16', currentCode: 16, hasSession: true, platform: 'capacitor' }), false, 'same code: no relogin');
+  assert.strictEqual(F.shouldForceRelogin({ storedCode: '15', currentCode: 16, hasSession: true, platform: 'capacitor' }), true, 'old code: relogin');
+  assert.strictEqual(F.shouldForceRelogin({ storedCode: null, currentCode: 16, hasSession: true, platform: 'capacitor' }), true, 'no marker + session (v2.3.2 updater): relogin once');
+  assert.strictEqual(F.shouldForceRelogin({ storedCode: null, currentCode: 16, hasSession: false, platform: 'capacitor' }), false, 'no marker + no session (fresh install): just store marker');
+  assert.strictEqual(F.shouldForceRelogin({ storedCode: '', currentCode: 16, hasSession: true, platform: 'capacitor' }), true, 'empty marker counts as missing');
+  assert.strictEqual(F.shouldForceRelogin({ storedCode: '15', currentCode: 16, hasSession: true, platform: 'electron' }), false, 'PC never force-relgoins');
+  assert.strictEqual(F.shouldForceRelogin({ storedCode: '15', currentCode: 16, hasSession: true, platform: 'web' }), false, 'web never force-relogins');
   assert.strictEqual(F.shouldForceRelogin({ storedCode: '14', currentCode: null, hasSession: true, platform: 'capacitor' }), false, 'unknown current code: no relogin');
 
   // (3) Version-code marker round-trip.
   const st = fakeStorage();
   assert.strictEqual(F.readLastVersionCode(st), null);
-  F.writeLastVersionCode(15, st);
-  assert.strictEqual(F.readLastVersionCode(st), '15');
+  F.writeLastVersionCode(16, st);
+  assert.strictEqual(F.readLastVersionCode(st), '16');
   assert.strictEqual(F.LAST_VERSION_CODE_KEY, 'cmsdb_last_version_code');
 
   // (4) Native login success path (fake client ID via test hook).
