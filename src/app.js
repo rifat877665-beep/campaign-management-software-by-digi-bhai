@@ -34,6 +34,67 @@ const negCls = n => (n < -C.EPS ? 'neg' : '');
 const custById = id => db.customers.find(c => c.id === id);
 const custName = id => (custById(id) || { name: t('cust.deletedName') }).name;
 const isElectron = () => !!(window.api && window.api.load);
+const Proofs = window.Proofs;
+
+/* ---------- পেমেন্ট প্রুফ 📎 (LOCAL-ONLY v1, v2.2.0 Phase B) ----------
+   প্রুফ কখনো db-তে ঢোকে না, কখনো সিঙ্ক/ব্যাকআপে যায় না।
+   Electron: main.js-এর proofs/ ফোল্ডার; ওয়েব/Capacitor: আলাদা
+   localStorage key `cmsdb_proofs` (src/proofs.js)। */
+function fileToDataUrl(file) {
+  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => rej(new Error('read failed')); r.readAsDataURL(file); });
+}
+async function proofAdd(txId, file) {
+  if (!file || !String(file.type || '').startsWith('image/')) throw new Error('not image');
+  const small = await Proofs.downscaleDataUrl(await fileToDataUrl(file));
+  if (isElectron()) {
+    const r = await window.api.proofs.save(txId, small);
+    if (!r.ok) throw new Error(r.error || 'save failed');
+    return { id: r.id };
+  }
+  return new Proofs.WebProofStore().add(txId, small);
+}
+async function proofList(txId) {
+  if (isElectron()) { try { return await window.api.proofs.list(txId); } catch (e) { return []; } }
+  return new Proofs.WebProofStore().list(txId);
+}
+async function proofCount(txId) { return (await proofList(txId)).length; }
+async function proofDataUrls(txId) {
+  if (isElectron()) {
+    const out = [];
+    for (const p of await proofList(txId)) { const r = await window.api.proofs.get(txId, p.id); if (r.ok) out.push({ id: p.id, dataUrl: r.dataUrl }); }
+    return out;
+  }
+  return proofList(txId);
+}
+async function proofDelete(txId, proofId) {
+  if (isElectron()) { const r = await window.api.proofs.del(txId, proofId); return !!r.ok; }
+  return new Proofs.WebProofStore().remove(txId, proofId);
+}
+/* render()-এর পর 📎 ব্যাজগুলোতে আসল সংখ্যা বসানো হয় (async — render
+   নিজে sync থাকে)। সংখ্যা ০ হলে ব্যাজ লুকিয়ে যায়। */
+async function refreshProofBadges() {
+  document.querySelectorAll('[data-proof-for]').forEach(async el => {
+    const n = await proofCount(el.dataset.proofFor);
+    el.textContent = n > 0 ? '📎' + n : '📎';
+    el.style.display = n > 0 ? '' : 'none';
+  });
+  document.querySelectorAll('[data-proof-for-cust]').forEach(async el => {
+    const ids = db.tx.filter(x => x.customerId === el.dataset.proofForCust).map(x => x.id);
+    let n = 0;
+    if (isElectron()) { for (const id of ids) n += await proofCount(id); }
+    else n = new Proofs.WebProofStore().countForTxIds(ids);
+    el.textContent = n > 0 ? '📎' + n : '';
+    const btn = el.closest('button'); if (btn) btn.style.display = n > 0 ? '' : 'none';
+  });
+}
+function relTime(iso) {
+  if (!iso) return t('sync.never');
+  const ms = Date.now() - new Date(iso).getTime();
+  if (ms < 60 * 1000) return t('sync.agoJustNow');
+  if (ms < 60 * 60 * 1000) return Math.floor(ms / 60000) + ' ' + t('sync.agoMin');
+  if (ms < 24 * 60 * 60 * 1000) return Math.floor(ms / 3600000) + ' ' + t('sync.agoHour');
+  return Math.floor(ms / 86400000) + ' ' + t('sync.agoDay');
+}
 
 function toast(msg, err) {
   const el = $('#toast'); el.textContent = msg; el.className = 'toast' + (err ? ' err' : '');
@@ -199,9 +260,9 @@ async function exportCsv(name, rows) {
 
 /* ---------- মডাল ---------- */
 function closeModal() { $('#overlay').classList.add('hidden'); $('#overlay').innerHTML = ''; document.body.classList.remove('has-modal'); }
-function modal({ title, body, saveLabel, onSave, wide, noFooter, onOpen, extraFooter = '' }) {
+function modal({ title, body, saveLabel, onSave, wide, noFooter, onOpen, extraFooter = '', sheet, confirm }) {
   const ov = $('#overlay'); ov.oninput = null;
-  ov.innerHTML = `<div class="modal ${wide ? 'wide' : ''}" role="dialog"><header><h2>${esc(title)}</h2><button class="x no-print" data-m="close" aria-label="${esc(t('common.close'))}">×</button></header><div class="body">${body}</div>${noFooter ? '' : `<footer class="no-print">${extraFooter}<button class="btn" data-m="close">${esc(t('common.cancel'))}</button><button class="btn pri" data-m="save">${esc(saveLabel || t('common.save'))}</button></footer>`}</div>`;
+  ov.innerHTML = `<div class="modal ${wide ? 'wide' : ''} ${sheet ? 'sheet' : ''} ${confirm ? 'confirm' : ''}" role="dialog"><header><h2>${esc(title)}</h2><button class="x no-print" data-m="close" aria-label="${esc(t('common.close'))}">×</button></header><div class="body">${body}</div>${noFooter ? '' : `<footer class="no-print">${extraFooter ? extraFooter + '<span class="sp"></span>' : ''}<button class="btn" data-m="close">${esc(t('common.cancel'))}</button><button class="btn pri" data-m="save">${esc(saveLabel || t('common.save'))}</button></footer>`}</div>`;
   ov.classList.remove('hidden'); document.body.classList.add('has-modal');
   const first = ov.querySelector('input:not([type=hidden]),select'); if (first) first.focus();
   const save = async () => {
@@ -212,14 +273,15 @@ function modal({ title, body, saveLabel, onSave, wide, noFooter, onOpen, extraFo
   ov.onclick = async e => {
     if (e.target === ov || e.target.dataset.m === 'close') return closeModal();
     if (e.target.dataset.m === 'save') return save();
-    const a = e.target.closest('[data-act]'); if (a && actions[a.dataset.act]) actions[a.dataset.act](a.dataset);
+    const a = e.target.closest('[data-act]'); if (a && actions[a.dataset.act]) actions[a.dataset.act](a.dataset, a);
   };
   if (onOpen) onOpen(ov);
+  refreshProofBadges();
 }
 function confirmBox(msg, okLabel) {
   return new Promise(res => {
     let done = false;
-    modal({ title: t('common.confirm'), body: `<p style="margin:4px 0;line-height:1.7">${msg}</p>`, saveLabel: okLabel || t('common.yesConfirm'), onSave: () => { done = true; res(true); } });
+    modal({ title: t('common.confirm'), confirm: true, body: `<p style="margin:4px 0;line-height:1.7">${msg}</p>`, saveLabel: okLabel || t('common.yesConfirm'), onSave: () => { done = true; res(true); } });
     const ov = $('#overlay'); const prev = ov.onclick;
     ov.onclick = e => { prev(e); if (!done && (e.target === ov || e.target.dataset.m === 'close')) { done = true; res(false); } };
   });
@@ -234,8 +296,22 @@ const NAV = [
 function renderNav() {
   const html = NAV.map(([k, i, tk]) => `<button class="${view === k ? 'on' : ''}" data-go="${k}"><span class="ic"><img class="nav-ic" src="assets/icons/svg/${i}.svg" alt=""></span><span class="lbl">${esc(t(tk))}</span></button>`).join('');
   $('#nav').innerHTML = html;
-  const bn = $('#bottomNav'); if (bn) bn.innerHTML = html;
+  /* ফোনের bottom nav-এ এক লাইনের ছোট লেবেল (v2.2.0 Phase B §4):
+     ড্যাশবোর্ড / কাস্টমার / লেনদেন / ফান্ড / রিপোর্ট / সেটিংস। */
+  const bn = $('#bottomNav'); if (bn) bn.innerHTML = NAV.map(([k, i]) => `<button class="${view === k ? 'on' : ''}" data-go="${k}"><span class="ic"><img class="nav-ic" src="assets/icons/svg/${i}.svg" alt=""></span><span class="lbl">${esc(t('nav.short.' + k))}</span></button>`).join('');
   $('#title').textContent = t(NAV.find(n => n[0] === view)[2]);
+}
+/* ফোনে Topbar থেকে সরানো বাটনগুলো পেজের ভেতরে আসে (প্ল্যান §3):
+   প্রাইমারি অ্যাকশন পূর্ণ প্রস্থে, CSV ⋯ মেনুতে। ডেস্কটপে এই সারি
+   লুকানো থাকে (CSS)। */
+function pageActions(primary, menuItems) {
+  if (!menuItems) return `<div class="page-actions">${primary}</div>`;
+  return `<div class="page-actions">${primary}<div class="more-wrap"><button class="btn more-btn" data-act="moreMenu" aria-label="${esc(t('common.more'))}">⋯</button><div class="more-menu">${menuItems}</div></div></div>`;
+}
+function resolveTheme() {
+  const th = (db.settings && db.settings.theme) || 'light';
+  if (th === 'system') return (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+  return th;
 }
 function renderLangSwitch() {
   const ls = $('#langSwitch'); if (!ls) return;
@@ -243,13 +319,23 @@ function renderLangSwitch() {
   ls.innerHTML = `<button class="lang-btn ${lang === 'en' ? 'on' : ''}" data-lang="en">EN</button><button class="lang-btn ${lang === 'bn' ? 'on' : ''}" data-lang="bn">বাংলা</button>`;
 }
 function go(k) { view = k; render(); }
-document.addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b) go(b.dataset.go); });
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-go]'); if (b) go(b.dataset.go);
+  if (!e.target.closest('.more-wrap')) document.querySelectorAll('.more-menu.open').forEach(m => m.classList.remove('open'));
+});
 
 function render() {
   if (!db) return;
   /* Leaving a page hides the margin again (privacy: clients must never see profit). */
-  if (view !== lastView) { marginVisible = false; lastView = view; }
-  document.documentElement.dataset.theme = db.settings.theme || 'light';
+  if (view !== lastView) {
+    marginVisible = false; lastView = view;
+    /* Search state never persists across pages (v2.2.0 Phase B §8):
+       পেজ ছাড়লেই খোঁজ মুছে যাবে — ফিরে এলে খালি সার্চের মৃত প্রান্ত নয়। */
+    ui.cust = { q: '', status: '', filtersOpen: false };
+    ui.tx = { q: '', status: '', cust: '', from: '', to: '', filtersOpen: false };
+    ui.fund = { q: '' };
+  }
+  document.documentElement.dataset.theme = resolveTheme();
   renderNav();
   renderLangSwitch();
   const v = $('#view'), top = $('#topActions');
@@ -257,6 +343,7 @@ function render() {
   ({ dashboard: viewDashboard, customers: viewCustomers, tx: viewTx, fund: viewFund, reports: viewReports, settings: viewSettings })[view](v, top);
   v.scrollTop = scroll;
   updateSyncPill();
+  refreshProofBadges();
 }
 
 /* ---------- ড্যাশবোর্ড ---------- */
@@ -272,8 +359,12 @@ function viewDashboard(v, top) {
   const s = db.settings, f = C.fundSummary(db), all = C.profitOf(db, db.tx);
   const sums = db.customers.map(c => ({ c, s: C.customerSummary(db, c) }));
   const dueUsd = sums.reduce((a, x) => a + (x.s.remaining < -C.EPS ? -x.s.remaining : 0), 0);
-  const need = Math.max(0, all.dollars - f.loaded);
-  const m = C.monthly(db, 6), mx = Math.max(1, ...m.map(x => Math.max(x.paid, x.profit)));
+  /* v2.1.5: ফান্ডের তিন অবস্থা — লোড করা ডলার বনাম ক্লায়েন্টদের দেওয়া
+     মোট ডলার। loaded > received → বাড়তি; loaded < received → দরকার;
+     প্রায় সমান (১ সেন্টের মধ্যে) → সম্পূর্ণ ব্যালান্স। আগের
+     max(0, received − loaded) শুধু ০.০০ দেখাত, বাড়তি লুকিয়ে যেত। */
+  const fundDiff = f.loaded - all.dollars;
+  const fundState = Math.abs(fundDiff) < 0.01 ? 'balanced' : (fundDiff > 0 ? 'extra' : 'needed');
   const st = { Running: 0, Completed: 0, Pending: 0, Due: 0 };
   db.tx.forEach(tx => { const k = C.calcTx(tx); if (k.status === 'Due') st.Due++; else if (tx.status in st) st[tx.status]++; else st.Running++; });
   const dues = sums.filter(x => x.s.remaining < -C.EPS).sort((a, b) => a.s.remaining - b.s.remaining);
@@ -282,37 +373,35 @@ function viewDashboard(v, top) {
   const empty = !db.customers.length && !db.tx.length;
   v.innerHTML = `
   ${empty ? `<div class="card" style="margin-bottom:14px"><h3>${esc(t('dash.welcome'))}</h3><p class="muted" style="margin-top:0">${esc(t('dash.welcomeDesc'))}</p><div class="row"><button class="btn pri" data-act="importXlsx">${esc(t('dash.importExcel'))}</button><button class="btn" data-act="newCust">+ ${esc(t('cust.new'))}</button><button class="btn" data-act="restoreFile">${esc(t('dash.restoreBackup'))}</button></div></div>` : ''}
+  ${pageActions(`<button class="btn pri" data-act="goTx">+ ${esc(t('tx.new'))}</button><button class="btn" data-act="newCust">+ ${esc(t('cust.new'))}</button>`)}
   <div class="grid kpis">
     <div class="card kpi indigo"><small>${esc(t('dash.totalCollected'))}</small><b>${bdt(all.paid)}</b><div class="sub">${db.tx.length} ${esc(t('dash.totalCollectedSub'))}</div></div>
     <div class="card kpi"><small>${esc(t('dash.totalReceived'))}</small><b>${usd(all.dollars)}</b><div class="sub">${esc(t('dash.totalReceivedSub'))}</div></div>
     <div class="card kpi"><small>${esc(t('dash.totalUsed'))}</small><b>${usd(all.used)}</b><div class="sub">${esc(t('dash.totalUsedSub'))} ${usd(all.dollars - all.used)}</div></div>
     <div class="card kpi ${dueUsd > C.EPS ? 'bad' : 'ok'}"><small>${esc(t('dash.totalDue'))}</small><b>${usd(dueUsd)}</b><div class="sub">${dues.length} ${esc(t('dash.totalDueSub'))}</div></div>
-    <div class="card kpi ok"><div class="kpi-head"><small>${esc(t('dash.margin'))}</small><button class="eye-btn" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈 ' + esc(t('dash.hideMargin')) : '👁️ ' + esc(t('dash.showMargin'))}</button></div><b class="${marginVisible ? '' : 'masked-val'}">${marginVisible ? bdt(all.margin) : '•••'}</b><div class="sub">${esc(t('dash.marginSub'))} ${marginVisible ? bdt(all.estProfit) : '•••'}</div></div>
+    <div class="card kpi ok"><div class="kpi-head"><small class="lbl-full">${esc(t('dash.margin'))}</small><small class="lbl-short">${esc(t('dash.marginShort'))}</small><button class="eye-btn" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈 ' + esc(t('dash.hideMargin')) : '👁️ ' + esc(t('dash.showMargin'))}</button></div><b class="${marginVisible ? '' : 'masked-val'}">${marginVisible ? bdt(all.margin) : '•••'}</b><div class="sub">${esc(t('dash.marginSub'))} ${marginVisible ? bdt(all.estProfit) : '•••'}</div></div>
   </div>
-  <div class="grid two" style="margin-bottom:14px">
-    <div class="card"><h3>${esc(t('dash.monthlyTitle'))}</h3>
-      <div class="bars">${m.map(x => `<div class="g"><div class="pair"><div class="bar a" title="${esc(t('dash.paid'))} ${bdt(x.paid)}" style="height:${Math.max(2, x.paid / mx * 150)}px"></div>${marginVisible ? `<div class="bar b" title="${esc(t('dash.profit'))} ${bdt(x.profit)}" style="height:${Math.max(2, Math.max(0, x.profit) / mx * 150)}px"></div>` : ''}</div><small>${x.key.slice(5)}/${x.key.slice(2, 4)}</small></div>`).join('')}</div>
-      <div class="legend"><span><i style="background:var(--brand)"></i>${esc(t('dash.paid'))}</span>${marginVisible ? `<span><i style="background:#34d399"></i>${esc(t('dash.profit'))}</span>` : ''}</div></div>
-    <div class="card"><h3>${esc(t('dash.statusTitle'))}</h3>${donut([{ l: t('dash.statusRunning'), v: st.Running, c: '#12a150' }, { l: t('dash.statusCompleted'), v: st.Completed, c: '#6d63ff' }, { l: t('dash.statusPending'), v: st.Pending, c: '#d98a00' }, { l: t('dash.statusDue'), v: st.Due, c: '#d92d20' }])}</div>
-  </div>
+  <div class="card dash-donut" style="margin-bottom:14px"><h3>${esc(t('dash.statusTitle'))}</h3>${donut([{ l: t('dash.statusRunning'), v: st.Running, c: '#12a150' }, { l: t('dash.statusCompleted'), v: st.Completed, c: '#6d63ff' }, { l: t('dash.statusPending'), v: st.Pending, c: '#d98a00' }, { l: t('dash.statusDue'), v: st.Due, c: '#d92d20' }])}</div>
   <div class="grid three" style="margin-bottom:14px">
-    <div class="card"><h3>${esc(t('dash.rateTitle'))}</h3>
-      <div class="form" style="grid-template-columns:1fr 1fr">
+    <div class="card dash-rate"><h3>${esc(t('dash.rateTitle'))}</h3>
+      <div class="form">
         <label>${esc(t('dash.baseRate'))}<input type="number" step="any" id="dBase" value="${s.baseRate}"></label>
         <label>${esc(t('dash.baseMargin'))}<input type="number" step="any" id="dMargin" value="${s.marginPct}"></label>
       </div>
       <div class="row" style="margin-top:12px"><div>${esc(t('dash.custRate'))} <b id="dCust">${bdt(C.customerRate(s))}</b></div><span class="sp"></span><button class="btn pri sm" data-act="saveRate">${esc(t('dash.update'))}</button></div>
       <div class="hint">${t('dash.rateHint')}</div></div>
-    <div class="card"><h3>${esc(t('dash.fundTitle'))}</h3>
+    <div class="card dash-fund"><h3>${esc(t('dash.fundTitle'))}</h3>
       <div class="list"><div class="it"><span>${esc(t('dash.fundLoaded'))}</span><b>${usd(f.loaded)}</b></div><div class="it"><span>${esc(t('dash.fundUsed'))}</span><b>${usd(f.used)}</b></div><div class="it"><span>${esc(t('dash.fundRemaining'))}</span><b>${usd(f.remaining)}</b></div>
-      <div class="it"><span>${esc(t('dash.fundNeed'))}</span><b class="${need > 0 ? 'neg' : ''}">${usd(need)}</b></div></div>
+      <div class="it"><span>${esc(t(fundState === 'extra' ? 'dash.fundExtra' : fundState === 'needed' ? 'dash.fundNeed' : 'dash.fundBalanced'))}</span><b class="${fundState === 'extra' ? 'pos' : fundState === 'needed' ? 'neg' : ''}">${usd(fundState === 'balanced' ? 0 : Math.abs(fundDiff))}</b></div></div>
       <div class="alert ${f.low ? 'bad' : 'ok'}" style="margin-top:10px">${f.low ? esc(t('dash.fundLow')) : esc(t('dash.fundOk'))}</div></div>
-    <div class="card"><h3>${esc(t('dash.alertsTitle'))}</h3>
+    <div class="card dash-alerts"><h3>${esc(t('dash.alertsTitle'))}</h3>
       ${dues.length || low.length ? '' : '<div class="muted">' + esc(t('dash.noAlerts')) + '</div>'}
       <div class="list">${dues.slice(0, 4).map(x => `<div class="it"><span>${esc(x.c.name)}</span><span><b class="neg">${usd(x.s.remaining)}</b> ${x.c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${x.c.id}" data-kind="due">WhatsApp</button>` : ''}</span></div>`).join('')}
-      ${low.slice(0, 4).map(x => `<div class="it"><span>${esc(x.c.name)} <small class="muted">${esc(t('dash.lowBalance'))}</small></span><b>${usd(x.s.remaining)}</b></div>`).join('')}</div></div>
+      ${low.slice(0, 4).map(x => `<div class="it"><span>${esc(x.c.name)} <small class="muted">${esc(t('dash.lowBalance'))}</small></span><span><b>${usd(x.s.remaining)}</b> ${x.c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${x.c.id}" data-kind="lowbalance">WhatsApp</button>` : ''}</span></div>`).join('')}</div></div>
   </div>
-  <div class="card"><h3>${esc(t('dash.recentTx'))}</h3>${recent.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.date'))}</th><th>${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th>${esc(t('common.status'))}</th></tr></thead><tbody>${recent.map(tx => { const k = C.calcTx(tx); return `<tr><td>${fdate(tx.date)}</td><td>${esc(custName(tx.customerId))}</td><td>${esc(tx.page)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${usd(k.dollars)}</td><td>${badge(k.status)}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="muted">' + esc(t('dash.noTx')) + '</div>'}</div>`;
+  <div class="card"><h3>${esc(t('dash.recentTx'))}</h3>${recent.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.date'))}</th><th>${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th>${esc(t('common.status'))}</th></tr></thead><tbody>${recent.map(tx => { const k = C.calcTx(tx); return `<tr><td>${fdate(tx.date)}</td><td>${esc(custName(tx.customerId))}</td><td>${esc(tx.page)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${usd(k.dollars)}</td><td>${badge(k.status)}</td></tr>`; }).join('')}</tbody></table></div>
+  <div class="phone-list">${recent.map(tx => { const k = C.calcTx(tx); return `<div class="pr-row"><div class="pr-main"><div class="pr-date">${fdate(tx.date)}</div><div class="pr-name">${esc(custName(tx.customerId))}</div></div><div class="pr-money"><b class="amt">${usd(k.remaining)}</b><small class="muted">${esc(t('tx.left'))}</small></div><button class="btn sm" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button></div>`; }).join('')}</div>
+  <div style="margin-top:12px"><button class="linklike" data-go="tx">${esc(t('dash.viewAllTx'))}</button></div>` : '<div class="muted">' + esc(t('dash.noTx')) + '</div>'}</div>`;
   const rec = () => { const b = +$('#dBase').value, m2 = +$('#dMargin').value; $('#dCust').textContent = bdt(m2 < 100 ? b / (1 - m2 / 100) : b); };
   $('#dBase').oninput = rec; $('#dMargin').oninput = rec;
 }
@@ -326,17 +415,52 @@ function custRows() {
 }
 function custTable() {
   const rows = custRows();
-  if (!rows.length) return `<div class="empty">${db.customers.length ? esc(t('cust.emptySearch')) : esc(t('cust.emptyNone'))}</div>`;
+  if (!rows.length) return `<div class="empty">${db.customers.length ? esc(t('cust.emptySearch')) : esc(t('cust.emptyNone'))}${ui.cust.q ? `<div style="margin-top:12px"><button class="btn" data-act="clearCustSearch">${esc(t('cust.clearSearch'))}</button></div>` : ''}</div>`;
   return `<table><thead><tr><th>${esc(t('cust.id'))}</th><th>${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th>${esc(t('common.phone'))}</th><th class="r">${esc(t('cust.txCount'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('cust.received'))}</th><th class="r">${esc(t('cust.used'))}</th><th class="r">${esc(t('cust.remaining'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>
-  ${rows.map(({ c, s }) => `<tr><td>${esc(c.code)}</td><td><b>${esc(c.name)}</b></td><td>${esc(c.page)}</td><td>${esc(c.phone)}</td><td class="r">${s.count}</td><td class="r">${bdt(s.paid)}</td><td class="r">${usd(s.received)}</td><td class="r">${usd(s.used)}</td><td class="r ${negCls(s.remaining)}">${usd(s.remaining)}</td><td>${badge(s.status)}</td>
+  ${rows.map(({ c, s }) => `<tr><td>${esc(c.code)}</td><td><b>${esc(c.name)}</b></td><td>${esc(c.page)}</td><td>${esc(c.phone)}</td><td class="r">${s.count}</td><td class="r">${bdt(s.paid)}</td><td class="r">${usd(s.received)}</td><td class="r">${usd(s.used)} ${usedPctHtml(s.used, s.received)}</td><td class="r ${negCls(s.remaining)}">${usd(s.remaining)}</td><td>${badge(s.status)}</td>
   <td class="act">${c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${c.id}" title="${esc(t('msg.waTitle'))}">💬</button>` : ''}<button class="btn sm" data-act="profile" data-id="${c.id}">${esc(t('common.view'))}</button><button class="btn sm" data-act="editCust" data-id="${c.id}">✏️</button><button class="btn sm danger" data-act="delCust" data-id="${c.id}">🗑</button></td></tr>`).join('')}</tbody></table>`;
+}
+/* ফোনের কাস্টমার কার্ড (প্ল্যান §2.2): নাম + স্ট্যাটাস, পেইজ/ফোন,
+   বড় বাকি $, প্রোগ্রেস বার + %, অ্যাকশন সর্বোচ্চ ৩টি/সারি।
+   💵/⚖️ কাজ করে কাস্টমারের সবচেয়ে নতুন লেনদেনের ওপর। */
+function latestTx(custId) {
+  const list = db.tx.filter(x => x.customerId === custId).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  return list[0] || null;
+}
+function latestNotedTx(custId) {
+  const list = db.tx.filter(x => x.customerId === custId && String(x.note || '').trim()).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  return list[0] || null;
+}
+function custCards() {
+  const rows = custRows();
+  if (!rows.length) return `<div class="empty">${db.customers.length ? esc(t('cust.emptySearch')) : esc(t('cust.emptyNone'))}${ui.cust.q ? `<div style="margin-top:12px"><button class="btn" data-act="clearCustSearch">${esc(t('cust.clearSearch'))}</button></div>` : ''}</div>`;
+  return rows.map(({ c, s }) => {
+    const q = usedPct(s.used, s.received);
+    const pct = s.received > 0 ? Math.max(0, Math.min(100, s.used / s.received * 100)) : 0;
+    const lt = latestTx(c.id), nt = latestNotedTx(c.id);
+    return `<article class="pcard">
+    <div class="pc-row1"><b class="pc-name">${esc(c.name)}</b><span class="pc-row1-right">${nt ? `<button class="icon-btn" data-act="viewNote" data-id="${nt.id}" title="${esc(t('tx.viewNote'))}" aria-label="${esc(t('tx.viewNote'))}">📝</button>` : ''}${badge(s.status)}</span></div>
+    <div class="pc-row2">${esc(c.page || t('profile.noPage'))}${c.phone ? ' · ' + esc(c.phone) : ''}</div>
+    <div class="pc-money"><div><small class="muted">${esc(t('cust.remaining'))}</small><br><b class="amt ${negCls(s.remaining)}">${usd(s.remaining)}</b></div><div class="pc-sub"><span>${esc(t('cust.received'))} ${usd(s.received)}</span><span>${esc(t('cust.used'))} ${usd(s.used)} · ${q.text}</span></div></div>
+    <div class="pbar-wrap"><div class="pbar ${q.cls || 'g'}"><i style="width:${pct.toFixed(0)}%"></i></div><small>${pct.toFixed(0)}% ${esc(t('tx.spentCol'))}</small></div>
+    <div class="pc-actions">${lt ? `<button class="btn" data-act="addUse" data-id="${lt.id}">${esc(t('tx.addSpend'))}</button><button class="btn" data-act="setBalance" data-id="${lt.id}">${esc(t('tx.setBalance'))}</button>` : ''}${c.phone ? `<button class="btn wa" data-act="wa" data-id="${c.id}">💬 WhatsApp</button>` : ''}</div>
+    <div class="pc-actions"><button class="btn" data-act="profile" data-id="${c.id}">👁️ ${esc(t('common.view'))}</button><button class="btn" data-act="editCust" data-id="${c.id}">✏️ ${esc(t('common.edit'))}</button><button class="btn danger" data-act="delCust" data-id="${c.id}">🗑 ${esc(t('common.delete'))}</button></div>
+    <div class="pc-proof"><button class="btn sm" data-act="viewCustProofs" data-id="${c.id}" style="display:none">📎 <span data-proof-for-cust="${c.id}"></span> ${esc(t('profile.proofs'))}</button></div>
+  </article>`;
+  }).join('');
 }
 function viewCustomers(v, top) {
   top.innerHTML = `<button class="btn" data-act="exportCust">⬇ CSV</button><button class="btn pri" data-act="newCust">+ ${esc(t('cust.new'))}</button>`;
-  v.innerHTML = `<div class="toolbar"><input class="search" id="fq" placeholder="${esc(t('cust.searchPh'))}" value="${esc(ui.cust.q)}">
-  <select id="fs"><option value="">${esc(t('cust.allStatus'))}</option>${['Active', 'Running with Due', 'Due', 'Pending', 'Settled', 'New'].map(s => `<option value="${s}" ${ui.cust.status === s ? 'selected' : ''}>${esc(t('status.' + s))}</option>`).join('')}</select>
-  <span class="muted" id="fc"></span></div><div class="tablewrap" id="tbl">${custTable()}</div>`;
-  const upd = () => { $('#tbl').innerHTML = custTable(); $('#fc').textContent = custRows().length + ' ' + t('cust.countSuffix'); };
+  /* ফোনে স্ট্যাটাস ফিল্টার "🔍 ফিল্টার" টগলের পেছনে (Transactions-এর মতো)। */
+  const filtersCollapsed = !ui.cust.filtersOpen && typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width:820px)').matches;
+  v.innerHTML = `${pageActions(`<button class="btn pri" data-act="newCust">+ ${esc(t('cust.new'))}</button>`, `<button class="btn" data-act="exportCust">⬇ CSV</button>`)}
+  <div class="toolbar"><input class="search" id="fq" placeholder="${esc(t('cust.searchPh'))}" value="${esc(ui.cust.q)}">
+  <span class="muted" id="fc"></span></div>
+  <button class="btn filter-toggle" data-act="toggleCustFilters">${esc(t('tx.filterToggle'))}</button>
+  <div class="cust-filters ${filtersCollapsed ? 'collapsed' : ''}" id="custFilters"><select id="fs"><option value="">${esc(t('cust.allStatus'))}</option>${['Active', 'Running with Due', 'Due', 'Pending', 'Settled', 'New'].map(s => `<option value="${s}" ${ui.cust.status === s ? 'selected' : ''}>${esc(t('status.' + s))}</option>`).join('')}</select></div>
+  <div class="tablewrap" id="tbl">${custTable()}</div>
+  <div class="phone-cards" id="ccards">${custCards()}</div>`;
+  const upd = () => { $('#tbl').innerHTML = custTable(); $('#ccards').innerHTML = custCards(); $('#fc').textContent = custRows().length + ' ' + t('cust.countSuffix'); refreshProofBadges(); };
   $('#fq').oninput = e => { ui.cust.q = e.target.value; upd(); };
   $('#fs').onchange = e => { ui.cust.status = e.target.value; upd(); };
   $('#fc').textContent = custRows().length + ' ' + t('cust.countSuffix');
@@ -344,6 +468,7 @@ function viewCustomers(v, top) {
 function custForm(c) {
   modal({
     title: c ? t('cust.edit') : t('cust.new'),
+    extraFooter: c ? `<button class="btn danger" data-act="delCustForm" data-id="${c.id}">${esc(t('cust.deleteCust'))}</button>` : '',
     body: `<div class="form"><label class="full">${esc(t('cust.nameLabel'))}<input name="name" value="${esc(c && c.name)}"></label>
       <label class="full">${esc(t('cust.pageLabel'))}<input name="page" value="${esc(c && c.page)}"></label>
       <label>${esc(t('cust.phoneLabel'))}<input name="phone" value="${esc(c && c.phone)}" placeholder="01XXXXXXXXX"></label>
@@ -363,13 +488,15 @@ function profile(id) {
   const txs = db.tx.filter(tx => tx.customerId === id).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   modal({
     title: c.name + ' ' + t('profile.titleSuffix'), wide: true, noFooter: true,
-    body: `<div class="row" style="justify-content:space-between;margin-bottom:12px"><div><div class="muted">${esc(c.code)} · ${esc(c.page || t('profile.noPage'))} · ${esc(c.phone || t('profile.noPhone'))}</div></div><div class="row no-print">
+    body: `<div class="row" style="justify-content:space-between;margin-bottom:12px"><div><div class="muted">${esc(c.code)} · ${esc(c.page || t('profile.noPage'))} · ${esc(c.phone || t('profile.noPhone'))}</div></div><div class="row no-print profile-wa">
       ${c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="update">${esc(t('profile.updateMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="due">${esc(t('profile.dueMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="paused">${esc(t('profile.pausedMsg'))}</button>` : ''}
-      <button class="btn sm" data-act="print">${esc(t('profile.print'))}</button></div></div>
-    <div class="grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:14px">
-      <div class="card kpi"><small>${esc(t('profile.totalPaid'))}</small><b style="font-size:19px">${bdt(s.paid)}</b></div><div class="card kpi"><small>${esc(t('profile.received'))}</small><b style="font-size:19px">${usd(s.received)}</b></div>
-      <div class="card kpi"><small>${esc(t('profile.used'))}</small><b style="font-size:19px">${usd(s.used)}</b></div><div class="card kpi ${s.remaining < -C.EPS ? 'bad' : 'ok'}"><small>${esc(t('profile.remaining'))} (${esc(t('status.' + s.status))})</small><b style="font-size:19px">${usd(s.remaining)}</b>${s.dueBdt ? `<div class="sub">${esc(t('profile.dueBdt'))} ${bdt(s.dueBdt)}</div>` : ''}</div></div>
-    ${txs.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.date'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.rateCol'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th><th>${esc(t('common.status'))}</th><th>${esc(t('common.note'))}</th></tr></thead><tbody>${txs.map(tx => { const k = C.calcTx(tx); return `<tr><td>${fdate(tx.date)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${N(k.rate)}</td><td class="r">${usd(k.dollars)}</td><td class="r">${usd(k.used)}</td><td class="r ${negCls(k.remaining)}">${usd(k.remaining)}</td><td>${badge(k.status)}</td><td>${esc(tx.note)}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">' + esc(t('profile.noTx')) + '</div>'}`
+      <button class="btn sm print-btn" data-act="print">${esc(t('profile.print'))}</button><div class="more-wrap phone-only"><button class="btn sm more-btn" data-act="moreMenu" aria-label="${esc(t('common.more'))}">⋯</button><div class="more-menu"><button class="btn sm" data-act="print">${esc(t('profile.print'))}</button></div></div></div></div>
+    <div class="row" style="margin-bottom:12px"><button class="btn sm" data-act="viewCustProofs" data-id="${id}" style="display:none">📎 <span data-proof-for-cust="${id}"></span> ${esc(t('profile.proofs'))}</button><button class="btn sm" data-act="editCust" data-id="${id}">✏️ ${esc(t('common.edit'))}</button></div>
+    <div class="grid profile-kpis">
+      <div class="card kpi"><small>${esc(t('profile.totalPaid'))}</small><b class="amt">${bdt(s.paid)}</b></div><div class="card kpi"><small>${esc(t('profile.received'))}</small><b class="amt">${usd(s.received)}</b></div>
+      <div class="card kpi"><small>${esc(t('profile.used'))}</small><b class="amt">${usd(s.used)}</b><div class="sub">${usedPctHtml(s.used, s.received, '')}</div></div><div class="card kpi ${s.remaining < -C.EPS ? 'bad' : 'ok'}"><small>${esc(t('profile.remaining'))} (${esc(t('status.' + s.status))})</small><b class="amt">${usd(s.remaining)}</b>${s.dueBdt ? `<div class="sub">${esc(t('profile.dueBdt'))} ${bdt(s.dueBdt)}</div>` : ''}</div></div>
+    ${txs.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.date'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.rateCol'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th><th>${esc(t('common.status'))}</th><th>${esc(t('common.note'))}</th></tr></thead><tbody>${txs.map(tx => { const k = C.calcTx(tx); return `<tr><td>${fdate(tx.date)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${N(k.rate)}</td><td class="r">${usd(k.dollars)}</td><td class="r">${usd(k.used)}</td><td class="r ${negCls(k.remaining)}">${usd(k.remaining)}</td><td>${badge(k.status)}</td><td>${esc(tx.note)} <button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">📎</button></td></tr>`; }).join('')}</tbody></table></div>
+    <div class="phone-list">${txs.map(tx => { const k = C.calcTx(tx); return `<div class="pr-row"><div class="pr-main"><div class="pr-date">${fdate(tx.date)}</div><div class="pr-name">${bdt(k.paid)} → ${usd(k.dollars)}</div></div><div class="pr-money"><b class="amt ${negCls(k.remaining)}">${usd(k.remaining)}</b><small class="muted">${esc(t('tx.left'))}</small></div><button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">📎</button></div>`; }).join('')}</div>` : '<div class="empty">' + esc(t('profile.noTx')) + '</div>'}`
   });
 }
 
@@ -383,24 +510,80 @@ function txRows() {
       (!f.from || tx.date >= f.from) && (!f.to || tx.date <= f.to);
   }).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 }
+/* v2.1.5 (আপডেট): ব্যবহৃত % — used ÷ received × 100; রঙ: <80% সবুজ,
+   80–99% অ্যাম্বার, ≥100% লাল। 100% মানে বাকি ০ → Settled; 100%-এর বেশি
+   মানে Due — core.js-এর নিয়মই % দেখে বোঝা যায়। received $0 হলে "—",
+   কখনো শূন্য দিয়ে ভাগ নয়। শুধু দেখানো — কোনো গণিত বদলানো হয়নি। */
+function usedPct(used, received) {
+  if (!(received > 0)) return { text: '—', cls: '' };
+  const p = used / received * 100;
+  return { text: p.toFixed(0) + '%', cls: p < 80 ? 'g' : p < 100 ? 'a' : 'r' };
+}
+const usedPctHtml = (used, received, sep) => { const q = usedPct(used, received); return `<span class="used-pct ${q.cls}">${sep === undefined ? '· ' : sep}${q.text}</span>`; };
+
 function txTable() {
   const rows = txRows();
-  if (!rows.length) return `<div class="empty">${db.tx.length ? esc(t('tx.emptySearch')) : esc(t('tx.emptyNone'))}</div>`;
+  if (!rows.length) return `<div class="empty">${db.tx.length ? esc(t('tx.emptySearch')) : esc(t('tx.emptyNone'))}${ui.tx.q ? `<div style="margin-top:12px"><button class="btn" data-act="clearTxSearch">${esc(t('tx.clearSearch'))}</button></div>` : ''}</div>`;
   const tot = rows.reduce((a, tx) => { const k = C.calcTx(tx); a.p += k.paid; a.m += k.marginCost; a.d += k.dollars; a.u += k.used; return a; }, { p: 0, m: 0, d: 0, u: 0 });
-  return `<table><thead><tr><th>${esc(t('common.date'))}</th><th>${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.marginCol'))}</th><th class="r">${esc(t('tx.rateCol'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th><th>${esc(t('common.status'))}</th><th>${esc(t('common.note'))}</th><th></th></tr></thead><tbody>
-  ${rows.map(tx => { const k = C.calcTx(tx); return `<tr><td>${fdate(tx.date)}</td><td><b>${esc(custName(tx.customerId))}</b></td><td>${esc(tx.page)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${bdt(k.marginCost)} <small class="muted">(${N(tx.marginPct)}%)</small></td><td class="r">${N(k.rate)}</td><td class="r">${usd(k.dollars)}</td><td class="r">${usd(k.used)}</td><td class="r ${negCls(k.remaining)}">${usd(k.remaining)}</td><td>${badge(k.status)}</td><td>${esc(tx.note)}</td>
-  <td class="act"><button class="btn sm" data-act="addUse" data-id="${tx.id}" title="${esc(t('tx.addSpendTitle'))}">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="editTx" data-id="${tx.id}">✏️</button><button class="btn sm danger" data-act="delTx" data-id="${tx.id}">🗑</button></td></tr>`; }).join('')}
-  <tr style="font-weight:800;background:rgba(79,70,229,.06)"><td colspan="3">${esc(t('tx.totalRow'))} (${rows.length})</td><td class="r">${bdt(tot.p)}</td><td class="r">${bdt(tot.m)}</td><td></td><td class="r">${usd(tot.d)}</td><td class="r">${usd(tot.u)}</td><td class="r">${usd(tot.d - tot.u)}</td><td colspan="3"></td></tr></tbody></table>`;
+  /* v2.1.5: প্রতি সারিতে খরচের প্রোগ্রেস বার + ব্যবহৃত $-এর পাশে %
+     ("$45.20 · 87%") — বার চোখের ঝলকে, % নির্ভুলতায়; রঙ একই নিয়মে
+     (<80% সবুজ, 80–99% অ্যাম্বার, ≥100% লাল); ফোনে জায়গা কম বলে বার
+     কলাম লুকানো থাকে (শুধু % দেখায়); মার্জিন কলাম 👁️ masking-এর
+     আওতায় (লুকানো থাকলে '•••'); নোট আইকন ও ⚖️ ব্যালান্স বাটন
+     অ্যাকশন কলামে। */
+  const pct = k => (k.dollars > 0 ? Math.max(0, Math.min(100, k.used / k.dollars * 100)) : 0);
+  const barCls = k => { const q = usedPct(k.used, k.dollars); return q.cls || 'g'; };
+  const marginCell = k => marginVisible ? `${bdt(k.marginCost)} <small class="muted">(${N(k.marginPct || 0)}%)</small>` : '•••';
+  return `<table><thead><tr><th>${esc(t('common.date'))}</th><th>${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.marginCol'))}</th><th class="r">${esc(t('tx.rateCol'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th><th class="spent-col">${esc(t('tx.spentCol'))}</th><th>${esc(t('common.status'))}</th><th>${esc(t('common.note'))}</th><th></th></tr></thead><tbody>
+  ${rows.map(tx => { const k = C.calcTx(tx); return `<tr><td>${fdate(tx.date)}</td><td><b>${esc(custName(tx.customerId))}</b></td><td>${esc(tx.page)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${marginCell(k)}</td><td class="r">${N(k.rate)}</td><td class="r">${usd(k.dollars)}</td><td class="r">${usd(k.used)} ${usedPctHtml(k.used, k.dollars)}</td><td class="r ${negCls(k.remaining)}">${usd(k.remaining)}</td><td class="spent-col"><div class="pbar-wrap"><div class="pbar ${barCls(k)}"><i style="width:${pct(k).toFixed(0)}%"></i></div><small>${pct(k).toFixed(0)}%</small></div></td><td>${badge(k.status)}</td><td>${esc(tx.note)} <button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" title="${esc(t('proof.view'))}" style="display:none">📎</button></td>
+  <td class="act"><button class="btn sm" data-act="addUse" data-id="${tx.id}" title="${esc(t('tx.addSpendTitle'))}">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="setBalance" data-id="${tx.id}" title="${esc(t('tx.setBalanceTitle'))}">${esc(t('tx.setBalance'))}</button><button class="btn sm" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}">📝</button><button class="btn sm" data-act="editTx" data-id="${tx.id}">✏️</button><button class="btn sm danger" data-act="delTx" data-id="${tx.id}">🗑</button></td></tr>`; }).join('')}
+  <tr style="font-weight:800;background:rgba(79,70,229,.06)"><td colspan="3">${esc(t('tx.totalRow'))} (${rows.length})</td><td class="r">${bdt(tot.p)}</td><td class="r">${marginVisible ? bdt(tot.m) : '•••'}</td><td></td><td class="r">${usd(tot.d)}</td><td class="r">${usd(tot.u)} ${usedPctHtml(tot.u, tot.d)}</td><td class="r">${usd(tot.d - tot.u)}</td><td class="spent-col"></td><td colspan="3"></td></tr></tbody></table>`;
+}
+/* ফোনের লেনদেন কার্ড (প্ল্যান §2.3): নাম + তারিখ, টাকার লাইন
+   (প্রদত্ত → প্রাপ্ত · ব্যবহৃত · বড় বাকি), প্রোগ্রেস বার + % +
+   স্ট্যাটাস, অ্যাকশন সর্বোচ্চ ৩টি/সারি। 🗑️ কার্ডেও আছে (টাস্ক §4)
+   আর এডিট ফর্মের নিচেও (প্ল্যান §3) — দুটোতেই নিশ্চিতকরণ লাগে। */
+function txTotals(rows) {
+  return rows.reduce((a, tx) => { const k = C.calcTx(tx); a.p += k.paid; a.m += k.marginCost; a.d += k.dollars; a.u += k.used; return a; }, { p: 0, m: 0, d: 0, u: 0 });
+}
+function txStripHtml(rows) {
+  const tot = txTotals(rows);
+  return `${esc(t('tx.totalRow'))}: ${esc(t('cust.paid'))} ${bdt(tot.p)} · ${esc(t('tx.leftCol'))} ${usd(tot.d - tot.u)} · ${rows.length} ${esc(t('dash.totalCollectedSub'))}`;
+}
+function txCards() {
+  const rows = txRows();
+  if (!rows.length) return `<div class="empty">${db.tx.length ? esc(t('tx.emptySearch')) : esc(t('tx.emptyNone'))}${ui.tx.q ? `<div style="margin-top:12px"><button class="btn" data-act="clearTxSearch">${esc(t('tx.clearSearch'))}</button></div>` : ''}</div>`;
+  return rows.map(tx => {
+    const k = C.calcTx(tx);
+    const q = usedPct(k.used, k.dollars);
+    const pct = k.dollars > 0 ? Math.max(0, Math.min(100, k.used / k.dollars * 100)) : 0;
+    return `<article class="pcard">
+    <div class="pc-row1"><b class="pc-name">${esc(custName(tx.customerId))}</b><span class="muted pc-date">${fdate(tx.date)}</span></div>
+    <div class="pc-row2">${esc(tx.page || '')}</div>
+    <div class="pc-money"><div class="pc-amounts"><span>${bdt(k.paid)} → ${usd(k.dollars)}</span><span class="muted">${esc(t('tx.usedCol'))} ${usd(k.used)}</span></div><div class="pc-remaining"><small class="muted">${esc(t('tx.leftCol'))}</small><br><b class="amt ${negCls(k.remaining)}">${usd(k.remaining)}</b></div></div>
+    <div class="pbar-wrap"><div class="pbar ${q.cls || 'g'}"><i style="width:${pct.toFixed(0)}%"></i></div><small>${pct.toFixed(0)}% · ${esc(t('status.' + k.status))}</small></div>
+    <div class="pc-actions"><button class="btn" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button><button class="btn" data-act="setBalance" data-id="${tx.id}">${esc(t('tx.setBalance'))}</button><button class="btn" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}">📝</button></div>
+    <div class="pc-actions"><button class="btn" data-act="editTx" data-id="${tx.id}">✏️ ${esc(t('common.edit'))}</button><button class="btn danger" data-act="delTx" data-id="${tx.id}">🗑 ${esc(t('common.delete'))}</button><button class="btn" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">📎</button></div>
+  </article>`;
+  }).join('');
 }
 function viewTx(v, top) {
   top.innerHTML = `<button class="btn" data-act="exportTx">⬇ CSV</button><button class="btn pri" data-act="newTx">+ ${esc(t('tx.new'))}</button>`;
   const f = ui.tx;
-  v.innerHTML = `<div class="toolbar"><input class="search" id="tq" placeholder="${esc(t('tx.searchPh'))}" value="${esc(f.q)}">
+  /* v2.1.5: ফোনে ফিল্টার ব্লক "🔍 ফিল্টার" টগলের পেছনে — ডিফল্টে বন্ধ,
+     টেবিলই প্রথমে দেখা যাবে। ডেস্কটপে টগল লুকানো, ফিল্টার সবসময় খোলা। */
+  const filtersCollapsed = !ui.tx.filtersOpen && typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width:820px)').matches;
+  v.innerHTML = `${pageActions(`<button class="btn pri" data-act="newTx">+ ${esc(t('tx.new'))}</button>`, `<button class="btn" data-act="exportTx">⬇ CSV</button>`)}
+  <div class="tx-total-strip" id="txStrip">${txStripHtml(txRows())}</div>
+  <button class="btn filter-toggle" id="filterToggle" data-act="toggleFilters">${esc(t('tx.filterToggle'))}</button>
+  <div class="toolbar tx-filters ${filtersCollapsed ? 'collapsed' : ''}" id="txFilters"><input class="search" id="tq" placeholder="${esc(t('tx.searchPh'))}" value="${esc(f.q)}">
   <select id="tc"><option value="">${esc(t('tx.allCust'))}</option>${db.customers.map(c => `<option value="${c.id}" ${f.cust === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
   <select id="ts"><option value="">${esc(t('tx.allStatus'))}</option>${['Active', 'Completed', 'Pending', 'Due'].map(s => `<option value="${s}" ${f.status === s ? 'selected' : ''}>${esc(t('status.' + s))}</option>`).join('')}</select>
-  <label class="muted">${esc(t('common.from'))} <input type="date" id="tf" value="${f.from}"></label><label class="muted">${esc(t('common.to'))} <input type="date" id="tt" value="${f.to}"></label></div>
-  <div class="tablewrap" id="tbl">${txTable()}</div>`;
-  const upd = () => { $('#tbl').innerHTML = txTable(); };
+  <label class="muted">${esc(t('common.from'))} <input type="date" id="tf" value="${f.from}"></label><label class="muted">${esc(t('common.to'))} <input type="date" id="tt" value="${f.to}"></label>
+  <button class="btn sm eye-btn" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈 ' + esc(t('dash.hideMargin')) : '👁️ ' + esc(t('dash.showMargin'))}</button></div>
+  <div class="tablewrap" id="tbl">${txTable()}</div>
+  <div class="phone-cards" id="tcards">${txCards()}</div>`;
+  const upd = () => { $('#tbl').innerHTML = txTable(); $('#tcards').innerHTML = txCards(); $('#txStrip').innerHTML = txStripHtml(txRows()); refreshProofBadges(); };
   $('#tq').oninput = e => { f.q = e.target.value; upd(); };
   $('#tc').onchange = e => { f.cust = e.target.value; upd(); };
   $('#ts').onchange = e => { f.status = e.target.value; upd(); };
@@ -411,8 +594,12 @@ function txForm(tx) {
   if (!db.customers.length) { toast(t('tx.needCustomer'), true); return; }
   const s = db.settings;
   const v = tx || { date: C.todayISO(), customerId: db.customers[0].id, page: db.customers[0].page, paid: '', rate: s.baseRate, marginPct: s.marginPct, used: 0, status: 'Running', note: '' };
+  /* নতুন লেনদেনের আইডি ফর্ম খোলার সময়ই ঠিক হয় — যাতে সংরক্ষণের
+     আগেও প্রুফ attach করা যায় (প্রুফ tx id দিয়ে বাঁধা থাকে)। */
+  const formTxId = tx ? tx.id : C.uid();
   modal({
     title: tx ? t('tx.edit') : t('tx.new'), wide: true,
+    extraFooter: tx ? `<button class="btn danger" data-act="delTxForm" data-id="${tx.id}">${esc(t('tx.deleteTx'))}</button>` : '',
     body: `<div class="form"><label>${esc(t('tx.dateLabel'))}<input type="date" name="date" value="${v.date}"></label>
       <label>${esc(t('tx.custLabel'))}<select name="customerId">${db.customers.map(c => `<option value="${c.id}" ${c.id === v.customerId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
       <label>${esc(t('tx.pageLabel'))}<input name="page" value="${esc(v.page)}"></label>
@@ -422,6 +609,7 @@ function txForm(tx) {
       <label>${esc(t('tx.usedLabel'))}<input type="number" step="any" name="used" value="${v.used}"></label>
       <label>${esc(t('tx.statusLabel'))}<select name="status">${['Running', 'Completed', 'Pending', 'Due'].map(x => `<option value="${x}" ${x === v.status ? 'selected' : ''}>${esc(t('status.' + x))}</option>`).join('')}</select></label>
       <label class="full">${esc(t('tx.noteLabel'))}<input name="note" value="${esc(v.note)}"></label>
+      <div class="full"><div class="row"><button type="button" class="btn sm" data-act="attachProof" data-id="${formTxId}">${esc(t('proof.attach'))}</button><span class="muted" id="proofCountLbl"></span></div><input type="file" id="proofInput" accept="image/*" capture="environment" style="display:none"><div class="hint">${esc(t('proof.localOnly'))}</div></div>
       <div class="full preview" id="pv"></div></div>`,
     onOpen: ov => {
       const g = n => ov.querySelector(`[name=${n}]`);
@@ -431,6 +619,17 @@ function txForm(tx) {
       };
       ov.oninput = pv; pv();
       g('customerId').onchange = e => { const c = custById(e.target.value); if (c) g('page').value = c.page || ''; };
+      const lbl = ov.querySelector('#proofCountLbl');
+      const updLbl = async () => { if (lbl) { const n = await proofCount(formTxId); lbl.textContent = n > 0 ? '📎' + n : ''; } };
+      updLbl();
+      const inp = ov.querySelector('#proofInput');
+      if (inp) inp.addEventListener('change', async e => {
+        const file = e.target.files && e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        try { await proofAdd(formTxId, file); toast(t('proof.added')); updLbl(); }
+        catch (err) { toast(t('proof.invalid'), true); }
+      });
     },
     onSave: async d => {
       if (!(+d.paid > 0)) { toast(t('tx.invalidPaid'), true); return false; }
@@ -438,16 +637,85 @@ function txForm(tx) {
       if (!d.date) { toast(t('tx.invalidDate'), true); return false; }
       const rec = { date: d.date, customerId: d.customerId, page: d.page.trim(), paid: +d.paid, rate: +d.rate, marginPct: +d.marginPct || 0, used: +d.used || 0, status: d.status, note: d.note.trim() };
       if (tx) { Object.assign(tx, rec); await commit(t('tx.updated'), [{ type: 'tx', id: tx.id }]); }
-      else { const nt = { id: C.uid(), ...rec }; db.tx.push(nt); await commit(t('tx.added'), [{ type: 'tx', id: nt.id }]); }
+      else { const nt = { id: formTxId, ...rec }; db.tx.push(nt); await commit(t('tx.added'), [{ type: 'tx', id: nt.id }]); }
     }
   });
 }
 function addUse(id) {
   const tx = db.tx.find(x => x.id === id); if (!tx) return; const k = C.calcTx(tx);
+  /* v2.1.5: দ্রুত চিপ ($5 / $10 / গতবারের অঙ্ক — গতবারেরটা settings-এ
+     মনে রাখা হয়), সংখ্যা কিবোর্ড, Enter চাপলেই Save। */
+  const lastAmt = +(db.settings.lastSpendAmt || 0);
+  const chips = [5, 10].map(a => `<button type="button" class="chip" data-amt="${a}">$${a}</button>`).join('') + (lastAmt > 0 ? `<button type="button" class="chip" data-amt="${lastAmt}">${esc(t('tx.lastChip'))} $${lastAmt}</button>` : '');
   modal({
-    title: t('tx.addSpendTitle'), saveLabel: t('tx.addSpendBtn'),
-    body: `<p class="muted" style="margin-top:0">${esc(custName(tx.customerId))} — ${esc(t('tx.spentSoFar'))} ${usd(k.used)}, ${esc(t('tx.left'))} ${usd(k.remaining)}</p><div class="form"><label class="full">${esc(t('tx.addSpendLabel'))}<input type="number" step="any" name="amt" placeholder="3.50"></label></div>`,
-    onSave: async d => { const a = +d.amt; if (!(a > 0)) { toast(t('tx.invalidSpend'), true); return false; } tx.used = (+tx.used || 0) + a; await commit(t('tx.addedSpend'), [{ type: 'tx', id: tx.id }]); }
+    title: t('tx.addSpendTitle'), saveLabel: t('tx.addSpendBtn'), sheet: true,
+    body: `<p class="muted" style="margin-top:0">${esc(custName(tx.customerId))} — ${esc(t('tx.spentSoFar'))} ${usd(k.used)}, ${esc(t('tx.left'))} ${usd(k.remaining)}</p><div class="chips">${chips}</div><div class="form"><label class="full">${esc(t('tx.addSpendLabel'))}<input type="number" step="any" name="amt" placeholder="3.50" inputmode="decimal"></label></div>`,
+    onOpen: ov => {
+      ov.querySelectorAll('.chip').forEach(ch => ch.onclick = () => { ov.querySelector('[name=amt]').value = ch.dataset.amt; ov.querySelector('[name=amt]').focus(); });
+      const inp = ov.querySelector('[name=amt]');
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ov.querySelector('[data-m=save]').click(); } });
+    },
+    onSave: async d => { const a = +d.amt; if (!(a > 0)) { toast(t('tx.invalidSpend'), true); return false; } tx.used = (+tx.used || 0) + a; db.settings.lastSpendAmt = a; await commit(t('tx.addedSpend'), [{ type: 'tx', id: tx.id }]); }
+  });
+}
+/* v2.1.5: ⚖️ ব্যালান্স — বাকি ব্যালান্স সরাসরি লিখলেই অ্যাপ নিজে হিসাব
+   করে: ব্যবহৃত = প্রাপ্ত − বাকি। ইউজারকে আর মাথায় হিসাব করতে হয় না। */
+function setBalance(id) {
+  const tx = db.tx.find(x => x.id === id); if (!tx) return; const k = C.calcTx(tx);
+  modal({
+    title: t('tx.setBalanceTitle'), saveLabel: t('tx.setBalanceBtn'), sheet: true,
+    body: `<p class="muted" style="margin-top:0">${esc(custName(tx.customerId))} — ${esc(t('tx.dollarsCol'))} ${usd(k.dollars)}, ${esc(t('tx.left'))} ${usd(k.remaining)}</p><div class="form"><label class="full">${esc(t('tx.setBalanceLabel'))}<input type="number" step="any" name="remaining" value="${k.remaining.toFixed(2)}" inputmode="decimal"></label></div>`,
+    onOpen: ov => {
+      const inp = ov.querySelector('[name=remaining]');
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ov.querySelector('[data-m=save]').click(); } });
+    },
+    onSave: async d => {
+      const rem = +d.remaining;
+      if (!isFinite(rem) || rem < 0 || rem > k.dollars + C.EPS) { toast(t('tx.invalidBalance'), true); return false; }
+      tx.used = Math.max(0, k.dollars - rem);
+      await commit(t('tx.balanceUpdated'), [{ type: 'tx', id: tx.id }]);
+    }
+  });
+}
+/* v2.1.5: নোট আইকন — নোট থাকলে মডালে দেখায়, না থাকলে জানায়। */
+function viewNote(id) {
+  const tx = db.tx.find(x => x.id === id); if (!tx) return;
+  const note = String(tx.note || '').trim();
+  modal({
+    title: t('tx.noteTitle') + ' — ' + custName(tx.customerId), noFooter: true, sheet: true,
+    body: note ? `<p style="margin:4px 0;line-height:1.8;white-space:pre-wrap">${esc(note)}</p>` : `<p class="muted" style="margin:4px 0">${esc(t('tx.noteEmpty'))}</p>`
+  });
+}
+
+/* ---------- পেমেন্ট প্রুফ ভিউয়ার ---------- */
+function viewProofs(txId) {
+  const tx = db.tx.find(x => x.id === txId);
+  modal({
+    title: t('proof.title') + (tx ? ' — ' + custName(tx.customerId) : ''), noFooter: true, sheet: true,
+    body: `<div id="proofViewer"><p class="muted">${esc(t('common.loading'))}</p></div><p class="hint">${esc(t('proof.localOnly'))}</p>`,
+    onOpen: ov => { renderProofViewer(ov, txId); }
+  });
+}
+async function renderProofViewer(ov, txId) {
+  const box = ov.querySelector('#proofViewer'); if (!box) return;
+  const items = await proofDataUrls(txId);
+  box.innerHTML = items.length ? items.map(p => `<figure class="proof-item"><img src="${p.dataUrl}" alt="proof"><figcaption><button class="btn sm danger" data-act="delProof" data-tx="${txId}" data-id="${p.id}">${esc(t('proof.delete'))}</button></figcaption></figure>`).join('') : `<p class="muted">${esc(t('proof.none'))}</p>`;
+}
+function viewCustProofs(custId) {
+  const c = custById(custId); if (!c) return;
+  modal({
+    title: t('profile.proofs') + ' — ' + c.name, noFooter: true, sheet: true,
+    body: `<div id="proofViewer"><p class="muted">${esc(t('common.loading'))}</p></div><p class="hint">${esc(t('proof.localOnly'))}</p>`,
+    onOpen: async ov => {
+      const box = ov.querySelector('#proofViewer'); if (!box) return;
+      const txs = db.tx.filter(x => x.customerId === custId).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+      const rows = [];
+      for (const tx of txs) {
+        const n = await proofCount(tx.id);
+        if (n > 0) rows.push(`<div class="it"><span>${fdate(tx.date)} · ${bdt(C.calcTx(tx).paid)}</span><button class="btn sm" data-act="viewProofs" data-id="${tx.id}">📎${n} · ${esc(t('proof.view'))}</button></div>`);
+      }
+      box.innerHTML = rows.length ? `<div class="list">${rows.join('')}</div>` : `<p class="muted">${esc(t('proof.none'))}</p>`;
+    }
   });
 }
 
@@ -456,18 +724,21 @@ function viewFund(v, top) {
   top.innerHTML = `<button class="btn" data-act="exportFund">⬇ CSV</button><button class="btn pri" data-act="newFund">+ ${esc(t('fund.new'))}</button>`;
   const f = C.fundSummary(db);
   const rows = [...db.fund].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  v.innerHTML = `<div class="grid kpis">
+  v.innerHTML = `${pageActions(`<button class="btn pri" data-act="newFund">+ ${esc(t('fund.new'))}</button>`, `<button class="btn" data-act="exportFund">⬇ CSV</button>`)}
+  <div class="grid kpis fund-kpis">
     <div class="card kpi"><small>${esc(t('fund.totalLoaded'))}</small><b>${usd(f.loaded)}</b><div class="sub">${esc(t('fund.totalCost'))} ${bdt(f.cost)}</div></div>
     <div class="card kpi"><small>${esc(t('fund.totalUsed'))}</small><b>${usd(f.used)}</b></div>
     <div class="card kpi ${f.low ? 'bad' : 'ok'}"><small>${esc(t('fund.remaining'))}</small><b>${usd(f.remaining)}</b></div>
     <div class="card kpi"><small>${esc(t('fund.avgRate'))}</small><b>${bdt(f.avgRate)}</b><div class="sub">${esc(t('fund.avgRateSub'))}</div></div>
     <div class="card kpi"><small>${esc(t('fund.status'))}</small><div class="alert ${f.low ? 'bad' : 'ok'}" style="margin-top:6px">${f.low ? esc(t('fund.low')) : esc(t('fund.ok'))}</div><div class="sub">${esc(t('fund.limitLabel'))} ${usd(db.settings.lowFundUsd)}</div></div></div>
-  <div class="tablewrap">${rows.length ? `<table><thead><tr><th>${esc(t('common.date'))}</th><th>${esc(t('fund.source'))}</th><th class="r">${esc(t('tx.rateCol'))} ৳</th><th class="r">${esc(t('fund.totalLoaded'))} $</th><th class="r">${esc(t('fund.totalCost'))}</th><th>${esc(t('common.note'))}</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td>${fdate(r.date)}</td><td>${esc(r.source)}</td><td class="r">${N(r.rate)}</td><td class="r">${usd(r.usd)}</td><td class="r">${bdt(r.rate * r.usd)}</td><td>${esc(r.note)}</td><td class="act"><button class="btn sm" data-act="editFund" data-id="${r.id}">✏️</button><button class="btn sm danger" data-act="delFund" data-id="${r.id}">🗑</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">' + esc(t('fund.empty')) + '</div>'}</div>`;
+  <div class="tablewrap">${rows.length ? `<table><thead><tr><th>${esc(t('common.date'))}</th><th>${esc(t('fund.source'))}</th><th class="r">${esc(t('tx.rateCol'))} ৳</th><th class="r">${esc(t('fund.totalLoaded'))} $</th><th class="r">${esc(t('fund.totalCost'))}</th><th>${esc(t('common.note'))}</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td>${fdate(r.date)}</td><td>${esc(r.source)}</td><td class="r">${N(r.rate)}</td><td class="r">${usd(r.usd)}</td><td class="r">${bdt(r.rate * r.usd)}</td><td>${esc(r.note)}</td><td class="act"><button class="btn sm" data-act="editFund" data-id="${r.id}">✏️</button><button class="btn sm danger" data-act="delFund" data-id="${r.id}">🗑</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">' + esc(t('fund.empty')) + '</div>'}</div>
+  <div class="phone-cards">${rows.length ? rows.map(r => `<article class="pcard"><div class="pc-row1"><div class="pr-main"><div class="pr-date">${fdate(r.date)}</div><div class="pc-source">${esc(r.source)}${r.note ? ` <span class="muted">— ${esc(r.note)}</span>` : ''}</div></div><div class="pc-remaining"><b class="amt">${usd(r.usd)}</b><br><small class="muted">${bdt(r.rate * r.usd)} · ${esc(t('tx.rateCol'))} ${N(r.rate)}</small></div></div><div class="pc-actions"><button class="btn" data-act="editFund" data-id="${r.id}">✏️ ${esc(t('common.edit'))}</button><button class="btn danger" data-act="delFund" data-id="${r.id}">🗑 ${esc(t('common.delete'))}</button></div></article>`).join('') : '<div class="empty">' + esc(t('fund.empty')) + '</div>'}</div>`;
 }
 function fundForm(r) {
   const v = r || { date: C.todayISO(), source: 'Bkash', rate: '', usd: '', note: '' };
   modal({
     title: r ? t('fund.edit') : t('fund.new'),
+    extraFooter: r ? `<button class="btn danger" data-act="delFundForm" data-id="${r.id}">${esc(t('fund.deleteFund'))}</button>` : '',
     body: `<div class="form"><label>${esc(t('common.date'))}<input type="date" name="date" value="${v.date}"></label>
     <label>${esc(t('fund.source'))}<input name="source" list="srcs" value="${esc(v.source)}"><datalist id="srcs"><option>Bkash<option>Nagad<option>Bank<option>Cash<option>Card<option>Binance</datalist></label>
     <label>${esc(t('tx.rateLabel'))}<input type="number" step="any" name="rate" value="${v.rate}"></label>
@@ -494,7 +765,7 @@ function repRange() {
   return ['0000-00-00', '9999-99-99'];
 }
 function viewReports(v, top) {
-  top.innerHTML = `<button class="btn" data-act="exportRep">⬇ ${esc(t('rep.title'))} CSV</button>`;
+  top.innerHTML = `<button class="btn" data-act="exportRep">⬇ ${esc(t('rep.title'))} CSV</button><button class="btn sm eye-btn" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈 ' + esc(t('dash.hideMargin')) : '👁️ ' + esc(t('dash.showMargin'))}</button>`;
   const [from, to] = repRange();
   const txs = db.tx.filter(tx => tx.date >= from && tx.date <= to);
   const funds = db.fund.filter(f => f.date >= from && f.date <= to);
@@ -502,16 +773,27 @@ function viewReports(v, top) {
   const byC = db.customers.map(c => { const l = txs.filter(tx => tx.customerId === c.id); return { c, n: l.length, ...C.profitOf(db, l) }; }).filter(x => x.n).sort((a, b) => b.paid - a.paid);
   const months = {}; db.tx.forEach(tx => { const k = (tx.date || '').slice(0, 7); (months[k] = months[k] || []).push(tx); });
   const mrows = Object.keys(months).sort().reverse().map(k => ({ k, n: months[k].length, ...C.profitOf(db, months[k]) }));
-  v.innerHTML = `<div class="toolbar"><select id="rp"><option value="month">${esc(t('rep.presetMonth'))}</option><option value="last">${esc(t('rep.presetLast'))}</option><option value="30">${esc(t('rep.preset30'))}</option><option value="all">${esc(t('rep.presetAll'))}</option><option value="custom">${esc(t('rep.presetCustom'))}</option></select>
+  /* v2.1.5: Reports পেজেও প্রফিট masking — ড্যাশবোর্ডের মতোই 👁️ দিয়ে
+     লুকানো থাকে; ক্লায়েন্ট পাশে বসে থাকলে মার্জিন/লাভ দেখা যাবে না। */
+  const msk = val => marginVisible ? val : '•••';
+  /* Dashboard-এর স্ট্যাটাস ডোনাট ফোনে এখানে ওপরে আসে (প্ল্যান §2.5);
+     PC-তে Dashboard-এই থাকে (CSS: .rep-donut ডেস্কটপে লুকানো)। */
+  const st = { Running: 0, Completed: 0, Pending: 0, Due: 0 };
+  db.tx.forEach(tx => { const k = C.calcTx(tx); if (k.status === 'Due') st.Due++; else if (tx.status in st) st[tx.status]++; else st.Running++; });
+  v.innerHTML = `${pageActions(`<button class="btn sm eye-btn" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈 ' + esc(t('dash.hideMargin')) : '👁️ ' + esc(t('dash.showMargin'))}</button>`, `<button class="btn" data-act="exportRep">⬇ ${esc(t('rep.title'))} CSV</button>`)}
+  <div class="card rep-donut" style="margin-bottom:14px"><h3>${esc(t('dash.statusTitle'))}</h3>${donut([{ l: t('dash.statusRunning'), v: st.Running, c: '#12a150' }, { l: t('dash.statusCompleted'), v: st.Completed, c: '#6d63ff' }, { l: t('dash.statusPending'), v: st.Pending, c: '#d98a00' }, { l: t('dash.statusDue'), v: st.Due, c: '#d92d20' }])}</div>
+  <div class="toolbar"><select id="rp"><option value="month">${esc(t('rep.presetMonth'))}</option><option value="last">${esc(t('rep.presetLast'))}</option><option value="30">${esc(t('rep.preset30'))}</option><option value="all">${esc(t('rep.presetAll'))}</option><option value="custom">${esc(t('rep.presetCustom'))}</option></select>
   <span id="rc" class="row ${ui.rep.preset === 'custom' ? '' : 'hidden'}"><input type="date" id="rf" value="${ui.rep.from}"> — <input type="date" id="rt" value="${ui.rep.to}"></span></div>
-  <div class="grid kpis"><div class="card kpi indigo"><small>${esc(t('rep.totalCollected'))}</small><b>${bdt(P.paid)}</b><div class="sub">${txs.length} ${esc(t('dash.totalCollectedSub'))}</div></div>
-  <div class="card kpi ok"><small>${esc(t('rep.margin'))}</small><b>${bdt(P.margin)}</b></div>
+  <div class="grid kpis rep-kpis"><div class="card kpi indigo"><small>${esc(t('rep.totalCollected'))}</small><b>${bdt(P.paid)}</b><div class="sub">${txs.length} ${esc(t('dash.totalCollectedSub'))}</div></div>
+  <div class="card kpi ok"><small>${esc(t('rep.margin'))}</small><b class="${marginVisible ? '' : 'masked-val'}">${msk(bdt(P.margin))}</b></div>
   <div class="card kpi"><small>${esc(t('rep.dollarsGiven'))}</small><b>${usd(P.dollars)}</b><div class="sub">${esc(t('rep.estCost'))} ${bdt(P.estCost)}</div></div>
-  <div class="card kpi ${P.estProfit >= 0 ? 'ok' : 'bad'}"><small>${esc(t('rep.estProfit'))}</small><b>${bdt(P.estProfit)}</b><div class="sub">${esc(t('rep.avgRate'))} ${N(P.avgRate)}</div></div>
+  <div class="card kpi ${P.estProfit >= 0 ? 'ok' : 'bad'}"><small>${esc(t('rep.estProfit'))}</small><b class="${marginVisible ? '' : 'masked-val'}">${msk(bdt(P.estProfit))}</b><div class="sub">${esc(t('rep.avgRate'))} ${N(P.avgRate)}</div></div>
   <div class="card kpi"><small>${esc(t('rep.fundLoadedPeriod'))}</small><b>${usd(funds.reduce((s, f) => s + f.usd, 0))}</b></div></div>
-  <div class="note" style="margin-bottom:14px">${t('rep.profitNote')}</div>
-  <div class="grid two"><div><div class="sect">${esc(t('rep.byCustomer'))}</div><div class="tablewrap">${byC.length ? `<table><thead><tr><th>${esc(t('common.name'))}</th><th class="r">${esc(t('rep.txCol'))}</th><th class="r">${esc(t('rep.collectedCol'))}</th><th class="r">${esc(t('rep.marginCol'))}</th><th class="r">${esc(t('rep.profitCol'))}</th></tr></thead><tbody>${byC.map(x => `<tr><td>${esc(x.c.name)}</td><td class="r">${x.n}</td><td class="r">${bdt(x.paid)}</td><td class="r">${bdt(x.margin)}</td><td class="r">${bdt(x.estProfit)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">' + esc(t('rep.empty')) + '</div>'}</div></div>
-  <div><div class="sect">${esc(t('rep.byMonth'))}</div><div class="tablewrap">${mrows.length ? `<table><thead><tr><th>${esc(t('rep.monthCol'))}</th><th class="r">${esc(t('rep.txCol'))}</th><th class="r">${esc(t('rep.collectedCol'))}</th><th class="r">${esc(t('rep.profitCol'))}</th></tr></thead><tbody>${mrows.map(x => `<tr><td>${x.k.slice(5)}/${x.k.slice(0, 4)}</td><td class="r">${x.n}</td><td class="r">${bdt(x.paid)}</td><td class="r">${bdt(x.estProfit)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">' + esc(t('rep.noData')) + '</div>'}</div></div></div>`;
+  <details class="how-note"><summary>${esc(t('rep.howTitle'))}</summary><div class="note" style="margin-top:8px">${t('rep.profitNote')}</div></details>
+  <div class="grid two"><div><div class="sect">${esc(t('rep.byCustomer'))}</div><div class="tablewrap">${byC.length ? `<table><thead><tr><th>${esc(t('common.name'))}</th><th class="r">${esc(t('rep.txCol'))}</th><th class="r">${esc(t('rep.collectedCol'))}</th><th class="r">${esc(t('rep.marginCol'))}</th><th class="r">${esc(t('rep.profitCol'))}</th></tr></thead><tbody>${byC.map(x => `<tr><td>${esc(x.c.name)}</td><td class="r">${x.n}</td><td class="r">${bdt(x.paid)}</td><td class="r">${msk(bdt(x.margin))}</td><td class="r">${msk(bdt(x.estProfit))}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">' + esc(t('rep.empty')) + '</div>'}</div>
+  <div class="phone-cards">${byC.length ? byC.map(x => `<article class="pcard"><div class="pc-row1"><b class="pc-name">${esc(x.c.name)}</b><span class="muted">${x.n} ${esc(t('dash.totalCollectedSub'))}</span></div><div class="pc-money"><div class="pc-amounts"><span>${esc(t('rep.collectedCol'))} ${bdt(x.paid)}</span><span class="muted">${esc(t('rep.marginCol'))} ${msk(bdt(x.margin))}</span></div><div class="pc-remaining"><small class="muted">${esc(t('tx.leftCol'))}</small><br><b class="amt">${usd(x.dollars - x.used)}</b></div></div></article>`).join('') : '<div class="empty">' + esc(t('rep.empty')) + '</div>'}</div></div>
+  <div><div class="sect">${esc(t('rep.byMonth'))}</div><div class="tablewrap">${mrows.length ? `<table><thead><tr><th>${esc(t('rep.monthCol'))}</th><th class="r">${esc(t('rep.txCol'))}</th><th class="r">${esc(t('rep.collectedCol'))}</th><th class="r">${esc(t('rep.profitCol'))}</th></tr></thead><tbody>${mrows.map(x => `<tr><td>${x.k.slice(5)}/${x.k.slice(0, 4)}</td><td class="r">${x.n}</td><td class="r">${bdt(x.paid)}</td><td class="r">${msk(bdt(x.estProfit))}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">' + esc(t('rep.noData')) + '</div>'}</div>
+  <div class="phone-list">${mrows.length ? mrows.map(x => `<div class="pr-row"><div class="pr-main"><div class="pr-date">${x.k.slice(5)}/${x.k.slice(0, 4)}</div><div class="pr-name">${x.n} ${esc(t('dash.totalCollectedSub'))} · ${bdt(x.paid)}</div></div><div class="pr-money"><b class="amt">${msk(bdt(x.estProfit))}</b><small class="muted">${esc(t('rep.profitCol'))}</small></div></div>`).join('') : '<div class="empty">' + esc(t('rep.noData')) + '</div>'}</div></div></div>`;
   $('#rp').value = ui.rep.preset;
   $('#rp').onchange = e => { ui.rep.preset = e.target.value; render(); };
   const rf = $('#rf'), rt = $('#rt'); if (rf) { rf.onchange = e => { ui.rep.from = e.target.value; render(); }; rt.onchange = e => { ui.rep.to = e.target.value; render(); }; }
@@ -524,21 +806,26 @@ async function viewSettings(v, top) {
   const s = db.settings;
   const st = Sync.getStatus(db, syncAdapter, syncing, lastSyncError);
   const lang = I18n.getLanguage();
-  v.innerHTML = `<div class="grid two eq">
-  <div class="card"><h3>${esc(t('set.langTitle'))}</h3>
+  const devId = (db.syncMeta || {}).deviceId || '';
+  const shortDevId = devId.length > 14 ? devId.slice(0, 7) + '…' + devId.slice(-4) : devId;
+  const tplPreview = x => esc(String(x || '').replace(/\s+/g, ' ').slice(0, 60));
+  const tplRows = [['tUp', 'set.tplUpdate', s.templates.update], ['tDue', 'set.tplDue', s.templates.due], ['tPa', 'set.tplPaused', s.templates.paused], ['tLow', 'set.tplLowBalance', s.templates.lowbalance], ['tCom', 'set.tplComplete', s.templates.complete], ['tPay', 'set.tplPayment', s.templates.payment]];
+  /* v2.2.0 Phase B §2.6 — ইউজারের দেওয়া ক্রমে, প্রতিটি আলাদা বাক্সে:
+     About (ওপরে) → ভাষা → লগইন → ডিভাইস সিঙ্ক → সাধারণ → ব্যাকআপ →
+     ইমপোর্ট → WhatsApp টেমপ্লেট → Diagnostics (ভাঁজ করা) → Delete
+     (একদম নিচে)। কিছুই মোছা হয়নি — শুধু সাজানো হয়েছে। */
+  v.innerHTML = `<div class="set-stack">
+  <section class="card span2"><h3>${esc(t('set.aboutTitle'))}</h3>
+    <div class="about-logo"><img src="assets/cas/CAS-Primary-Horizontal-1200x617.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
+    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))} · ${esc(t('app.version'))} 2.2.0</p>
+    <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
+    <details><summary>${esc(t('set.aboutMore'))}</summary><p class="muted" style="line-height:1.8">${esc(t('set.dataDesc'))}<br><span class="data-path-line" style="font-size:12.5px;word-break:break-all">${esc(t('set.dataPath'))} ${esc(meta.dataPath || '')}</span><span class="phone-only">${esc(t('set.dataLocalOnly'))}</span></p></details>
+  </section>
+  <section class="card"><h3>${esc(t('set.langTitle'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('set.langDesc'))}</p>
     <div class="row"><button class="btn ${lang === 'en' ? 'pri' : ''}" data-act="setLang" data-lang="en">English</button><button class="btn ${lang === 'bn' ? 'pri' : ''}" data-act="setLang" data-lang="bn">বাংলা</button></div>
-    <div class="sect">${esc(t('set.syncTitle'))}</div>
-    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('sync.desc'))}</p>
-    <div class="list">
-      <div class="it"><span>${esc(t('sync.title'))}</span><b id="settingsSyncStatus">${esc(syncStatusText())}</b></div>
-      <div class="it"><span>${esc(t('sync.device'))}</span><b>${esc(s.deviceName || ((db.syncMeta || {}).deviceId || ''))}</b></div>
-      <div class="it"><span>${esc(t('sync.lastSynced'))}</span><b>${st.lastSyncAt ? new Date(st.lastSyncAt).toLocaleString() : esc(t('sync.never'))}</b></div>
-    </div>
-    <div class="row" style="margin-top:12px"><button class="btn pri sm" data-act="syncNow">🔄 ${esc(t('sync.syncNow'))}</button><button class="btn sm" data-act="repairSync">🛠️ ${esc(t('sync.repair'))}</button></div>
-    <p class="hint">${esc(t('sync.repairHint'))}</p>
-    <p class="hint">${syncAdapter ? esc(t('sync.cloudOn')) : esc(t('sync.cloudHint'))}</p>
-    <div class="sect">${esc(t('auth.title'))}</div>
+  </section>
+  <section class="card"><h3>${esc(t('auth.title'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('auth.desc'))}</p>
     ${authUser ? `<div class="list"><div class="it"><span>${esc(t('auth.loggedInAs'))}</span><b>${esc(authUser.email)}</b></div></div>
     <div class="row" style="margin-top:10px"><button class="btn danger sm" data-act="authLogout">${esc(t('auth.logout'))}</button></div>`
@@ -548,38 +835,52 @@ async function viewSettings(v, top) {
     </div>
     <div class="row" style="margin-top:10px"><button class="btn pri sm" data-act="authRegister">${esc(t('auth.register'))}</button><button class="btn sm" data-act="authLogin">${esc(t('auth.login'))}</button><button class="btn sm" data-act="authForgot">${esc(t('auth.forgot'))}</button></div>`}
     <div class="hint" id="authStatus" style="margin-top:8px">${authUser ? esc(t('auth.loggedIn')) : esc(t('auth.notLoggedIn'))}</div>
+  </section>
+  <section class="card"><h3>${esc(t('set.syncTitle'))}</h3>
+    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('sync.desc'))}</p>
+    <div class="list">
+      <div class="it"><span>${esc(t('sync.title'))}</span><b id="settingsSyncStatus">${esc(syncStatusText())}</b></div>
+      <div class="it"><span>${esc(t('sync.lastSynced'))}</span><button class="btn sm" id="syncLastRel" data-act="toggleSyncExact" data-exact="${esc(st.lastSyncAt ? new Date(st.lastSyncAt).toLocaleString() : t('sync.never'))}" title="${esc(t('sync.showExact'))}">${esc(relTime(st.lastSyncAt))}</button></div>
+      <div class="it"><span>${esc(t('sync.device'))}</span><b>${esc(s.deviceName || devId)}</b></div>
+      <div class="it"><span>Device ID</span><span><code>${esc(shortDevId)}</code> <button class="btn sm" data-act="copyDeviceId">${esc(t('set.copyId'))}</button></span></div>
+    </div>
+    <div class="row" style="margin-top:12px"><button class="btn pri sm" data-act="syncNow">🔄 ${esc(t('sync.syncNow'))}</button><button class="btn sm" data-act="repairSync">🛠️ ${esc(t('sync.repair'))}</button></div>
+    <p class="hint">${esc(t('sync.repairHint'))}</p>
+    <p class="hint">${syncAdapter ? esc(t('sync.cloudOn')) : esc(t('sync.cloudHint'))}</p>
+    <div class="sect">${esc(t('set.devicesTitle'))}</div>
+    <p class="hint" style="margin-top:0">${esc(t('set.devicesSoon'))}</p>
     <div class="form" style="margin-top:10px"><label class="full">${esc(t('set.deviceLabel'))}<input id="sDevice" value="${esc(s.deviceName || '')}" placeholder="e.g. My PC / আমার ফোন"></label></div>
     <div class="row" style="margin-top:10px"><span class="sp"></span><button class="btn sm" data-act="saveDeviceName">${esc(t('common.save'))}</button></div>
-  </div>
-  <div class="card"><h3>${esc(t('set.backupTitle'))}</h3>
-    <p class="muted" style="margin-top:0;line-height:1.7">${t('set.backupDesc')}</p>
-    <div class="row"><button class="btn pri" data-act="backup">${esc(t('set.backupBtn'))}</button><button class="btn" data-act="restoreFile">${esc(t('set.restoreBtn'))}</button></div>
-    <div class="sect">${esc(t('set.autoTitle'))}</div>
-    <p class="hint" style="margin-top:0">${t('set.autoDesc')}</p>
-    <div class="row"><button class="btn sm" data-act="openBackups">${esc(t('set.autoFolder'))}</button></div>
-    <div id="bl" class="list" style="margin-top:10px"><span class="muted">${esc(t('common.loading'))}</span></div></div></div>
-  <div class="grid two eq" style="margin-top:14px">
-  <div class="card"><h3>${esc(t('set.generalTitle'))}</h3>
+  </section>
+  <section class="card"><h3>${esc(t('set.generalTitle'))}</h3>
     <div class="form"><label>${esc(t('dash.baseRate'))}<input type="number" step="any" id="sBase" value="${s.baseRate}"></label>
     <label>${esc(t('dash.baseMargin'))}<input type="number" step="any" id="sMargin" value="${s.marginPct}"></label>
     <label>${esc(t('set.lowFundLabel'))}<input type="number" step="any" id="sLow" value="${s.lowFundUsd}"></label>
     <label>${esc(t('set.lowBalLabel'))}<input type="number" step="any" id="sLowB" value="${s.lowBalanceUsd}"></label>
     <label>${esc(t('set.ownerLabel'))}<input id="sOwner" value="${esc(s.ownerName)}"></label>
-    <label>${esc(t('set.themeLabel'))}<select id="sTheme"><option value="light" ${s.theme !== 'dark' ? 'selected' : ''}>${esc(t('set.themeLight'))}</option><option value="dark" ${s.theme === 'dark' ? 'selected' : ''}>${esc(t('set.themeDark'))}</option></select></label></div>
-    <div class="row" style="margin-top:12px"><span class="sp"></span><button class="btn pri" data-act="saveSettings">${esc(t('set.saveSettings'))}</button></div></div>
-  <div class="card"><h3>${esc(t('set.importTitle'))}</h3><p class="muted" style="margin-top:0;line-height:1.7">${t('set.importDesc')}</p><button class="btn" data-act="importXlsx">${esc(t('set.importBtn'))}</button>${isElectron() ? '' : `<p class="hint">${esc(t('set.importMobileNote'))}</p>`}</div></div>
-  <div class="card" style="margin-top:14px"><h3>${esc(t('set.tplTitle'))}</h3>
+    <label>${esc(t('set.themeLabel'))}<select id="sTheme"><option value="light" ${s.theme === 'light' ? 'selected' : ''}>${esc(t('set.themeLight'))}</option><option value="dark" ${s.theme === 'dark' ? 'selected' : ''}>${esc(t('set.themeDark'))}</option><option value="system" ${s.theme === 'system' ? 'selected' : ''}>${esc(t('set.themeSystem'))}</option></select></label></div>
+    <div class="row" style="margin-top:12px"><span class="sp"></span><button class="btn pri" data-act="saveSettings">${esc(t('set.saveSettings'))}</button></div></section>
+  <section class="card"><h3>${esc(t('set.backupTitle'))}</h3>
+    <p class="muted" style="margin-top:0;line-height:1.7">${t('set.backupDesc')}</p>
+    <div class="row"><button class="btn pri" data-act="backup">${esc(t('set.backupBtn'))}</button><button class="btn" data-act="restoreFile">${esc(t('set.restoreBtn'))}</button></div>
+    <div class="sect">${esc(t('set.autoTitle'))}</div>
+    <p class="hint" style="margin-top:0">${t('set.autoDesc')}</p>
+    <div class="row"><button class="btn sm" data-act="openBackups">${esc(t('set.autoFolder'))}</button></div>
+    <div id="bl" class="list" style="margin-top:10px"><span class="muted">${esc(t('common.loading'))}</span></div></section>
+  <section class="card"><h3>${esc(t('set.importTitle'))}</h3>
+    <p class="muted" style="margin-top:0;line-height:1.7">${t('set.importDesc')}</p>
+    <details><summary>${esc(t('set.importGuide'))}</summary><p class="muted" style="line-height:1.7">${esc(t('set.importGuideBody'))}</p></details>
+    <div class="row" style="margin-top:10px"><button class="btn" data-act="downloadImportTemplate">${esc(t('set.importTemplate'))}</button><button class="btn pri" data-act="importXlsx">${esc(t('set.importBtn'))}</button></div>${isElectron() ? '' : `<p class="hint">${esc(t('set.importMobileNote'))}</p>`}</section>
+  <section class="card"><h3>${esc(t('set.tplTitle'))}</h3>
     <div class="hint" style="margin:-6px 0 10px">${esc(t('set.tplHint'))}</div>
-    <div class="form"><label class="full">${esc(t('set.tplUpdate'))}<textarea id="tUp">${esc(s.templates.update)}</textarea></label>
-    <label class="full">${esc(t('set.tplDue'))}<textarea id="tDue">${esc(s.templates.due)}</textarea></label>
-    <label class="full">${esc(t('set.tplPaused'))}<textarea id="tPa">${esc(s.templates.paused)}</textarea></label></div>
-    <div class="row" style="margin-top:10px"><button class="btn sm" data-act="resetTpl">${esc(t('set.resetTpl'))}</button><span class="sp"></span><button class="btn pri" data-act="saveSettings">${esc(t('common.save'))}</button></div></div>
-  <div class="grid two eq" style="margin-top:14px">
-    <div class="card"><h3>${esc(t('set.dataTitle'))}</h3><p class="muted" style="margin-top:0;line-height:1.8">${t('set.dataDesc')}<br><span style="font-size:12.5px;word-break:break-all">${esc(t('set.dataPath'))} ${esc(meta.dataPath || '')}</span></p>
-    <div class="row"><button class="btn danger sm" data-act="resetAll">${esc(t('set.deleteAll'))}</button></div></div>
-    <div class="card"><h3>ℹ️ ${esc(t('app.name'))}</h3><div class="about-logo"><img src="assets/cas/CAS-Primary-Horizontal-1200x617.png" alt="CAS — Campaign Management Software by Digi Bhai"></div><p class="muted" style="margin-top:0;line-height:1.8">${esc(t('app.full'))}<br>${esc(t('app.version'))} 2.1.4<br>${esc(t('sync.device'))}: ${esc((db.syncMeta || {}).deviceId || '')}</p></div>
-    <div class="card"><h3>${esc(t('diag.title'))}</h3><p class="muted" style="margin-top:0;line-height:1.8" id="diagLine">${esc(diagLineText())}</p>
-    <div class="row"><button class="btn sm" data-act="testSave">${esc(t('diag.testSave'))}</button></div></div></div>`;
+    ${tplRows.map(([id, key, val]) => `<details class="tpl-item"><summary>${esc(t(key))} — <span class="muted">${tplPreview(val)}</span></summary><textarea id="${id}">${esc(val)}</textarea></details>`).join('')}
+    <div class="row" style="margin-top:10px"><button class="btn sm" data-act="resetTpl">${esc(t('set.resetTpl'))}</button><span class="sp"></span><button class="btn pri" data-act="saveSettings">${esc(t('common.save'))}</button></div></section>
+  <section class="card"><details><summary><b>${esc(t('diag.title'))}</b></summary><p class="muted" style="margin-top:10px;line-height:1.8" id="diagLine">${esc(diagLineText())}</p>
+    <div class="row"><button class="btn sm" data-act="testSave">${esc(t('diag.testSave'))}</button></div></details></section>
+  <section class="card danger-zone span2"><h3>${esc(t('set.deleteAll'))}</h3>
+    <p class="muted" style="margin-top:0;line-height:1.8">${t('set.deleteAllBody').split('<br>')[0]}</p>
+    <div class="row"><button class="btn danger" data-act="resetAll">${esc(t('set.deleteAllBtn'))}</button></div></section>
+  </div>`;
   if (isElectron()) {
     try {
       const list = await window.api.listBackups();
@@ -739,7 +1040,52 @@ const actions = {
     if (isElectron()) window.api.openWhatsApp(url);
     else window.open(url, '_blank');
   },
-  newTx: () => txForm(null), editTx: d => txForm(db.tx.find(tx => tx.id === d.id)), addUse: d => addUse(d.id),
+  newTx: () => txForm(null), editTx: d => txForm(db.tx.find(tx => tx.id === d.id)), addUse: d => addUse(d.id), setBalance: d => setBalance(d.id), viewNote: d => viewNote(d.id),
+  toggleFilters: () => { ui.tx.filtersOpen = !ui.tx.filtersOpen; const f = $('#txFilters'); if (f) f.classList.toggle('collapsed', !ui.tx.filtersOpen); },
+  toggleCustFilters: () => { ui.cust.filtersOpen = !ui.cust.filtersOpen; const f = $('#custFilters'); if (f) f.classList.toggle('collapsed', !ui.cust.filtersOpen); },
+  clearCustSearch: () => { ui.cust.q = ''; render(); },
+  clearTxSearch: () => { ui.tx.q = ''; render(); },
+  moreMenu: (d, el) => {
+    const m = el.closest('.more-wrap').querySelector('.more-menu');
+    const was = m.classList.contains('open');
+    document.querySelectorAll('.more-menu.open').forEach(x => x.classList.remove('open'));
+    if (!was) m.classList.add('open');
+  },
+  copyDeviceId: async () => {
+    const id = (db.syncMeta || {}).deviceId || '';
+    try { await navigator.clipboard.writeText(id); toast(t('set.copied')); }
+    catch (e) { toast(id); }
+  },
+  toggleSyncExact: (d, el) => {
+    if (el.dataset.showing === 'exact') { el.textContent = el.dataset.rel || ''; el.dataset.showing = 'rel'; }
+    else { el.dataset.rel = el.textContent; el.textContent = el.dataset.exact || ''; el.dataset.showing = 'exact'; }
+  },
+  downloadImportTemplate: () => {
+    const bn = I18n.getLanguage() === 'bn';
+    exportCsv('import-template.csv', [[bn ? 'তারিখ' : 'Date', bn ? 'কাস্টমার' : 'Customer', bn ? 'পেইজ' : 'Page', bn ? 'প্রদত্ত টাকা' : 'Paid', bn ? 'মার্জিন %' : 'Margin %', bn ? 'রেট' : 'Rate', bn ? 'ব্যবহৃত $' : 'Used $', bn ? 'স্ট্যাটাস' : 'Status', bn ? 'নোট' : 'Note'], ['2026-12-05', 'Example Customer', 'Example Page', '25000', '23', '136.5', '0', 'Running', '']]);
+  },
+  attachProof: (d) => { const inp = document.getElementById('proofInput'); if (inp) inp.click(); },
+  viewProofs: d => viewProofs(d.id),
+  viewCustProofs: d => viewCustProofs(d.id),
+  delProof: async d => {
+    if (await proofDelete(d.tx, d.id)) {
+      toast(t('proof.deleted'));
+      const ov = $('#overlay'); if (ov && !ov.classList.contains('hidden')) renderProofViewer(ov, d.tx);
+      refreshProofBadges();
+    } else toast(t('proof.invalid'), true);
+  },
+  delTxForm: async d => { if (await confirmBox(esc(t('tx.delConfirm')))) { db.tx = db.tx.filter(tx => tx.id !== d.id); Sync.markDeleted(db, 'tx', d.id); closeModal(); commit(t('tx.deleted')); } },
+  delCustForm: async d => {
+    const c = custById(d.id); if (!c) return;
+    const n = db.tx.filter(tx => tx.customerId === d.id).length;
+    if (n) return toast(`${c.name} (${n}) — ${t('cust.delBlocked')}`, true);
+    if (await confirmBox(`"${esc(c.name)}" ${esc(t('cust.delConfirm'))}`)) {
+      db.customers = db.customers.filter(x => x.id !== d.id);
+      Sync.markDeleted(db, 'customers', d.id);
+      closeModal(); commit(t('cust.deleted'));
+    }
+  },
+  delFundForm: async d => { if (await confirmBox(esc(t('fund.delConfirm')))) { db.fund = db.fund.filter(f => f.id !== d.id); Sync.markDeleted(db, 'fund', d.id); closeModal(); commit(t('fund.deleted')); } },
   delTx: async d => { if (await confirmBox(esc(t('tx.delConfirm')))) { db.tx = db.tx.filter(tx => tx.id !== d.id); Sync.markDeleted(db, 'tx', d.id); commit(t('tx.deleted')); } },
   newFund: () => fundForm(null), editFund: d => fundForm(db.fund.find(f => f.id === d.id)),
   delFund: async d => { if (await confirmBox(esc(t('fund.delConfirm')))) { db.fund = db.fund.filter(f => f.id !== d.id); Sync.markDeleted(db, 'fund', d.id); commit(t('fund.deleted')); } },
@@ -752,7 +1098,7 @@ const actions = {
     const s = db.settings, b = +$('#sBase').value, m = +$('#sMargin').value;
     if (!(b > 0) || m < 0 || m >= 100) return toast(t('set.invalidRate'), true);
     Object.assign(s, { baseRate: b, marginPct: m, lowFundUsd: +$('#sLow').value || 0, lowBalanceUsd: +$('#sLowB').value || 0, ownerName: $('#sOwner').value.trim(), theme: $('#sTheme').value });
-    s.templates = { update: $('#tUp').value, due: $('#tDue').value, paused: $('#tPa').value };
+    s.templates = { update: $('#tUp').value, due: $('#tDue').value, paused: $('#tPa').value, lowbalance: $('#tLow').value, complete: $('#tCom').value, payment: $('#tPay').value };
     commit(t('set.savedSettings'));
   },
   saveDeviceName: () => { db.settings.deviceName = $('#sDevice').value.trim(); commit(t('set.savedSettings')); },
@@ -876,8 +1222,8 @@ const actions = {
     exportCsv('report.csv', [bn ? ['কাস্টমার', 'লেনদেন', 'আদায় ৳', 'মার্জিন ৳', 'আনুমানিক লাভ ৳'] : ['Customer', 'Transactions', 'Collected', 'Margin', 'Est. profit'], ...r.byC.map(x => [x.c.name, x.n, x.paid.toFixed(2), x.margin.toFixed(2), x.estProfit.toFixed(2)])]);
   }
 };
-$('#view').addEventListener('click', e => { const a = e.target.closest('[data-act]'); if (a && actions[a.dataset.act]) actions[a.dataset.act](a.dataset); });
-$('#topActions').addEventListener('click', e => { const a = e.target.closest('[data-act]'); if (a && actions[a.dataset.act]) actions[a.dataset.act](a.dataset); });
+$('#view').addEventListener('click', e => { const a = e.target.closest('[data-act]'); if (a && actions[a.dataset.act]) { if (a.dataset.act !== 'moreMenu') document.querySelectorAll('.more-menu.open').forEach(m => m.classList.remove('open')); actions[a.dataset.act](a.dataset, a); } });
+$('#topActions').addEventListener('click', e => { const a = e.target.closest('[data-act]'); if (a && actions[a.dataset.act]) actions[a.dataset.act](a.dataset, a); });
 $('#syncPill').addEventListener('click', () => trySync(true));
 $('#langSwitch').addEventListener('click', e => {
   const b = e.target.closest('[data-lang]'); if (!b) return;
@@ -907,6 +1253,15 @@ window.addEventListener('offline', () => updateSyncPill());
     // লগইন হলেই adapter বসবে (onAuthChanged callback)।
   } catch (e) { /* সিঙ্ক ছাড়াই চলবে */ }
   render();
+  // "Follow system" থিম: সিস্টেমের থিম বদলালে অ্যাপও বদলাবে (শুধু
+  // theme==='system' হলে; v2.2.0 Phase B)।
+  try {
+    if (window.matchMedia) {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      const onTheme = () => { if (db && db.settings && db.settings.theme === 'system') render(); };
+      if (mq.addEventListener) mq.addEventListener('change', onTheme);
+    }
+  } catch (e) { /* ignore */ }
   // v2.1.2: boot watchdog (boot-diag.js) — অ্যাপ চালু হয়েছে জানাও, আর দেরিতে
   // চালু হলে দেখানো ডায়াগনস্টিক ওভারলে থাকলে সরিয়ে দাও।
   window.__CMSDB_READY__ = true;

@@ -8,7 +8,7 @@ import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.WebViewListener;
 
 /**
- * CM Software — MainActivity (v2.1.4)
+ * CM Software — MainActivity (v2.2.0)
  *
  * Fallback for the "app won't open" failure: if the Capacitor page
  * (https://localhost/) never finishes loading — dead/outdated System
@@ -20,7 +20,7 @@ import com.getcapacitor.WebViewListener;
  * steps (clear app storage, update Android System WebView, restart).
  * The delayed progress check avoids false positives from sub-resource
  * errors (a failed font/image must never nuke a healthy page).
- * v2.1.4: pass the app version + the failing URL to error.html (?v&url)
+ * v2.2.0: pass the app version + the failing URL to error.html (?v&url)
  * so the diagnostics page can show them.
  */
 public class MainActivity extends BridgeActivity {
@@ -60,7 +60,7 @@ public class MainActivity extends BridgeActivity {
                             String url = wv.getUrl();
                             if (url == null) return;
                             if (url.startsWith("http://localhost") || url.startsWith("https://localhost")) {
-                                String fallback = "file:///android_asset/public/error.html?v=2.1.4&url="
+                                String fallback = "file:///android_asset/public/error.html?v=2.2.0&url="
                                         + java.net.URLEncoder.encode(url, "UTF-8");
                                 wv.loadUrl(fallback);
                             }

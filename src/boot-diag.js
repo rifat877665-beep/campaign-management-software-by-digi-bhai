@@ -1,10 +1,10 @@
-/* CM Software — startup watchdog (v2.1.4)
+/* CM Software — startup watchdog (v2.2.0)
    If the app's own scripts fail to boot (dead WebView, blocked script, bad
    local-server load), the user must NEVER see a dead blank screen. This file
    runs before app.js: it collects early errors and, if the app has not
    signalled ready within 10 s, shows a Bangla diagnostics overlay with the
    real device info and recovery steps. No dependencies, no network.
-   v2.1.4: overlay also shows the app version + Android/WebView versions and
+   v2.2.0: overlay also shows the app version + Android/WebView versions and
    has a "Copy diagnostics" button so the user can paste it to support. */
 (function () {
   'use strict';

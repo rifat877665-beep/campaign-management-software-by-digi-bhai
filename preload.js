@@ -12,5 +12,11 @@ contextBridge.exposeInMainWorld('api', {
   openBackupFolder: () => call('backup:openFolder'),
   importXlsx: () => call('import:xlsx'),
   exportCsv: (name, text) => call('export:csv', name, text),
-  openWhatsApp: url => call('wa:open', url)
+  openWhatsApp: url => call('wa:open', url),
+  proofs: {
+    list: txId => call('proof:list', txId),
+    get: (txId, proofId) => call('proof:get', txId, proofId),
+    save: (txId, dataUrl) => call('proof:save', txId, dataUrl),
+    del: (txId, proofId) => call('proof:delete', txId, proofId)
+  }
 });

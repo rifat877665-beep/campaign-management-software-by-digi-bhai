@@ -172,6 +172,50 @@ ipcMain.handle('wa:open', (_e, url) => {
   return false;
 });
 
+/* ---------- পেমেন্ট প্রুফ 📎 (v2.2.0 Phase B) — LOCAL-ONLY v1 ----------
+   প্রুফ শুধু এই ডিভাইসে থাকে: userData/proofs/ ফোল্ডারে JPEG ফাইল।
+   কখনো সিঙ্ক হয় না, কখনো db/backups-এ ঢোকে না। txId/proofId যাচাই
+   করা হয় (path traversal অসম্ভব); data URL ছাড়া কিছুই লেখা হয় না। */
+const proofsDir = () => path.join(app.getPath('userData'), 'proofs');
+const PROOF_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const proofFile = (txId, proofId) => {
+  if (!PROOF_ID_RE.test(txId || '') || !PROOF_ID_RE.test(proofId || '')) throw new Error('invalid proof id');
+  return path.join(proofsDir(), txId + '_' + proofId + '.jpg');
+};
+ipcMain.handle('proof:list', (_e, txId) => {
+  try {
+    if (!PROOF_ID_RE.test(txId || '')) return [];
+    fs.mkdirSync(proofsDir(), { recursive: true });
+    return fs.readdirSync(proofsDir()).filter(f => f.startsWith(txId + '_') && f.endsWith('.jpg')).map(f => {
+      const st = fs.statSync(path.join(proofsDir(), f));
+      return { id: f.slice(txId.length + 1, -4), name: f, size: st.size, mtime: st.mtimeMs };
+    }).sort((a, b) => a.mtime - b.mtime);
+  } catch { return []; }
+});
+ipcMain.handle('proof:get', (_e, txId, proofId) => {
+  try {
+    const buf = fs.readFileSync(proofFile(txId, proofId));
+    return { ok: true, dataUrl: 'data:image/jpeg;base64,' + buf.toString('base64') };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('proof:save', (_e, txId, dataUrl) => {
+  try {
+    if (!PROOF_ID_RE.test(txId || '')) throw new Error('invalid tx id');
+    const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
+    if (!m) throw new Error('proof must be a JPEG data URL');
+    const buf = Buffer.from(m[1], 'base64');
+    if (!buf.length || buf.length > 2 * 1024 * 1024) throw new Error('proof too large');
+    const proofId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    fs.mkdirSync(proofsDir(), { recursive: true });
+    fs.writeFileSync(proofFile(txId, proofId), buf);
+    return { ok: true, id: proofId };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('proof:delete', (_e, txId, proofId) => {
+  try { fs.unlinkSync(proofFile(txId, proofId)); return { ok: true }; }
+  catch (e) { return { ok: false, error: e.message }; }
+});
+
 /* ---------- উইন্ডো ---------- */
 function createWindow() {
   win = new BrowserWindow({
