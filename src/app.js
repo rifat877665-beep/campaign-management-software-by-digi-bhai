@@ -12,6 +12,16 @@ const I18n = window.I18n;
 const Store = window.Store;
 const Sync = window.Sync;
 const FirebaseSync = window.FirebaseSync;
+const DriveUpdater = window.DriveUpdater || null;
+/* v2.2.0 Phase E — Drive ব্যাকআপ + ইন-অ্যাপ আপডেটার:
+   driveState/updaterState শুধু এই সেশনের UI অবস্থা (কখনো db-তে নয়)।
+   testDriveToken/testDriveFetch/testUpdaterFetch — শুধু headless smoke
+   টেস্টের হুক (window.__CMSDB_TEST__ দিয়ে বসানো হয়); প্রোডাকশন
+   কোড কখনো এগুলো বসায় না — আসল টোকেন FirebaseSync থেকে আসে। */
+let driveState = { checking: false, found: null, lastError: null };
+let updaterState = { status: 'idle', latest: null, notes: '', asset: null, downloadedPath: null, error: '' };
+let testDriveToken = null, testDriveApiBase = null, testDriveFetch = null;
+let testUpdaterFetch = null, testUpdaterApiUrl = null;
 const t = (...a) => I18n.t(...a);
 const $ = (s, r = document) => r.querySelector(s);
 let db = null, meta = {}, view = 'dashboard';
@@ -167,6 +177,10 @@ async function trySync(manual) {
       await maybeRegisterDevice(false);
       await checkOwnDeviceRecord();
       if (manual) toast(t('sync.done'));
+      /* v2.2.0 Phase E: সফল সিঙ্কের পর Drive অটো-ব্যাকআপ (থ্রটলড:
+         ১ ঘণ্টায় সর্বোচ্চ ১ বার; Google লিংকড না থাকলে কিছু হয় না)।
+         fire-and-forget — সিঙ্কের ফলাফল এর ওপর নির্ভর করে না। */
+      maybeAutoDriveBackup().catch(() => {});
       render();
       return true;
     }
@@ -349,6 +363,7 @@ async function forceSignOut(reason) {
   forceSigningOut = true;
   try { if (FirebaseSync) await FirebaseSync.logout(); } catch (e) { /* ignore */ }
   authUser = null; syncAdapter = null; hadFirebaseUser = false;
+  markGoogleLogin(false);
   if (FirebaseSync) { FirebaseSync.clearLocalAuthFlag(); FirebaseSync.clearDeviceRegisteredFlag(); }
   updateSyncPill();
   showGate(reason === 'removed' ? 'removed' : null);
@@ -566,6 +581,194 @@ async function handleExternalDbChange() {
     const r = await Store.load();
     if (r.db) { db = C.ensure(r.db); Store.ensureSyncMeta(db); render(); toast(t('mcp.externalChange')); }
   } catch (e) { /* উপেক্ষা */ }
+}
+
+/* ---------- Google Drive ব্যাকআপ + ইন-অ্যাপ আপডেটার (v2.2.0 Phase E) ----------
+   Drive: শুধু appDataFolder (লুকানো অ্যাপ-ডাটা), `drive.appdata` স্কোপ।
+   ব্যাকআপের ভেতরের জিনিস লোকাল .itcb এনভেলপের মতোই (makeEnvelopeWeb) —
+   দ্বিতীয় কোনো ফরম্যাট নেই। একটাই ফাইল (cm-software-backup.json),
+   প্রতিবার overwrite। টোকেন মেমরিতে (FirebaseSync) — মেয়াদ শেষ হলে
+   (401) বাংলায় আবার Google সাইন-ইন করতে বলা হয়, চুপচাপ ব্যর্থ নয়।
+   Updater: শুধু চাপ দিলে GitHub latest-release চেক করে; ডাউনলোড/
+   ইনস্টল কখনো নিজে থেকে নয়; শুধু vX.Y.Z ট্যাগ, কখনো downgrade নয়। */
+function driveToken() {
+  if (testDriveToken) return testDriveToken;
+  return (FirebaseSync && FirebaseSync.getGoogleAccessToken) ? FirebaseSync.getGoogleAccessToken() : null;
+}
+function wasGoogleLogin() {
+  try { return localStorage.getItem('cmsdb_auth_google') === '1'; } catch (e) { return false; }
+}
+function markGoogleLogin(on) {
+  try { if (on) localStorage.setItem('cmsdb_auth_google', '1'); else localStorage.removeItem('cmsdb_auth_google'); } catch (e) { /* ignore */ }
+}
+function driveClient() {
+  if (!DriveUpdater) return null;
+  return DriveUpdater.createDriveClient({
+    fetchImpl: testDriveFetch || fetch,
+    getToken: driveToken,
+    apiBase: testDriveApiBase || undefined
+  });
+}
+function driveAutoEnabled() {
+  if (db.settings.driveAutoBackup === undefined) return !!driveToken();
+  return !!db.settings.driveAutoBackup;
+}
+function driveLastBackupMs() {
+  const v = db.settings.driveLastBackupAt;
+  if (!v) return null;
+  const n = new Date(v).getTime();
+  return Number.isFinite(n) ? n : null;
+}
+function driveStatusText() {
+  if (driveToken()) return t('drive.linked');
+  if (wasGoogleLogin()) return t('drive.tokenGone');
+  return t('drive.notLinked');
+}
+function driveLastBackupText() {
+  const ms = driveLastBackupMs();
+  if (!ms) return t('drive.never');
+  return new Date(ms).toLocaleString();
+}
+async function refreshDriveSection() {
+  const statusEl = $('#driveStatusLine'), lastEl = $('#driveLastLine'), foundEl = $('#driveFoundLine');
+  if (!statusEl) return;
+  statusEl.textContent = driveStatusText();
+  if (lastEl) lastEl.textContent = driveLastBackupText();
+  if (!driveToken()) {
+    driveState.found = null;
+    if (foundEl) foundEl.textContent = wasGoogleLogin() ? t('drive.tokenGone') : t('drive.notLinkedHint');
+    return;
+  }
+  const client = driveClient();
+  if (!client) return;
+  if (foundEl) foundEl.textContent = t('drive.checking');
+  try {
+    const found = await client.findBackup();
+    driveState.found = found;
+    driveState.lastError = null;
+    if (foundEl) {
+      foundEl.textContent = found
+        ? t('drive.foundBackup') + ': ' + found.name + ' · ' + new Date(found.modifiedTime).toLocaleString()
+        : t('drive.noBackupFound');
+    }
+  } catch (e) {
+    driveState.lastError = e;
+    if (foundEl) foundEl.textContent = DriveUpdater.isTokenExpiredError(e) ? t('drive.tokenExpired') : t('drive.backupFailed') + (e.message ? ': ' + e.message : '');
+  }
+}
+async function driveBackupNow(opts) {
+  const silent = !!(opts && opts.silent);
+  if (!DriveUpdater) return false;
+  if (!driveToken()) { if (!silent) toast(t('drive.notLinkedHint'), true); return false; }
+  const client = driveClient();
+  try {
+    const envelope = await makeEnvelopeWeb(db);
+    await client.uploadBackup(envelope);
+    db.settings.driveLastBackupAt = new Date().toISOString();
+    await Store.save(db);
+    driveState.lastError = null;
+    if (!silent) toast(t('drive.backupDone'));
+    if (view === 'settings') { const l = $('#driveLastLine'); if (l) l.textContent = driveLastBackupText(); refreshDriveSection(); }
+    return true;
+  } catch (e) {
+    driveState.lastError = e;
+    if (!silent) toast(DriveUpdater.isTokenExpiredError(e) ? t('drive.tokenExpired') : t('drive.backupFailed') + (e.message ? ': ' + e.message : ''), true);
+    if (view === 'settings') refreshDriveSection();
+    return false;
+  }
+}
+async function maybeAutoDriveBackup() {
+  if (!DriveUpdater || !db) return false;
+  if (!DriveUpdater.shouldAutoBackup({ hasToken: !!driveToken(), autoEnabled: driveAutoEnabled(), lastBackupMs: driveLastBackupMs() })) return false;
+  return driveBackupNow({ silent: true });
+}
+async function driveRestoreFromDrive() {
+  if (!DriveUpdater) return;
+  if (!driveToken()) { toast(t('drive.notLinkedHint'), true); return; }
+  const client = driveClient();
+  try {
+    toast(t('drive.checking'));
+    const found = await client.findBackup();
+    if (!found) { toast(t('drive.noBackupFound'), true); return; }
+    const text = await client.downloadBackup(found.id);
+    const o = await parseEnvelopeWeb(text);
+    // doRestore-এর ভেতরেই নিশ্চিতকরণ (কত কাস্টমার/লেনদেন আসছে) হয় —
+    // এখানে দ্বিতীয়বার জিজ্ঞেস করা হয় না।
+    await doRestore({ ok: true, data: o.data, createdAt: o.createdAt }, 'Drive: ' + found.name);
+  } catch (e) {
+    toast(DriveUpdater.isTokenExpiredError(e) ? t('drive.tokenExpired') : t('drive.restoreFailed') + (e.message ? ': ' + e.message : ''), true);
+  }
+}
+/* ---------- আপডেটার (GitHub Releases) ---------- */
+function updaterPlatform() {
+  return isElectron() ? 'electron' : (window.Capacitor ? 'capacitor' : 'web');
+}
+function updaterResultHtml() {
+  switch (updaterState.status) {
+    case 'checking': return esc(t('upd.checking'));
+    case 'uptodate': return esc(t('upd.upToDate')) + (updaterState.latest ? ' (v' + esc(updaterState.latest) + ')' : '');
+    case 'available': return '<b>' + esc(t('upd.available')) + ' — v' + esc(updaterState.latest || '') + '</b>' +
+      (updaterState.notes ? '<br><small class="muted">' + esc(t('upd.releaseNotes')) + ': ' + esc(updaterState.notes.slice(0, 200)) + '</small>' : '');
+    case 'failed': return esc(t('upd.failed')) + (updaterState.error ? ' (' + esc(updaterState.error) + ')' : '') + '<br><small class="muted">' + esc(t('upd.failedHint')) + '</small>';
+    default: return '';
+  }
+}
+async function checkUpdate() {
+  if (!DriveUpdater) return;
+  updaterState = { status: 'checking', latest: null, notes: '', asset: null, downloadedPath: null, error: '' };
+  if (view === 'settings') render();
+  const r = await DriveUpdater.checkForUpdate({
+    fetchImpl: testUpdaterFetch || fetch,
+    currentVersion: DriveUpdater.APP_VERSION,
+    apiUrl: testUpdaterApiUrl || undefined
+  });
+  if (!r.ok) {
+    updaterState = { status: 'failed', latest: null, notes: '', asset: null, downloadedPath: null, error: String(r.error || '') };
+  } else if (r.available) {
+    updaterState = { status: 'available', latest: r.latest, notes: r.notes || '', asset: DriveUpdater.pickUpdateAsset(r, updaterPlatform()), downloadedPath: null, error: '' };
+  } else {
+    updaterState = { status: 'uptodate', latest: r.latest, notes: r.notes || '', asset: null, downloadedPath: null, error: '' };
+  }
+  if (view === 'settings') render();
+}
+async function downloadUpdate() {
+  if (!DriveUpdater || updaterState.status !== 'available') return;
+  const asset = updaterState.asset;
+  if (!asset) { toast(t('upd.noAsset'), true); return; }
+  toast(t('upd.downloading'));
+  try {
+    if (isElectron() && window.api.updater) {
+      const r = await window.api.updater.download(asset.url, asset.name);
+      if (!r.ok) throw new Error(r.error || 'download failed');
+      updaterState.downloadedPath = r.path;
+    } else {
+      // ফোন/ওয়েব: APK/EXE blob ডাউনলোড করে Downloads-এ ফেলা হয়।
+      // Android-এ ইনস্টল এক ট্যাপে নয় — ফাইল ম্যানেজারে ফাইলটিতে
+      // ট্যাপ করে ইনস্টল করতে হয় (নিচের upd.apkNote দেখুন)।
+      const fetchImpl = testUpdaterFetch || fetch;
+      const res = await fetchImpl(asset.url);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = asset.name; document.body.appendChild(a); a.click();
+      setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1000);
+      updaterState.downloadedPath = 'Downloads/' + asset.name;
+    }
+    toast(t('upd.downloaded'));
+    if (view === 'settings') render();
+  } catch (e) {
+    toast(t('upd.downloadFailed') + (e.message ? ': ' + e.message : ''), true);
+  }
+}
+async function runDownloadedUpdate() {
+  if (!updaterState.downloadedPath) return;
+  if (isElectron() && window.api.updater) {
+    const r = await window.api.updater.open(updaterState.downloadedPath);
+    if (!r.ok) toast(t('upd.openFailed') + (r.error ? ': ' + r.error : ''), true);
+  } else {
+    toast(t('upd.manualFile') + ': ' + updaterState.downloadedPath);
+  }
 }
 
 /* ---------- Settings → MCP বাক্স (v2.2.0 Phase D) ---------- */
@@ -1130,6 +1333,26 @@ async function viewSettings(v, top) {
     <p class="hint" style="margin-top:0">${t('set.autoDesc')}</p>
     <div class="row"><button class="btn sm" data-act="openBackups">${esc(t('set.autoFolder'))}</button></div>
     <div id="bl" class="list" style="margin-top:10px"><span class="muted">${esc(t('common.loading'))}</span></div></section>
+  <section class="card" id="driveSection"><h3>${esc(t('drive.title'))}</h3>
+    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('drive.desc'))}</p>
+    <div class="list">
+      <div class="it"><span>Google Drive</span><b id="driveStatusLine">${esc(driveStatusText())}</b></div>
+      <div class="it"><span>${esc(t('drive.lastBackup'))}</span><b id="driveLastLine">${esc(driveLastBackupText())}</b></div>
+    </div>
+    <div id="driveFoundLine" class="hint" style="margin-top:8px">${esc(driveToken() ? t('drive.checking') : (wasGoogleLogin() ? t('drive.tokenGone') : t('drive.notLinkedHint')))}</div>
+    <div class="row" style="margin-top:12px"><button class="btn pri sm" data-act="driveBackupNow" ${driveToken() ? '' : 'disabled'}>${esc(t('drive.backupNow'))}</button><button class="btn sm" data-act="driveRestore" ${driveToken() ? '' : 'disabled'}>${esc(t('drive.restore'))}</button><button class="btn sm" data-act="driveCheck" ${driveToken() ? '' : 'disabled'}>${esc(t('drive.checkBackup'))}</button></div>
+    <div class="row" style="margin-top:10px"><span>${esc(t('drive.autoBackup'))}</span><span class="sp"></span><button class="btn sm" id="driveAutoBtn" data-act="driveAutoToggle">${driveAutoEnabled() ? 'ON' : 'OFF'}</button></div>
+    <p class="hint">${esc(t('drive.autoBackupHint'))}</p>
+    <p class="hint">${esc(t('drive.onlyOneFile'))}</p>
+    <p class="hint">${esc(t('drive.unverifiedNote'))}</p></section>
+  <section class="card" id="updaterSection"><h3>${esc(t('upd.title'))}</h3>
+    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('upd.desc'))}</p>
+    <div class="list">
+      <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.2.0')}</b></div>
+    </div>
+    <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
+    <div class="row" style="margin-top:12px"><button class="btn pri sm" data-act="updCheck">${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.downloadedPath && isElectron() ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>
+    ${updaterState.downloadedPath ? `<p class="hint">${esc(t('upd.manualFile'))}: ${esc(updaterState.downloadedPath)}<br>${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : (updaterState.status === 'available' ? `<p class="hint">${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : '')}</section>
   <section class="card"><h3>${esc(t('set.importTitle'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${t('set.importDesc')}</p>
     <details><summary>${esc(t('set.importGuide'))}</summary><p class="muted" style="line-height:1.7">${esc(t('set.importGuideBody'))}</p></details>
@@ -1157,6 +1380,8 @@ async function viewSettings(v, top) {
   refreshDeviceList();
   /* v2.2.0 Phase D: MCP স্ট্যাটাস + সংযোগের বিবরণ + অডিট লগ। */
   refreshMcpSection();
+  /* v2.2.0 Phase E: Drive ব্যাকআপের অবস্থা (লিংকড থাকলে খুঁজে দেখায়)। */
+  refreshDriveSection();
 }
 
 /* ---------- ব্যাকআপ এনভেলপ (.itcb) — ফোন/ওয়েবে main.js ছাড়া ---------- */
@@ -1406,6 +1631,7 @@ const actions = {
       const u = await FirebaseSync.register(email, pass);
       authUser = u;
       FirebaseSync.writeLocalAuthFlag(u);
+      markGoogleLogin(false); // ইমেইল+পাসওয়ার্ড লগইনে Drive নেই
       if (line) line.textContent = t('auth.registered');
       toast(t('auth.registered'));
       if (gateShown) openGate(); else render();
@@ -1423,6 +1649,7 @@ const actions = {
       const u = await FirebaseSync.login(email, pass);
       authUser = u;
       FirebaseSync.writeLocalAuthFlag(u);
+      markGoogleLogin(false); // ইমেইল+পাসওয়ার্ড লগইনে Drive নেই
       if (line) line.textContent = t('auth.loggedIn');
       toast(t('auth.loggedIn'));
       if (gateShown) openGate(); else render();
@@ -1443,6 +1670,7 @@ const actions = {
       if (u && u.pendingRedirect) { toast(t('auth.googleRedirecting')); return; }
       authUser = u;
       FirebaseSync.writeLocalAuthFlag(u);
+      markGoogleLogin(true); // Google লগইন — Drive টোকেন মেমরিতে আছে
       if (line) line.textContent = t('auth.loggedIn');
       toast(t('auth.loggedIn'));
       if (gateShown) openGate(); else render();
@@ -1456,6 +1684,7 @@ const actions = {
   authLogout: async () => {
     try { if (FirebaseSync) await FirebaseSync.logout(); } catch (e) { /* ignore */ }
     authUser = null; syncAdapter = null; hadFirebaseUser = false;
+    markGoogleLogin(false);
     if (FirebaseSync) { FirebaseSync.clearLocalAuthFlag(); FirebaseSync.clearDeviceRegisteredFlag(); }
     toast(t('auth.loggedOut'));
     updateSyncPill();
@@ -1504,6 +1733,18 @@ const actions = {
     else doRestoreWeb();
   },
   restoreAuto: async d => doRestore(await window.api.readBackup(d.f), t('msg.restoreBtn')),
+  /* v2.2.0 Phase E — Drive ব্যাকআপ + আপডেটার */
+  driveBackupNow: async () => { await driveBackupNow({ silent: false }); },
+  driveRestore: async () => { await driveRestoreFromDrive(); },
+  driveCheck: async () => { await refreshDriveSection(); },
+  driveAutoToggle: async () => {
+    db.settings.driveAutoBackup = !driveAutoEnabled();
+    await commit(t('set.savedSettings'));
+    if (view === 'settings') refreshDriveSection();
+  },
+  updCheck: async () => { await checkUpdate(); },
+  updDownload: async () => { await downloadUpdate(); },
+  updRun: async () => { await runDownloadedUpdate(); },
   print: () => window.print(),
   openBackups: () => { if (isElectron()) window.api.openBackupFolder(); },
   importXlsx: doImport,
@@ -1557,7 +1798,21 @@ window.__CMSDB_TEST__ = {
   setTestAdapter(a) { syncAdapter = a; },
   refreshDevices: () => refreshDeviceList(),
   checkOwnDevice: () => checkOwnDeviceRecord(),
-  openGateForTest: () => openGate()
+  openGateForTest: () => openGate(),
+  /* v2.2.0 Phase E — Drive/Updater smoke হুক (শুধু টেস্ট; প্রোডাকশন
+     কোড কখনো ডাকে না): মক Drive/GitHub সার্ভারের দিকে fetch ঘুরিয়ে
+     দেয় ও Google টোকেন মেমরিতে বসায় — আসল অ্যাকাউন্ট ছাড়াই। */
+  setDriveTokenForTest(t) { testDriveToken = t || null; },
+  setDriveApiBaseForTest(u) { testDriveApiBase = u || null; },
+  setDriveFetchForTest(fn) { testDriveFetch = fn || null; },
+  setUpdaterFetchForTest(fn) { testUpdaterFetch = fn || null; },
+  setUpdaterApiUrlForTest(u) { testUpdaterApiUrl = u || null; },
+  driveBackupNow: () => driveBackupNow({ silent: false }),
+  driveRestore: () => driveRestoreFromDrive(),
+  refreshDrive: () => refreshDriveSection(),
+  checkUpdate: () => checkUpdate(),
+  getDriveState: () => driveState,
+  getUpdaterState: () => updaterState
 };
 window.addEventListener('online', () => { updateSyncPill(); scheduleSync(); });
 window.addEventListener('offline', () => updateSyncPill());
@@ -1592,7 +1847,7 @@ window.addEventListener('offline', () => updateSyncPill());
     let fbUser = null, sdkFailed = false;
     try {
       const ru = await FirebaseSync.handleGoogleRedirectResult();
-      if (ru) fbUser = ru;
+      if (ru) { fbUser = ru; markGoogleLogin(true); /* redirect-এ Google দিয়েই ফেরা হয়েছে */ }
     } catch (e) { /* redirect নেই / SDK লোড হয়নি — নিচে waitForAuthUser দেখবে */ }
     if (!fbUser) {
       try {

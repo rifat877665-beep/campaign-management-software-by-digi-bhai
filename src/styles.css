@@ -121,6 +121,7 @@ textarea{width:100%;min-height:78px;resize:vertical}
 .btn.pri:hover{background:var(--grad);color:#fff;filter:brightness(1.08)}
 .btn.danger{color:var(--bad)}.btn.danger:hover{border-color:var(--bad);color:var(--bad)}
 .btn.sm{padding:5px 9px;font-size:13px;font-weight:600}
+.btn:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
 .btn.wa{background:#e8f9ee;color:#0b7a3b;border-color:#bfe9cf}
 
 /* ---------- Pressed / active states (touch-এও রং বদলাতে হবে) ---------- */

@@ -175,6 +175,64 @@ ipcMain.handle('wa:open', (_e, url) => {
   return false;
 });
 
+/* ---------- ইন-অ্যাপ আপডেটার (v2.2.0 Phase E) — GitHub Releases ----------
+   শুধু ব্যবহারকারী চাপ দিলেই (Settings → App update → Check) renderer
+   GitHub API-তে চেক করে; ডাউনলোডও শুধু Download বোতামে। এই IPC শুধু
+   ডাউনলোড + চালানো করে — কখনো নিজে থেকে নয়, কখনো রিস্টার্ট নয়।
+   - URL শুধু GitHub-এর রিলিজ হোস্ট থেকেই নেওয়া হয় (github.com /
+     objects.githubusercontent.com / release-assets.githubusercontent.com);
+     অন্য কোনো হোস্টে যাওয়া হয় না। ফাইলের নাম শুধু basename, শুধু
+     .exe/.apk — path traversal অসম্ভব।
+   - GitHub asset URL redirect দেয় (objects.githubusercontent.com-এ) —
+     ৫ বার পর্যন্ত redirect ধরা হয়। ডাউনলোড Downloads ফোল্ডারে যায়;
+     NSIS ইনস্টলার পুরনো সংস্করণের ওপরে বসে, userData-র ডাটা থাকে।
+   - ইনস্টলার চালানো শুধু shell.openPath — ব্যবহারকারী নিজে চালায়। */
+const https = require('https');
+const UPDATER_HOSTS = new Set(['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'api.github.com']);
+function updaterSafeName(name) {
+  const base = path.basename(String(name || ''));
+  if (!/^[A-Za-z0-9][A-Za-z0-9._\- ]*\.(exe|apk)$/i.test(base)) return null;
+  return base;
+}
+function updaterDownload(url, filename, redirectsLeft) {
+  return new Promise((resolve, reject) => {
+    let u;
+    try { u = new URL(url); } catch (e) { return reject(new Error('bad update URL')); }
+    if (u.protocol !== 'https:' || !UPDATER_HOSTS.has(u.hostname)) return reject(new Error('update URL host not allowed: ' + u.hostname));
+    const safe = updaterSafeName(filename);
+    if (!safe) return reject(new Error('bad update filename'));
+    const dest = path.join(app.getPath('downloads'), safe);
+    const req = https.get(u, { headers: { 'User-Agent': 'CM-Software-Updater' } }, res => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        if ((redirectsLeft || 5) <= 0) return reject(new Error('too many redirects'));
+        res.resume();
+        return updaterDownload(res.headers.location, filename, (redirectsLeft || 5) - 1).then(resolve, reject);
+      }
+      if (res.statusCode !== 200) return reject(new Error('download failed: HTTP ' + res.statusCode));
+      const ws = fs.createWriteStream(dest);
+      res.pipe(ws);
+      ws.on('finish', () => ws.close(() => resolve(dest)));
+      ws.on('error', e => reject(e));
+      res.on('error', e => reject(e));
+    });
+    req.on('error', e => reject(e));
+    req.setTimeout(120000, () => { try { req.destroy(new Error('download timed out')); } catch (e) {} });
+  });
+}
+ipcMain.handle('updater:download', async (_e, url, filename) => {
+  try { const p = await updaterDownload(url, filename, 5); return { ok: true, path: p }; }
+  catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('updater:open', async (_e, filePath) => {
+  try {
+    const dl = app.getPath('downloads');
+    if (path.dirname(path.resolve(filePath)) !== dl) return { ok: false, error: 'file is not in Downloads' };
+    const err = await shell.openPath(filePath);
+    if (err) return { ok: false, error: err };
+    return { ok: true };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
 /* ---------- পেমেন্ট প্রুফ 📎 (v2.2.0 Phase B) — LOCAL-ONLY v1 ----------
    প্রুফ শুধু এই ডিভাইসে থাকে: userData/proofs/ ফোল্ডারে JPEG ফাইল।
    কখনো সিঙ্ক হয় না, কখনো db/backups-এ ঢোকে না। txId/proofId যাচাই

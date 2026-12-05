@@ -10,6 +10,12 @@
    - v2.2.0 Phase C: Google লগইনও আছে (loginWithGoogle — Electron-এ popup,
      Capacitor/Android-এ redirect); লগইন গেটের শুদ্ধ নিয়ম (decideGate) ও
      ডিভাইস রেকর্ড (users/{uid}/meta/devices/{deviceId}) এখানেই থাকে।
+   - v2.2.0 Phase E: Google লগইনে `drive.appdata` স্কোপও চাওয়া হয় —
+     Drive ব্যাকআপ শুধু লুকানো appDataFolder-এ যায়, পুরো Drive কখনো নয়।
+     OAuth access token মেমরিতেই থাকে (getGoogleAccessToken) — কখনো
+     localStorage/ডিস্কে নয়; ~১ ঘণ্টা পর মেয়াদ শেষ হলে Firebase SDK
+     সেটা refresh করে না — তখন ব্যবহারকারীকে আবার Google দিয়ে
+     সাইন-ইন করতে হয় (drive-updater.js দেখুন)।
    - লোকাল-ফার্স্ট: অ্যাপের নিজের স্টোরই সবসময় অফলাইন কপি; Firestore শুধু ক্লাউড কপি।
    - পাসওয়ার্ড ভুলে গেলে Firebase নিজেই রিসেট ইমেইল পাঠায় (sendPasswordResetEmail)।
    - কোনো আসল কী এখানে নেই; সেটআপের জন্য SYNC-SETUP.md দেখুন।
@@ -359,6 +365,7 @@
 
   // এই ডিভাইস থেকে লগআউট (ডেটা ডিভাইসেই থাকে)।
   function logout(modules) {
+    clearGoogleAccessToken();
     return ensureAuth(modules).then(a => _authMod.signOut(a));
   }
 
@@ -387,17 +394,48 @@
        চালু করা VM থেকে সম্ভব নয়, ব্যবহারকারীকে Console-এ করতে হয়
        (CHANGELOG.md + SYNC-SETUP.md-এ ১ মিনিটের ধাপ আছে)।
      - Google দিয়ে লগইন করলেও একই Firebase ব্যবহারকারী হয়, যখন
-       ইমেইল মেলে — তাই সিঙ্কের uid একই থাকে। */
+       ইমেইল মেলে — তাই সিঙ্কের uid একই থাকে।
+     - v2.2.0 Phase E — Drive স্কোপ: provider.addScope() দিয়ে
+       `drive.appdata` চাওয়া হয় (শুধু লুকানো appDataFolder — পুরো
+       Drive নয়)। সাইন-ইনের ফলে পাওয়া OAuth access token
+       credentialFromResult(result).accessToken থেকে নিয়ে মেমরিতে
+       রাখা হয় (getGoogleAccessToken) — Drive ব্যাকআপ ওই টোকেনেই
+       চলে। টোকেন কখনো ডিস্কে/localStorage-এ লেখা হয় না; লগআউটে
+       মুছে যায়। পুরনো সেশনে (অ্যাপ আবার খুললে) Firebase ID টোকেন
+       ফিরলেও Google OAuth টোকেন ফেরে না — তখন Drive বাক্স বলে
+       আবার Google দিয়ে সাইন-ইন করতে (এক ট্যাপ)। Redirect-লগইনেও
+       একইভাবে টোকেন ধরা হয় (handleGoogleRedirectResult)। */
+  let _googleAccessToken = null;
+  const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+  function getGoogleAccessToken() { return _googleAccessToken; }
+  function hasGoogleAccessToken() { return !!_googleAccessToken; }
+  function clearGoogleAccessToken() { _googleAccessToken = null; }
+  // টেস্ট-হুক: মক SDK-তে credentialFromResult না থাকলে টোকেন সরাসরি
+  // বসানো যায় — প্রোডাকশন কোড কখনো ডাকে না।
+  function _setGoogleAccessTokenForTest(token) { _googleAccessToken = token || null; }
+  function captureGoogleToken(result) {
+    try {
+      if (!_authMod || !result) return null;
+      const fn = _authMod.GoogleAuthProvider && _authMod.GoogleAuthProvider.credentialFromResult;
+      if (typeof fn !== 'function') return null;
+      const cred = fn(result);
+      const token = cred && cred.accessToken ? String(cred.accessToken) : null;
+      if (token) _googleAccessToken = token;
+      return token;
+    } catch (e) { return null; }
+  }
   function loginWithGoogle(modules, opts) {
     opts = opts || {};
     return ensureAuth(modules).then(async a => {
       const provider = new _authMod.GoogleAuthProvider();
+      if (typeof provider.addScope === 'function') provider.addScope(DRIVE_SCOPE);
       const useRedirect = opts.method ? opts.method === 'redirect' : isCapacitorEnv();
       if (useRedirect) {
         await _authMod.signInWithRedirect(a, provider);
         return { pendingRedirect: true };
       }
       const cred = await _authMod.signInWithPopup(a, provider);
+      captureGoogleToken(cred);
       return { uid: cred.user.uid, email: cred.user.email || '' };
     });
   }
@@ -407,7 +445,10 @@
   function handleGoogleRedirectResult(modules) {
     return ensureAuth(modules)
       .then(a => _authMod.getRedirectResult(a))
-      .then(res => (res && res.user) ? { uid: res.user.uid, email: res.user.email || '' } : null)
+      .then(res => {
+        if (res && res.user) { captureGoogleToken(res); return { uid: res.user.uid, email: res.user.email || '' }; }
+        return null;
+      })
       .catch(() => null);
   }
 
@@ -447,6 +488,8 @@
     validateCredentials, authErrorKey, getCurrentUser, onAuthChanged,
     register, login, logout, sendPasswordReset,
     loginWithGoogle, handleGoogleRedirectResult, waitForAuthUser,
+    getGoogleAccessToken, hasGoogleAccessToken, clearGoogleAccessToken,
+    _setGoogleAccessTokenForTest, DRIVE_SCOPE,
     decideGate, readLocalAuthFlag, writeLocalAuthFlag, clearLocalAuthFlag,
     wasDeviceRegistered, markDeviceRegistered, clearDeviceRegisteredFlag,
     readDeviceLastWrite, writeDeviceLastWrite,

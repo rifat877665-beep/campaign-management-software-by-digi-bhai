@@ -13,6 +13,11 @@ contextBridge.exposeInMainWorld('api', {
   importXlsx: () => call('import:xlsx'),
   exportCsv: (name, text) => call('export:csv', name, text),
   openWhatsApp: url => call('wa:open', url),
+  /* v2.2.0 Phase E — ইন-অ্যাপ আপডেটার (GitHub Releases, on-demand only) */
+  updater: {
+    download: (url, filename) => call('updater:download', url, filename),
+    open: filePath => call('updater:open', filePath)
+  },
   proofs: {
     list: txId => call('proof:list', txId),
     get: (txId, proofId) => call('proof:get', txId, proofId),

@@ -4,6 +4,44 @@
 
 ---
 
+## v2.2.0 Phase E — Google Drive ব্যাকআপ + ইন-অ্যাপ আপডেটার (5 Dec 2026, Phase D-এর পর)
+
+**আগের সংস্করণ:** v2.2.0 Phase D। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **নাম:** CM Software (আগের মতোই)। **এই ফেজে কোনো নতুন বাইনারি (APK/EXE) বানানো হয়নি** — শুধু কোড + যাচাই।
+
+### Google Drive ব্যাকআপ — শুধু লুকানো appDataFolder, শুধু `drive.appdata` স্কোপ
+
+- Google লগইনে (Phase C) এখন `https://www.googleapis.com/auth/drive.appdata` স্কোপও চাওয়া হয় (`provider.addScope()`) — পুরো Drive কখনো চাওয়া হয় না। ব্যাকআপ যায় শুধু আপনার নিজের Drive-এর লুকানো **app data folder**-এ; আপনার Drive-এর অন্য কোনো ফাইল অ্যাপ দেখতেও পায় না।
+- **একটাই ফাইল:** `cm-software-backup.json` — প্রতিটি ব্যাকআপ আগেরটির ওপরে লেখা হয় (overwrite), তাই রিস্টোরে কোন ফাইলটি নিতে হবে তা নিয়ে দ্বিধা নেই। ভেতরের জিনিস লোকাল `.itcb` ব্যাকআপের মতোই এনভেলপ (`{ app: 'CMS-DB', formatVersion: 1, createdAt, checksum, data }`) — দ্বিতীয় কোনো ফরম্যাট বানানো হয়নি; লোকাল `.itcb` ব্যাকআপ/রিস্টোর আগের মতোই চলবে।
+- **Settings → Google Drive ব্যাকআপ:** **এখনই ব্যাকআপ নিন** (হাতে), **Drive থেকে রিস্টোর** (ফাইলের নাম + সময় দেখিয়ে, তারপর সাধারণ রিস্টোরের নিশ্চিতকরণ — `doRestore` পথেই যায়, `queueAll` হয়ে আবার সিঙ্ক হয়), **Drive ব্যাকআপ দেখুন**, শেষ ব্যাকআপের সময়। **স্বয়ংক্রিয় ব্যাকআপ** টগল — Google যুক্ত থাকলে ডিফল্টে চালু; সফল সিঙ্কের পর ১ ঘণ্টায় সর্বোচ্চ ১ বার।
+- **ইমেইল + পাসওয়ার্ড লগইনে Drive ব্যাকআপ হয় না** — Drive বাক্স সেটা স্পষ্ট করে বলে আর Google দিয়ে লগইন করতে বলে; বোতামগুলো তখন নিষ্ক্রিয় থাকে।
+- **টোকেনের মেয়াদ (~১ ঘণ্টা):** OAuth access token সাইন-ইনের ফল (`credentialFromResult(result).accessToken`) থেকে নিয়ে শুধু মেমরিতে রাখা হয় — কখনো localStorage/ডিস্কে নয়; লগআউটে মুছে যায়। Firebase SDK টোকেন refresh করে না — 401 এলে অ্যাপ বাংলায় বলে আবার Google দিয়ে সাইন-ইন করতে (এক ট্যাপ), চুপচাপ ব্যর্থ হয় না, বারবার retry-ও করে না। অ্যাপ আবার খুললে পুরনো সেশনে Google টোকেন ফেরে না — তখন Drive বাক্স "অনুমতির মেয়াদ শেষ" বলে।
+- ⚠️ **"unverified app" সতর্কবার্তা:** Google এই অ্যাপ যাচাই (verify) না করা পর্যন্ত সাইন-ইন পর্দায় Drive অনুমতির জন্য "unverified app" সতর্কবার্তা দেখাতে পারে — এটা UI-তেও লেখা আছে ও SYNC-SETUP.md-এর ধাপ ৪গ-তে আছে। Google-এর যাচাই এই সংস্করণে করা হয়েছে বলে দাবি করা হচ্ছে না।
+
+### ইন-অ্যাপ আপডেটার — GitHub Releases, শুধু চাপ দিলে
+
+- **Settings → অ্যাপ আপডেট:** **আপডেট আছে কি না দেখুন** বোতাম — শুধু তখনই `https://api.github.com/repos/rifat877665-beep/campaign-management-software-by-digi-bhai/releases/latest` ডাকা হয়; কখনো স্বয়ংক্রিয় নয়, কখনো ব্যাকগ্রাউন্ডে নয়। ফলাফল: সর্বশেষ সংস্করণই আছে / নতুন সংস্করণ এসেছে (সংস্করণ + রিলিজ নোটের অংশ) / দেখা যায়নি (অফলাইন/API এরর, সাধারণ ভাষায়)।
+- শুধু `vX.Y.Z` রিলিজ ট্যাগ গোনা হয় — draft/prerelease কখনো নয়; সংস্করণ **সংখ্যায়** তুলনা করা হয় (2.10.0 > 2.2.0 ঠিকমতো ধরা পড়ে); কখনো downgrade নয়।
+- **PC (Electron):** আপডেট থাকলে **আপডেট ডাউনলোড করুন** — মিলে যাওয়া `Setup-*.exe` অ্যাসেট Downloads ফোল্ডারে নামে, তারপর **ইনস্টলার চালান** (`shell.openPath`) — NSIS ইনস্টলার পুরনো সংস্করণের ওপরে বসে, userData-র ডাটা থাকে। কখনো নিজে থেকে ইনস্টল নয়, কখনো নিজে থেকে রিস্টার্ট নয়। ডাউনলোড শুধু GitHub-এর রিলিজ হোস্ট থেকেই হয় (main.js-এ হোস্ট যাচাই), ফাইলের নাম শুধু `.exe`/`.apk`।
+- **ফোন (Android/Capacitor):** একই চেক; ডাউনলোডে মিলে যাওয়া `.apk` Downloads ফোল্ডারে যায়, তারপর UI স্পষ্ট করে বলে ফাইল ম্যানেজারে ফাইলটিতে ট্যাপ করে ইনস্টল করতে হবে — একবার "Install unknown apps" অনুমতি চাইতে পারে। অর্থাৎ ফোনে ইনস্টল **এক ট্যাপে নয়, হাতে ট্যাপ করে** — UI-তে সেটাই লেখা আছে, এক ট্যাপ বলে দাবি করা হয়নি।
+
+### বদলানো হয়েছে (Changed)
+
+- `src/drive-updater.js` (নতুন) — শুদ্ধ ফাংশন + fetch-ইনজেকশন: সংস্করণ তুলনা, রিলিজ পার্স (draft/prerelease বাদ), অ্যাসেট বাছাই (Setup .exe / .apk), `checkForUpdate` (কখনো throw করে না), DriveClient (list/upload-overwrite/download, multipart বডি, `parents: ['appDataFolder']`, 401 → `drive-token-expired`), অটো-ব্যাকআপ থ্রটল (১ ঘণ্টা)।
+- `src/sync-firebase.js` — Google লগইনে `drive.appdata` স্কোপ + OAuth টোকেন ধরা (popup ও redirect দুটোতেই, `credentialFromResult`); `getGoogleAccessToken`/`hasGoogleAccessToken`/`clearGoogleAccessToken` (লগআউটে মুছে যায়); `DRIVE_SCOPE` export।
+- `src/app.js` — Settings-এ Drive বাক্স + আপডেটার বাক্স (ব্যাকআপ বাক্সের পরে, ইমপোর্টের আগে); `driveBackupNow`/`driveRestore`/`driveCheck`/`driveAutoToggle`/`updCheck`/`updDownload`/`updRun` অ্যাকশন; সফল সিঙ্কের পর থ্রটলড অটো-ব্যাকআপ (`trySync`-এ); Google লগইন চিহ্নিত করা (`cmsdb_auth_google` ফ্ল্যাগ — মেয়াদ শেষ হলে "আবার সাইন-ইন করুন" দেখাতে); `window.__CMSDB_TEST__`-এ Drive/Updater smoke হুক।
+- `main.js` + `preload.js` — `updater:download` (GitHub হোস্ট যাচাই + redirect ধরা + Downloads-এ লেখা) ও `updater:open` (শুধু Downloads-এর ফাইল) IPC; `src/index.html` — `drive-updater.js` স্ক্রিপ্ট + CSP-তে `www.googleapis.com`, `drive.googleapis.com`, `api.github.com`।
+- `src/i18n.js` — ৪২টি নতুন key (EN + BN, মোট ৪৯৫টি); `src/styles.css` — `.btn:disabled` (নিষ্ক্রিয় বোতাম এখন ফিকে দেখায়)।
+- `test/drive-updater.test.js` (নতুন) + `package.json` test স্ক্রিপ্ট — সংস্করণ তুলনা (2.2.0 বনাম 2.10.0), রিলিজ পার্স, Drive হেল্পার, মক Drive সার্ভারে (লোকাল HTTP) আসল `.itcb` এনভেলপের round-trip (create + overwrite, একটাই ফাইল, checksum যাচাই), মক GitHub সার্ভারে চেক (up-to-date / available / draft বাদ / HTTP 500 / অফলাইন), Google সাইন-ইনে স্কোপ + টোকেন ধরা (মক SDK)।
+- `SYNC-SETUP.md` — ধাপ ৪গ (Drive ব্যাকআপ: সেটআপ নেই, মেয়াদ, "unverified app" নোট); `README.md` — v2.2 লাইন আপডেট (Drive ব্যাকআপ + আপডেটার হয়েছে)।
+
+### যাচাই (Verification)
+
+- `npm test` পাস (core, i18n ৪৯৫ keys, sync, firebase-auth, auth-gate, proof, mcp, drive-updater)।
+- Headless Electron smoke (`~/workspace/.build-tools/scratch/apk220/smoke220e.js`, ছবি `phase-e-shots/`): desktop 1280×800, **0 console errors**; Drive not-linked অবস্থা (স্পষ্ট বার্তা + Google সাইন-ইন নির্দেশ, বোতাম নিষ্ক্রিয়); টেস্ট টোকেন + মক Drive fetch-এ "এখনই ব্যাকআপ নিন" → আসল এনভেলপ মক appDataFolder-এ যায়, `driveLastBackupAt` data.json-এ বসে; বাইরে থেকে কাস্টমার মুছে "Drive থেকে রিস্টোর" → নিশ্চিতকরণে ২ কাস্টমার/১ লেনদেন দেখিয়ে রিস্টোর, দুজন কাস্টমারই ফেরে; মেয়াদোত্তীর্ণ টোকেনে (401) বাংলায় আবার সাইন-ইন করতে বলা হয়; আপডেটার: v2.2.0 পেলোডে "সর্বশেষ সংস্করণই আছে ✔", v2.3.0 পেলোডে "নতুন সংস্করণ এসেছে — v2.3.0" + ডাউনলোড বোতাম, অফলাইন স্টাবে "আপডেট দেখা যায়নি (network)"; ফোন 390×844-এ দুটো বাক্সই রেন্ডার হয়। স্ক্রল করা ছবি (`e-drive-section.png`, `e-drive-linked-section.png`, `e-updater-available-section.png`) নিজে পড়ে যাচাই করা হয়েছে।
+- **লাইভ যাচাই হয়নি:** আসল Google অ্যাকাউন্টে Drive ব্যাকআপ/রিস্টোর, আসল Google re-auth, আসল GitHub রিলিজ থেকে আপডেট ডাউনলোড/ইনস্টল (PC-তে Setup.exe চালানো, ফোনে APK ট্যাপ করে ইনস্টল) — এগুলো ব্যবহারকারীর অ্যাকাউন্ট, ডিভাইস ও নেটওয়ার্ক লাগে; VM-এ যাচাই করা যায় না। ফোনে APK ইনস্টল এক ট্যাপে নয় — ফাইল ম্যানেজারে ট্যাপ করতে হয় (UI-তে লেখা আছে)।
+
+---
+
 ## v2.2.0 Phase D — লোকাল MCP সার্ভার (Muse-only, opt-in) (5 Dec 2026, Phase C-এর পর)
 
 **আগের সংস্করণ:** v2.2.0 Phase C। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **নাম:** CM Software (আগের মতোই)। **এই ফেজে কোনো নতুন বাইনারি (APK/EXE) বানানো হয়নি** — শুধু কোড + যাচাই।
