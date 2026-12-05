@@ -240,7 +240,7 @@ const TOOLS = [
   },
   {
     name: 'update_setting',
-    description: 'Change SAFE settings only, inside {settings: {...}}: language (bn/en), theme (light/dark/system), lowBalanceUsd, lowFundUsd, marginPct (0-99), ownerName, and the 6 WhatsApp templates (update/due/paused/lowbalance/complete/payment). NEVER allowed: baseRate (dollar rate), anything fund-related, mcpEnabled, or deletes — those stay hand-only in the app. Every change is audit-logged and carried by the next normal sync.',
+    description: 'Change SAFE settings only, inside {settings: {...}}: language (bn/en), theme (light/dark/system), lowBalanceUsd, lowFundUsd, marginPct (0-99), ownerName, and the 7 WhatsApp templates (update/due/paused/lowbalance/complete/payment/started). NEVER allowed: baseRate (dollar rate), anything fund-related, mcpEnabled, or deletes — those stay hand-only in the app. Every change is audit-logged and carried by the next normal sync.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -257,7 +257,7 @@ const TOOLS = [
               type: 'object',
               properties: {
                 update: { type: 'string' }, due: { type: 'string' }, paused: { type: 'string' },
-                lowbalance: { type: 'string' }, complete: { type: 'string' }, payment: { type: 'string' }
+                lowbalance: { type: 'string' }, complete: { type: 'string' }, payment: { type: 'string' }, started: { type: 'string' }
               },
               additionalProperties: false
             }
@@ -390,7 +390,7 @@ function handleIpcCmdResult(msg) {
 
 /* ---------- update_setting rules (v2.2.2 — safe settings only) ---------- */
 const MCP_VIEWS = ['dashboard', 'customers', 'tx', 'fund', 'reports', 'settings'];
-const TEMPLATE_KEYS = ['update', 'due', 'paused', 'lowbalance', 'complete', 'payment'];
+const TEMPLATE_KEYS = ['update', 'due', 'paused', 'lowbalance', 'complete', 'payment', 'started']; /* v2.3.0 Phase 3 (W1): 7th template — campaign started */
 const SETTING_VALIDATORS = {
   language: v => (v === 'bn' || v === 'en') ? v : null,
   theme: v => (['light', 'dark', 'system'].includes(v)) ? v : null,

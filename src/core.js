@@ -14,7 +14,11 @@
        শুধু টেক্সট; কোনো গণিত বদলানো হয়নি। {name} {page} {received} {used} {remaining} {due} {status} চলকগুলো আগের মতোই। */
     lowbalance: "আসসালামু আলাইকুম {name}, আপনার '{page}' পেইজের ক্যাম্পেইনের ব্যালেন্স কমে গেছে — অবশিষ্ট ${remaining}। ক্যাম্পেইন চালু রাখতে দয়া করে টপ-আপ করুন। ধন্যবাদ।",
     complete: "আসসালামু আলাইকুম {name}, আপনার '{page}' পেইজের ক্যাম্পেইনটি সম্পন্ন হয়েছে। মোট প্রাপ্ত ${received}, ব্যবহৃত ${used}। ধন্যবাদ।",
-    payment: "আসসালামু আলাইকুম {name}, আপনার পেমেন্ট পেয়েছি — ধন্যবাদ। আপনার '{page}' পেইজের ক্যাম্পেইনের অবশিষ্ট ব্যালেন্স এখন ${remaining}।"
+    payment: "আসসালামু আলাইকুম {name}, আপনার পেমেন্ট পেয়েছি — ধন্যবাদ। আপনার '{page}' পেইজের ক্যাম্পেইনের অবশিষ্ট ব্যালেন্স এখন ${remaining}।",
+    /* v2.3.0 Phase 3 (W1): 7th template - campaign started.
+       Text only; no maths changed. {date} {time} come from the
+       messageFor map below (from the campaign record). */
+    started: "আসসালামু আলাইকুম {name}, আপনার '{page}' পেইজের ক্যাম্পেইনটি চালু হয়েছে — {date} {time}। আশা করি আপনার ক্যাম্পেইনটি খুব ভালো রেজাল্ট করবে। শুভকামনা রইলো! ধন্যবাদ।"
   };
 
   const STATUS_BN = {
@@ -160,23 +164,46 @@
     return out;
   }
 
-  function messageFor(db, c, kind) {
+  /* v2.3.0 Phase 3 (W1): {date} {time} — ক্যাম্পেইনের রেকর্ড থেকে।
+     tx দিলে সেটাই ক্যাম্পেইন, না দিলে কাস্টমারের সর্বশেষ লেনদেন।
+     date: tx.date → dd/mm/yyyy (অ্যাপের নিয়ম); লেনদেন না থাকলে আজ।
+     time: tx.createdAt || tx.updatedAt থেকে স্থানীয় HH:MM; না থাকলে
+     মেসেজ বানানোর সময়। শুধু টেক্সটের ম্যাপ — কোনো গণিত ছোঁয়া হয়নি। */
+  function campaignDateTime(db, c, tx) {
+    var rec = tx || null;
+    if (!rec) {
+      var txs = ((db && db.tx) || []).filter(function (x) { return x.customerId === c.id; });
+      txs.sort(function (a, b) { return String(b.date || '').localeCompare(String(a.date || '')) || String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')); });
+      rec = txs[0] || null;
+    }
+    var dateISO = (rec && rec.date) ? String(rec.date).slice(0, 10) : todayISO();
+    var date = /^\d{4}-\d{2}-\d{2}$/.test(dateISO) ? dateISO.split('-').reverse().join('/') : dateISO;
+    var stamp = (rec && (rec.createdAt || rec.updatedAt)) || '';
+    var d = stamp ? new Date(stamp) : new Date();
+    var time = isNaN(d.getTime()) ? '' : String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    if (!time) { var now = new Date(); time = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0'); }
+    return { date: date, time: time };
+  }
+
+  function messageFor(db, c, kind, tx) {
     const s = customerSummary(db, c);
     const f2 = n => (+n || 0).toFixed(2);
     const type = kind || (s.status === 'Pending' ? 'paused' : s.remaining < -EPS ? 'due' : 'update');
     const tpl = db.settings.templates[type] || DEFAULT_TEMPLATES[type];
+    const dt = campaignDateTime(db, c, tx);
     const map = {
       name: c.name, page: c.page || '', owner: db.settings.ownerName || '',
       received: f2(s.received), used: f2(s.used), remaining: f2(s.remaining),
-      due: f2(Math.abs(Math.min(0, s.remaining))), status: s.status
+      due: f2(Math.abs(Math.min(0, s.remaining))), status: s.status,
+      date: dt.date, time: dt.time
     };
     return tpl.replace(/\{(\w+)\}/g, (m, k) => (k in map ? map[k] : m));
   }
 
-  function waLink(db, c, kind) {
+  function waLink(db, c, kind, tx) {
     const num = waNumber(c.phone);
     if (!num) return '';
-    return 'https://wa.me/' + num + '?text=' + encodeURIComponent(messageFor(db, c, kind));
+    return 'https://wa.me/' + num + '?text=' + encodeURIComponent(messageFor(db, c, kind, tx));
   }
 
   /* ---------- Google Sheet/Excel থেকে ইমপোর্ট ---------- */
@@ -272,6 +299,6 @@
 
   return {
     EPS, STATUS_BN, DEFAULT_TEMPLATES, defaultDb, ensure, uid, todayISO, nextCustId, customerRate, waNumber,
-    calcTx, fundSummary, purchaseAvgRate, customerSummary, profitOf, monthly, messageFor, waLink, toISODate, parseLegacy, mergeImport
+    calcTx, fundSummary, purchaseAvgRate, customerSummary, profitOf, monthly, messageFor, waLink, campaignDateTime, toISODate, parseLegacy, mergeImport
   };
 });

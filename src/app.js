@@ -13,6 +13,8 @@ const Store = window.Store;
 const Sync = window.Sync;
 const FirebaseSync = window.FirebaseSync;
 const DriveUpdater = window.DriveUpdater || null;
+const SpendImport = window.SpendImport; /* v2.3.0 Phase 3 (H2) — দৈনিক খরচের CSV ইমপোর্ট */
+const Receipt = window.Receipt; /* v2.3.0 Phase 3 (Q1) — পেমেন্টের রসিদ */
 /* v2.2.0 Phase E — Drive ব্যাকআপ + ইন-অ্যাপ আপডেটার:
    driveState/updaterState শুধু এই সেশনের UI অবস্থা (কখনো db-তে নয়)।
    testDriveToken/testDriveFetch/testUpdaterFetch — শুধু headless smoke
@@ -1009,14 +1011,14 @@ function profile(id) {
   modal({
     title: c.name + ' ' + t('profile.titleSuffix'), wide: true, noFooter: true,
     body: `<div class="row" style="justify-content:space-between;margin-bottom:12px"><div><div class="muted">${esc(c.code)} · ${esc(c.page || t('profile.noPage'))} · ${esc(c.phone || t('profile.noPhone'))}</div></div><div class="row no-print profile-wa">
-      ${c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="update">${esc(t('profile.updateMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="due">${esc(t('profile.dueMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="paused">${esc(t('profile.pausedMsg'))}</button>` : ''}
+      ${c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="update">${esc(t('profile.updateMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="due">${esc(t('profile.dueMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="paused">${esc(t('profile.pausedMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="started" data-tx="${txs.length ? txs[0].id : ''}">${esc(t('profile.startedMsg'))}</button>` : ''}
       <button class="btn sm print-btn" data-act="print">${esc(t('profile.print'))}</button><div class="more-wrap phone-only"><button class="btn sm more-btn" data-act="moreMenu" aria-label="${esc(t('common.more'))}">⋯</button><div class="more-menu"><button class="btn sm" data-act="print">${esc(t('profile.print'))}</button></div></div></div></div>
     <div class="row" style="margin-bottom:12px"><button class="btn sm" data-act="viewCustProofs" data-id="${id}" style="display:none">📎 <span data-proof-for-cust="${id}"></span> ${esc(t('profile.proofs'))}</button><button class="btn sm" data-act="editCust" data-id="${id}">✏️ ${esc(t('common.edit'))}</button></div>
     <div class="grid profile-kpis">
       <div class="card kpi"><small>${esc(t('profile.totalPaid'))}</small><b class="amt">${bdt(s.paid)}</b></div><div class="card kpi"><small>${esc(t('profile.received'))}</small><b class="amt">${usd(s.received)}</b></div>
       <div class="card kpi"><small>${esc(t('profile.used'))}</small><b class="amt">${usd(s.used)}</b><div class="sub">${usedPctHtml(s.used, s.received, '')}</div></div><div class="card kpi ${s.remaining < -C.EPS ? 'bad' : 'ok'}"><small>${esc(t('profile.remaining'))} (${esc(t('status.' + s.status))})</small><b class="amt">${usd(s.remaining)}</b>${s.dueBdt ? `<div class="sub">${esc(t('profile.dueBdt'))} ${bdt(s.dueBdt)}</div>` : ''}</div></div>
-    ${txs.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.date'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.rateCol'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th><th>${esc(t('common.status'))}</th><th>${esc(t('common.note'))}</th></tr></thead><tbody>${txs.map(tx => { const k = C.calcTx(tx); return `<tr><td>${fdate(tx.date)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${N(k.rate)}</td><td class="r">${usd(k.dollars)}</td><td class="r">${usd(k.used)}</td><td class="r ${negCls(k.remaining)}">${usd(k.remaining)}</td><td>${badge(k.status)}</td><td>${esc(tx.note)} <button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">📎</button></td></tr>`; }).join('')}</tbody></table></div>
-    <div class="phone-list">${txs.map(tx => { const k = C.calcTx(tx); return `<div class="pr-row"><div class="pr-main"><div class="pr-date">${fdate(tx.date)}</div><div class="pr-name">${bdt(k.paid)} → ${usd(k.dollars)}</div></div><div class="pr-money"><b class="amt ${negCls(k.remaining)}">${usd(k.remaining)}</b><small class="muted">${esc(t('tx.left'))}</small></div><button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">📎</button></div>`; }).join('')}</div>` : '<div class="empty">' + esc(t('profile.noTx')) + '</div>'}`
+    ${txs.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.date'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.rateCol'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th><th>${esc(t('common.status'))}</th><th>${esc(t('common.note'))}</th></tr></thead><tbody>${txs.map(tx => { const k = C.calcTx(tx); return `<tr><td>${fdate(tx.date)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${N(k.rate)}</td><td class="r">${usd(k.dollars)}</td><td class="r">${usd(k.used)}</td><td class="r ${negCls(k.remaining)}">${usd(k.remaining)}</td><td>${badge(k.status)}</td><td>${esc(tx.note)} <button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">📎</button> <button class="btn sm" data-act="receipt" data-id="${tx.id}" title="${esc(t('profile.receipt'))}">🧾</button></td></tr>`; }).join('')}</tbody></table></div>
+    <div class="phone-list">${txs.map(tx => { const k = C.calcTx(tx); return `<div class="pr-row"><div class="pr-main"><div class="pr-date">${fdate(tx.date)}</div><div class="pr-name">${bdt(k.paid)} → ${usd(k.dollars)}</div></div><div class="pr-money"><b class="amt ${negCls(k.remaining)}">${usd(k.remaining)}</b><small class="muted">${esc(t('tx.left'))}</small></div><button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">📎</button><button class="btn sm" data-act="receipt" data-id="${tx.id}" title="${esc(t('profile.receipt'))}">🧾</button></div>`; }).join('')}</div>` : '<div class="empty">' + esc(t('profile.noTx')) + '</div>'}`
   });
 }
 
@@ -1164,7 +1166,7 @@ function txForm(tx) {
           : oldPaid !== rec.paid ? nm + ': Paid ৳' + N(oldPaid) + ' → ৳' + N(rec.paid)
           : oldStatus !== rec.status ? nm + ': ' + oldStatus + ' → ' + rec.status : nm);
       }
-      else { const nt = { id: formTxId, ...rec }; db.tx.push(nt); await commit(t('tx.added'), [{ type: 'tx', id: nt.id }]); audit('tx.add', custName(nt.customerId) + ': ৳' + N(nt.paid) + ' → $' + C.calcTx(nt).dollars.toFixed(2)); }
+      else { const nt = { id: formTxId, createdAt: new Date().toISOString(), ...rec }; db.tx.push(nt); await commit(t('tx.added'), [{ type: 'tx', id: nt.id }]); audit('tx.add', custName(nt.customerId) + ': ৳' + N(nt.paid) + ' → $' + C.calcTx(nt).dollars.toFixed(2)); }
     }
   });
 }
@@ -1283,7 +1285,9 @@ function buySectionHtml() {
   </div>
   <div class="row" style="margin-top:10px"><button class="btn pri" data-act="newPurchase">+ ${esc(t('buy.new'))}</button></div>
   <div class="tablewrap" style="margin-top:10px">${rows.length ? `<table><thead><tr><th>${esc(t('common.date'))}</th><th class="r">${esc(t('buy.amount'))}</th><th class="r">${esc(t('buy.rate'))}</th><th class="r">${esc(t('buy.total'))}</th><th></th></tr></thead><tbody>${rows.map(p => `<tr><td>${fdate(p.date)}</td><td class="r">${usd(p.usd)}</td><td class="r">${N(p.rate)}</td><td class="r">${bdt(p.bdt != null ? p.bdt : p.usd * p.rate)}</td><td class="act"><button class="btn sm danger" data-act="delPurchase" data-id="${p.id}">🗑</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">' + esc(t('buy.empty')) + '</div>'}</div>
-  <div class="phone-cards">${rows.length ? rows.map(p => `<article class="pcard"><div class="pc-row1"><div class="pr-main"><div class="pr-date">${fdate(p.date)}</div><div class="pc-source">${esc(t('buy.rate'))} ${N(p.rate)}</div></div><div class="pc-remaining"><b class="amt">${usd(p.usd)}</b><br><small class="muted">${bdt(p.bdt != null ? p.bdt : p.usd * p.rate)}</small></div></div><div class="pc-actions"><button class="btn danger" data-act="delPurchase" data-id="${p.id}">🗑 ${esc(t('common.delete'))}</button></div></article>`).join('') : '<div class="empty">' + esc(t('buy.empty')) + '</div>'}</div></section>`;
+  <div class="phone-cards">${rows.length ? rows.map(p => `<article class="pcard"><div class="pc-row1"><div class="pr-main"><div class="pr-date">${fdate(p.date)}</div><div class="pc-source">${esc(t('buy.rate'))} ${N(p.rate)}</div></div><div class="pc-remaining"><b class="amt">${usd(p.usd)}</b><br><small class="muted">${bdt(p.bdt != null ? p.bdt : p.usd * p.rate)}</small></div></div><div class="pc-actions"><button class="btn danger" data-act="delPurchase" data-id="${p.id}">🗑 ${esc(t('common.delete'))}</button></div></article>`).join('') : '<div class="empty">' + esc(t('buy.empty')) + '</div>'}</div>    <details style="margin-top:10px"><summary>${esc(t('csv.guide'))}</summary><p class="muted" style="line-height:1.7">${esc(t('csv.guideBody'))}</p></details>
+    <div class="row" style="margin-top:10px"><button class="btn" data-act="downloadSpendCsvTemplate">${esc(t('csv.template'))}</button><button class="btn pri" data-act="importSpendCsv">${esc(t('csv.btn'))}</button></div>
+    ${lastSpendImportHtml()}</section>`;
 }
 function purchaseForm() {
   modal({
@@ -1395,7 +1399,7 @@ async function viewSettings(v, top) {
   const devId = (db.syncMeta || {}).deviceId || '';
   const shortDevId = devId.length > 14 ? devId.slice(0, 7) + '…' + devId.slice(-4) : devId;
   const tplPreview = x => esc(String(x || '').replace(/\s+/g, ' ').slice(0, 60));
-  const tplRows = [['tUp', 'set.tplUpdate', s.templates.update], ['tDue', 'set.tplDue', s.templates.due], ['tPa', 'set.tplPaused', s.templates.paused], ['tLow', 'set.tplLowBalance', s.templates.lowbalance], ['tCom', 'set.tplComplete', s.templates.complete], ['tPay', 'set.tplPayment', s.templates.payment]];
+  const tplRows = [['tUp', 'set.tplUpdate', s.templates.update], ['tDue', 'set.tplDue', s.templates.due], ['tPa', 'set.tplPaused', s.templates.paused], ['tLow', 'set.tplLowBalance', s.templates.lowbalance], ['tCom', 'set.tplComplete', s.templates.complete], ['tPay', 'set.tplPayment', s.templates.payment], ['tSt', 'set.tplStarted', s.templates.started]];
   /* v2.2.0 Phase B §2.6 — ইউজারের দেওয়া ক্রমে, প্রতিটি আলাদা বাক্সে:
      About (ওপরে) → ভাষা → লগইন → ডিভাইস সিঙ্ক → সাধারণ → ব্যাকআপ →
      ইমপোর্ট → WhatsApp টেমপ্লেট → Diagnostics (ভাঁজ করা) → Delete
@@ -1661,6 +1665,70 @@ async function doImport() {
   });
 }
 
+/* ---------- v2.3.0 Phase 3 (H2) — দৈনিক খরচের CSV ইমপোর্ট ----------
+   Ads Manager-এর daily-spend এক্সপোর্ট থেকে বাল্ক খরচ আনা: পার্স →
+   প্রিভিউ (মিলেছে / মেলেনি, কখনো আন্দাজে নয়) → ব্যবহারকারীর নিশ্চিতকরণ
+   → tx.used + spendLog। ফান্ড/রেট/কেনা কখনো ছোঁয় না। শেষ ইমপোর্টের
+   নোটটি এই ডিভাইসের db.lastSpendImport-এ থাকে (সিঙ্ক হয় না)। */
+function lastSpendImportHtml() {
+  const li = db.lastSpendImport;
+  if (!li) return `<p class="hint" style="margin-top:10px">${esc(t('csv.never'))}</p>`;
+  return `<p class="hint" style="margin-top:10px">${esc(t('csv.lastImport'))}: ${esc(new Date(li.at).toLocaleString())}${li.file ? ' · ' + esc(li.file) : ''} — ${li.imported} ${esc(t('csv.importedWord'))}, ${li.skipped} ${esc(t('csv.skippedWord'))}${li.totalUsd ? ' · $' + (+li.totalUsd).toFixed(2) : ''}</p>`;
+}
+async function doImportSpendCsv() {
+  const file = await pickFile('.csv');
+  if (!file) return;
+  let text;
+  try { text = await Store.readFileText(file); }
+  catch (e) { return toast(t('csv.readFail') + e.message, true); }
+  const parsed = SpendImport.parseSpendCsv(text);
+  if (parsed.errors.length || !parsed.rows.length) return toast(t('csv.noRows'), true);
+  const preview = SpendImport.previewSpendImport(db, parsed.rows);
+  if (!preview.matched.length && !preview.skipped.length) return toast(t('csv.noRows'), true);
+  const reasonKey = r => r === 'noCustomer' ? 'csv.noCustomer' : r === 'noRunningTx' ? 'csv.noRunningTx' : r === 'duplicate' ? 'csv.duplicate' : 'csv.invalid';
+  const totalUsd = preview.matched.reduce((a, m) => a + m.amount, 0);
+  modal({
+    title: t('csv.previewTitle'), saveLabel: t('csv.importBtn'), wide: true, noFooter: !preview.matched.length,
+    body: `<p style="margin-top:0">${esc(t('csv.matched'))}: <b>${preview.matched.length}</b> (${usd(totalUsd)}) · ${esc(t('csv.skipped'))}: <b>${preview.skipped.length}</b></p>
+    ${preview.matched.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.date'))}</th><th>${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th class="r">${esc(t('csv.spendCol'))}</th></tr></thead><tbody>${preview.matched.map(m => `<tr><td>${fdate(m.date)}</td><td><b>${esc(m.customer.name)}</b></td><td>${esc(m.row.page)}</td><td class="r">${usd(m.amount)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${preview.skipped.length ? `<p class="muted" style="margin-top:12px">${esc(t('csv.skipped'))}:</p><div class="list">${preview.skipped.map(x => `<div class="it"><span>${esc(x.row.page || '—')} · ${x.row.date ? fdate(x.row.date) : esc(x.row.rawDate || '—')} · ${isFinite(x.row.amount) ? usd(x.row.amount) : '—'}</span><b class="muted">${esc(t(reasonKey(x.reason)))}</b></div>`).join('')}</div>` : ''}`,
+    onSave: async () => {
+      const res = SpendImport.applySpendImport(db, preview);
+      db.lastSpendImport = { at: new Date().toISOString(), file: file.name, imported: res.imported, skipped: preview.skipped.length, totalUsd: res.totalUsd };
+      const changed = res.txIds.map(id => ({ type: 'tx', id }));
+      await commit(t('csv.imported'), changed);
+      audit('import', 'CSV spend ' + file.name + ': ' + res.imported + ' imported, ' + preview.skipped.length + ' skipped, $' + res.totalUsd.toFixed(2));
+    }
+  });
+}
+
+/* ---------- v2.3.0 Phase 3 (Q1) — পেমেন্টের রসিদ ----------
+   রসিদ শুধু দেখায় — টাকা বদলায় না। সব সংখ্যা আসল tx/fund রেকর্ড
+   থেকে (Receipt.buildReceipt → core.calcTx/customerSummary/
+   purchaseAvgRate)। প্রিন্ট: সিস্টেম ডায়ালগ (window.print);
+   শেয়ার: wa.me-তে রসিদের টেক্সট। শেয়ার করলেই অডিট হয় (দেখা নয়)। */
+function showReceipt(txId) {
+  const tx = db.tx.find(x => x.id === txId); if (!tx) return;
+  const r = Receipt.buildReceipt(db, tx, C); if (!r) return;
+  const c = custById(tx.customerId);
+  modal({
+    title: t('rc.title'), wide: true, noFooter: true,
+    body: `<div class="receipt">
+      <div class="list">
+        <div class="it"><span>${esc(c ? c.name : '')}</span><b>${esc(r.page || '')}</b></div>
+        <div class="it"><span>${esc(t('common.date'))}</span><b>${esc(r.dateLabel)}</b></div>
+        <div class="it"><span>${esc(t('cust.paid'))}</span><b>${bdt(r.paid)}</b></div>
+        <div class="it"><span>${esc(t('tx.rateCol'))}</span><b>৳${N(r.rate)}</b></div>
+        <div class="it"><span>${esc(t('tx.dollarsCol'))}</span><b>${usd(r.dollars)}</b></div>
+        <div class="it"><span>${esc(t('tx.usedCol'))}</span><b>${usd(r.used)}</b></div>
+        <div class="it"><span>${esc(t('profile.remaining'))}</span><b>${usd(r.remaining)}</b></div>
+      </div>
+      <p class="hint">${esc(t('rc.avgRate'))}: ৳${N(r.avgPurchaseRate)} — ${esc(t('rc.ownerOnly'))}</p>
+      <div class="row no-print" style="margin-top:12px"><button class="btn pri" data-act="receiptShare" data-id="${tx.id}">${esc(t('rc.share'))}</button><button class="btn" data-act="print">${esc(t('profile.print'))}</button></div>
+    </div>`
+  });
+}
+
 /* ---------- অ্যাকশন হ্যান্ডলার ---------- */
 const actions = {
   goTx: () => { view = 'tx'; render(); },
@@ -1679,7 +1747,7 @@ const actions = {
     }
   },
   wa: d => {
-    const c = custById(d.id); const url = C.waLink(db, c, d.kind || '');
+    const c = custById(d.id); const tx = d.tx ? db.tx.find(x => x.id === d.tx) : null; const url = C.waLink(db, c, d.kind || '', tx || undefined);
     if (!url) return toast(t('cust.noPhone'), true);
     if (isElectron()) window.api.openWhatsApp(url);
     else window.open(url, '_blank');
@@ -1781,7 +1849,7 @@ const actions = {
     if (!(b > 0) || m < 0 || m >= 100) return toast(t('set.invalidRate'), true);
     const old = { baseRate: s.baseRate, marginPct: s.marginPct, lowFundUsd: s.lowFundUsd, lowBalanceUsd: s.lowBalanceUsd, ownerName: s.ownerName, theme: s.theme, reportTime: Report.reportTime(db), templates: JSON.stringify(s.templates || {}) };
     Object.assign(s, { baseRate: b, marginPct: m, lowFundUsd: +$('#sLow').value || 0, lowBalanceUsd: +$('#sLowB').value || 0, ownerName: $('#sOwner').value.trim(), theme: $('#sTheme').value, reportTime: Report.parseReportTime($('#sReportTime').value) });
-    s.templates = { update: $('#tUp').value, due: $('#tDue').value, paused: $('#tPa').value, lowbalance: $('#tLow').value, complete: $('#tCom').value, payment: $('#tPay').value };
+    s.templates = { update: $('#tUp').value, due: $('#tDue').value, paused: $('#tPa').value, lowbalance: $('#tLow').value, complete: $('#tCom').value, payment: $('#tPay').value, started: $('#tSt').value };
     commit(t('set.savedSettings'));
     scheduleDailyReport(); /* v2.3.0 Phase 2 (H1): রিপোর্টের সময় বদলালে টাইমার আবার বসে */
     const ch = [];
@@ -1953,6 +2021,22 @@ const actions = {
   print: () => window.print(),
   openBackups: () => { if (isElectron()) window.api.openBackupFolder(); },
   importXlsx: doImport,
+  importSpendCsv: () => doImportSpendCsv(),
+  downloadSpendCsvTemplate: () => {
+    const bn = I18n.getLanguage() === 'bn';
+    exportCsv('daily-spend-template.csv', [[bn ? 'তারিখ' : 'Date', bn ? 'পেইজ' : 'Page', bn ? 'খরচ' : 'Spend ($)'], ['05/12/2026', 'Example Page', '12.50'], ['06/12/2026', 'Example Page', '8.25']]);
+  },
+  receipt: d => showReceipt(d.id),
+  receiptShare: d => {
+    const tx = db.tx.find(x => x.id === d.id); if (!tx) return;
+    const r = Receipt.buildReceipt(db, tx, C); if (!r) return;
+    const c = custById(tx.customerId);
+    if (!c || !c.phone) return toast(t('cust.noPhone'), true);
+    const url = 'https://wa.me/' + C.waNumber(c.phone) + '?text=' + encodeURIComponent(Receipt.receiptShareText(r));
+    if (isElectron()) window.api.openWhatsApp(url); else window.open(url, '_blank');
+    toast(t('rc.shared'));
+    audit('receipt.share', c.name + ' — ' + r.dateLabel + ' · ৳' + N(r.paid));
+  },
   resetAll: () => modal({
     title: t('set.deleteAllTitle'), saveLabel: t('set.deleteAllBtn'),
     body: `<p style="margin-top:0;line-height:1.7">${t('set.deleteAllBody')}</p><div class="form"><label class="full"><input name="w" autocomplete="off"></label></div>`,

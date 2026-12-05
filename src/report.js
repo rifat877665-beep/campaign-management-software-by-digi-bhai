@@ -50,18 +50,25 @@
   function isDue(s) { return s.remaining < -EPS; }
 
   /* ---------- Days-left: শুধু আসল তারিখ-সহ খরচের ডাটা থাকলে ----------
-     সত্যিটা: অ্যাপে তারিখ-সহ খরচের কোনো লগ নেই — +Spend ফ্লো শুধু
-     tx.used বাড়ায়, কবে কত খরচ হলো তার তারিখ কোথাও লেখা হয় না;
-     tx.date লেনদেন তৈরির তারিখ, খরচের তারিখ নয়। তাই
-     datedSpendEvents() আপাতত [] ফেরায় আর days-left হয় "—"।
-     H2-এর CSV স্পেন্ড ইমপোর্ট তারিখ-সহ খরচ আনলে এই একটাই ফাংশন
-     বদলাবে — সূত্র (মোট খরচ ÷ দিনের ব্যবধান) আগেই তৈরি, টেস্টসহ।
+     তারিখ-সহ খরচের উৎস: প্রতিটি লেনদেনের spendLog ([{date, amount}])
+     — H2-এর CSV স্পেন্ড ইমপোর্ট এখানেই লেখে (src/spend-import.js)।
+     +Spend ফ্লো শুধু tx.used বাড়ায়, তার তারিখ কোথাও লেখা হয় না —
+     তাই হাতে যোগ করা খরচ এখানে আসে না, days-left-ও তার ওপর ভরসা
+     করে না। লগ খালি হলে [] ফেরে আর days-left হয় "—" — কখনো
+     আন্দাজি সংখ্যা নয়। সূত্র (মোট খরচ ÷ দিনের ব্যবধান) আগেই তৈরি।
      events: [{ date: 'YYYY-MM-DD', amount: ডলার }, ...] */
   function datedSpendEvents(db, customerId) {
-    /* ইচ্ছাকৃতভাবে খালি: নিচের মন্তব্য দেখুন — তারিখ অনুমান করে
-       বানানো ডাটা দিয়ে days-left বানানো যাবে না। */
-    void db; void customerId;
-    return [];
+    var events = [];
+    ((db && db.tx) || []).forEach(function (x) {
+      if (x.customerId !== customerId) return;
+      (x.spendLog || []).forEach(function (e) {
+        var d = String((e && e.date) || '').slice(0, 10);
+        var a = +(e && e.amount) || 0;
+        if (/^\d{4}-\d{2}-\d{2}$/.test(d) && a > 0) events.push({ date: d, amount: a });
+      });
+    });
+    events.sort(function (a, b) { return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0); });
+    return events;
   }
 
   /* events থেকে গড় দৈনিক খরচ → অবশিষ্ট দিয়ে কত দিন চলবে।

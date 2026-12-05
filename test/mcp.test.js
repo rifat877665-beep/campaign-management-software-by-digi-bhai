@@ -250,6 +250,13 @@ async function unitNewTools() {
   assert.strictEqual(readDbOnDisk(dirC).settings.lowFundUsd, 100000);
   assert.strictEqual(auditLines(dirC).length, 2);
   console.log('mcp unit: update_setting allow-list ok (applies, persists, audit, outbox unchanged)');
+  // v2.3.0 Phase 3 (W1): the 7th template is accepted by update_setting.
+  assert.deepStrictEqual(Mcp.TEMPLATE_KEYS, ['update', 'due', 'paused', 'lowbalance', 'complete', 'payment', 'started']);
+  const changedStarted = await Mcp.callTool(dirC, 'update_setting', { settings: { templates: { started: 'Started text {date} {time}.' } } });
+  assertClean(changedStarted, 'update_setting started template');
+  assert.strictEqual(changedStarted.changed.templates.started, 'Started text {date} {time}.');
+  assert.strictEqual(readDbOnDisk(dirC).settings.templates.started, 'Started text {date} {time}.');
+  console.log('mcp unit: update_setting accepts the 7th (started) template');
 
   // update_setting rejections: each with a clear error and NO data change.
   const dirD = tmpDir('unit-updatesetting-reject');
