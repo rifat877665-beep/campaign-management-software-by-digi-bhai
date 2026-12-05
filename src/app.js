@@ -768,6 +768,27 @@ function driveClient() {
     apiBase: testDriveApiBase || undefined
   });
 }
+/* v2.3.4 — Drive টোকেন না থাকলে (নেটিভ সাইন-ইনে টোকেন আসেনি — অনুমতি
+   দেওয়া হয়নি) ব্যাকআপ/রিস্টোরের সময় অনুমতিসহ চাওয়া হয়:
+   FirebaseSync.requestDriveToken() Java-র requestDriveToken() ডাকে —
+   Google-এর consent স্ক্রিন দেখায়। টোকেন পেলে মেমরিতে বসে, না পেলে
+   আগের মতোই notLinkedHint দেখিয়ে থামে — চুপচাপ কিছু হয় না। PC-তে
+   (প্লাগইন নেই) requestDriveToken অনুপলব্ধ — তখন কিছুই চাওয়া হয় না।
+   শুধু ব্যবহারকারী চাপ দিলেই ডাকা হয় — স্বয়ংক্রিয় ব্যাকআপে নয়। */
+async function ensureDriveToken() {
+  if (driveToken()) return true;
+  if (!FirebaseSync || !FirebaseSync.requestDriveToken) return false;
+  if (!wasGoogleLogin()) return false;
+  try {
+    const tok = await FirebaseSync.requestDriveToken();
+    return !!tok;
+  } catch (e) {
+    // consent বাতিল / নেটওয়ার্ক — ব্যাকআপ থামবে; কারণ নিচের
+    // notLinkedHint-এই জানানো হবে। অডিটে শুধু কোডটা থাকে।
+    audit('drive.tokenRequestFailed', String((e && (e.nativeCode || e.code)) || 'unknown'));
+    return false;
+  }
+}
 function driveAutoEnabled() {
   if (db.settings.driveAutoBackup === undefined) return !!driveToken();
   return !!db.settings.driveAutoBackup;
@@ -818,6 +839,7 @@ async function refreshDriveSection() {
 async function driveBackupNow(opts) {
   const silent = !!(opts && opts.silent);
   if (!DriveUpdater) return false;
+  if (!driveToken()) await ensureDriveToken();
   if (!driveToken()) { if (!silent) toast(t('drive.notLinkedHint'), true); return false; }
   const client = driveClient();
   try {
@@ -920,6 +942,7 @@ async function showMumaxNow() {
 }
 async function driveRestoreFromDrive() {
   if (!DriveUpdater) return;
+  if (!driveToken()) await ensureDriveToken();
   if (!driveToken()) { toast(t('drive.notLinkedHint'), true); return; }
   const client = driveClient();
   try {
@@ -1602,7 +1625,7 @@ async function viewSettings(v, top) {
   v.innerHTML = `<div class="set-stack">
   <section class="card span2"><h3>${esc(t('set.aboutTitle'))}</h3>
     <div class="about-logo"><img src="assets/cas/CAS-Primary-Horizontal-1200x617.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
-    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))} · ${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.3.3')}</p>
+    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))} · ${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.3.4')}</p>
     <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
     <details><summary>${esc(t('set.aboutMore'))}</summary><p class="muted" style="line-height:1.8">${esc(t('set.dataDesc'))}<br><span class="data-path-line" style="font-size:12.5px;word-break:break-all">${esc(t('set.dataPath'))} ${esc(meta.dataPath || '')}</span><span class="phone-only">${esc(t('set.dataLocalOnly'))}</span></p></details>
   </section>
@@ -1698,7 +1721,7 @@ async function viewSettings(v, top) {
   <section class="card" id="updaterSection"><h3>${esc(t('upd.title'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('upd.desc'))}</p>
     <div class="list">
-      <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.3.3')}</b></div>
+      <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.3.4')}</b></div>
     </div>
     <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
     <div class="row" style="margin-top:12px"><button class="btn pri sm" data-act="updCheck">${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.downloadedPath && isElectron() ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>
@@ -1954,6 +1977,35 @@ async function tryLinkPendingGoogle() {
     toast(t('auth.linkFailed') + ' ' + t(key), true);
     return false;
   }
+}
+
+/* ---------- Google সাইন-ইন এরর দেখানো (v2.3.4) ----------
+   v2.3.3-এ নেটিভ এরর শুধু authErrorKey → জেনেরিক "Something went wrong"
+   হয়ে যেত — আসল status code (যেমন 10) ব্যবহারকারী কখনো দেখত না।
+   এখন: FirebaseSync.describeNativeGoogleError(e) নেটিভ এরর হলে
+   { key, nativeCode, hintKey } দেয় — দেখানো হয় "বার্তা [কোড] + ইঙ্গিত",
+   যাতে ব্যবহারকারী আসল কোডটা পড়ে জানাতে পারে। Firebase এরর
+   (auth/... কোড) আগের মতোই authErrorKey পথে যায় — অপরিবর্তিত। */
+function authErrorDisplay(e) {
+  const info = (FirebaseSync && FirebaseSync.describeNativeGoogleError) ? FirebaseSync.describeNativeGoogleError(e) : null;
+  if (info) {
+    let msg = t(info.key);
+    if (info.nativeCode) msg += ' [' + info.nativeCode + ']';
+    if (info.hintKey) msg += ' ' + t(info.hintKey);
+    return msg;
+  }
+  return t(FirebaseSync.authErrorKey(e.code || ''));
+}
+// একই কম্পোজিশন + স্ট্যাটাস লাইন + টোস্ট + অডিট লগ — authGoogle ও
+// authLinkGoogle-এর catch দুটোতেই এটাই ডাকা হয়।
+function showAuthError(e, line, prefix) {
+  const msg = (prefix ? prefix + ' ' : '') + authErrorDisplay(e);
+  if (line) line.textContent = msg;
+  toast(msg, true);
+  // অডিটে আসল কোড/বার্তা (টোকেন কখনো নয় — nativeMessage-এ টোকেন থাকে না)।
+  const detail = (e && (e.nativeCode || e.code || '')) + (e && e.nativeMessage ? ' — ' + e.nativeMessage : (e && e.message ? ' — ' + e.message : ''));
+  audit('auth.googleFailed', detail);
+  return msg;
 }
 
 const actions = {
@@ -2221,10 +2273,7 @@ const actions = {
         toast(msg, true);
         return;
       }
-      const key = FirebaseSync.authErrorKey(e.code || '');
-      const msg = t(key);
-      if (line) line.textContent = msg;
-      toast(msg, true);
+      showAuthError(e, line);
     }
   },
   /* v2.3.0 (Google লগইন ঠিক করা): লগইন করা অ্যাকাউন্টের সঙ্গে Google লিঙ্ক
@@ -2251,10 +2300,7 @@ const actions = {
       toast(t('auth.linked'));
       render();
     } catch (e) {
-      const key = FirebaseSync.authErrorKey(e.code || '');
-      const msg = t('auth.linkFailed') + ' ' + t(key);
-      if (line) line.textContent = msg;
-      toast(msg, true);
+      showAuthError(e, line, t('auth.linkFailed'));
     }
   },
   authLogout: async () => {
@@ -2418,7 +2464,17 @@ window.__CMSDB_TEST__ = {
   refreshDrive: () => refreshDriveSection(),
   checkUpdate: () => checkUpdate(),
   getDriveState: () => driveState,
-  getUpdaterState: () => updaterState
+  getUpdaterState: () => updaterState,
+  /* v2.3.4 — নেটিভ Google এরর দেখানোর smoke হুক (শুধু টেস্ট;
+     প্রোডাকশন কোড কখনো ডাকে না): stub করা Capacitor bridge-এর
+     reject (যেমন { message: 'Something went wrong', code: '10' })
+     দিয়ে ঠিক সেই স্ট্রিংটা ফেরায় যা authGoogle/authLinkGoogle-এর
+     catch দেখাত — টোস্ট + স্ট্যাটাস লাইনেও লেখে। */
+  authErrorDisplayForTest: (e) => authErrorDisplay(e),
+  showAuthErrorForTest: (e) => {
+    const line = gateShown ? $('#gateStatus') : $('#authStatus');
+    return showAuthError(e, line);
+  }
 };
 window.addEventListener('online', () => { updateSyncPill(); scheduleSync(); });
 window.addEventListener('offline', () => updateSyncPill());

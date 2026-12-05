@@ -71,8 +71,82 @@
       case 'auth/no-pending-credential': return 'auth.errLinkNoPending';
       // v2.3.3 (A) — native Google login.
       case 'auth/native-unavailable': return 'auth.errNativeUnavailable';
+      // v2.3.4 — নেটিভ সাইন-ইন/টোকেন এরর (normalizeNativeGoogleError বসায়)।
+      case 'auth/native-signin-failed': return 'auth.errNativeSigninFailed';
+      case 'auth/native-token-failed': return 'auth.errNativeTokenFailed';
+      case 'auth/native-no-token': return 'auth.errNativeSigninFailed';
       default: return 'auth.errUnknown';
     }
+  }
+
+  // v2.3.4 — নেটিভ Google এররের আসল কোড বের করা (শুদ্ধ, Firebase লাগে না)।
+  // Capacitor bridge যাচাই (node_modules/@capacitor/android/.../native-bridge.js
+  // fromNative + PluginCall.java reject): Java-র call.reject(message, code)
+  // JS-এ CapacitorException হয়ে আসে — .message-এ message, .code-এ code
+  // (string)। ApiException-এর পথে code = "10"/"7"/"8"/"12500"/"12501";
+  // access-token পথের reject-এ code থাকে না (reject(msg, Exception) —
+  // code null), শুধু message-এ "while retrieving access token" থাকে।
+  // নেটিভ এরর হলে { key, nativeCode, hintKey } ফেরে — app.js সেটা দিয়ে
+  // "বার্তা [কোড] + ইঙ্গিত" দেখায়। নেটিভ এরর না হলে null ফেরে, তখন
+  // app.js আগের মতো authErrorKey পথেই যায় (Firebase এরর অপরিবর্তিত)।
+  const NATIVE_SIGNIN_HINTS = { '10': 'auth.nativeHint10', '7': 'auth.nativeHint7', '8': 'auth.nativeHint8', '12500': 'auth.nativeHint12500', '12501': 'auth.nativeHint12501' };
+  function describeNativeGoogleError(e) {
+    if (e == null) return null;
+    if (typeof e === 'string') {
+      if (/while retrieving access token/i.test(e)) return { key: 'auth.errNativeTokenFailed', nativeCode: '', hintKey: 'auth.nativeHintToken' };
+      return null;
+    }
+    if (typeof e !== 'object') return null;
+    const msg = String(e.message || '');
+    const code = String(e.code || '');
+    const nativeCode = String(e.nativeCode || '');
+    // Drive access-token পথ — Java-র reject-এ code থাকে না, message-ই চিহ্ন।
+    if (code === 'auth/native-token-failed' || code === 'drive-consent-required' ||
+        /while retrieving access token/i.test(msg) || /drive-consent-required/i.test(msg)) {
+      return { key: 'auth.errNativeTokenFailed', nativeCode: nativeCode, hintKey: 'auth.nativeHintToken' };
+    }
+    // বাতিল — অ্যাকাউন্ট পিকার বন্ধ করা (12501)।
+    if (code === 'auth/popup-closed-by-user' || /cancel/i.test(msg)) {
+      return { key: 'auth.errPopupClosed', nativeCode: nativeCode, hintKey: 'auth.nativeHint12501' };
+    }
+    // ApiException — code ফিল্ডে সংখ্যা ("10")।
+    const num = nativeCode || (/^\d+$/.test(code) ? code : '');
+    if (code === 'auth/native-signin-failed' || num) {
+      return { key: 'auth.errNativeSigninFailed', nativeCode: num, hintKey: NATIVE_SIGNIN_HINTS[num] || null };
+    }
+    return null;
+  }
+  // নেটিভ প্লাগইন (initialize/signIn) থেকে আসা এররকে চিহ্নিত করুন:
+  // আসল বার্তা/কোড nativeMessage/nativeCode-এ রেখে e.code-কে উপরের
+  // কোডগুলোর একটায় বসানো হয় — app.js তখন আসল কোডটা দেখাতে পারে।
+  // Firebase-এর এরর (signInWithCredential-এর) এখানে আসে না — সেগুলো
+  // যেমন আছে তেমনই ওপরে যায়।
+  function normalizeNativeGoogleError(e) {
+    const err = (e && typeof e === 'object') ? e : new Error(String(e == null ? '' : e));
+    const msg = String(err.message || '');
+    const codeField = String(err.code || '');
+    const numeric = /^\d+$/.test(codeField) ? codeField : '';
+    if (msg && !err.nativeMessage) err.nativeMessage = msg;
+    if (/cancel/i.test(msg) || codeField === '12501') {
+      err.code = 'auth/popup-closed-by-user';
+      if (numeric) err.nativeCode = numeric;
+      return err;
+    }
+    if (/while retrieving access token/i.test(msg) || codeField === 'drive-consent-required') {
+      err.code = 'auth/native-token-failed';
+      if (numeric) err.nativeCode = numeric;
+      else if (codeField === 'drive-consent-required') err.nativeCode = 'drive-consent-required';
+      return err;
+    }
+    if (numeric || codeField === 'auth/native-signin-failed') {
+      err.code = 'auth/native-signin-failed';
+      if (numeric) err.nativeCode = numeric;
+      return err;
+    }
+    // initialize() বা অন্য নেটিভ ব্যর্থতা — code অজানা হলেও এটা নেটিভ
+    // সাইন-ইন পথের এরর, যাতে আসল বার্তাটা দেখানো যায়।
+    err.code = 'auth/native-signin-failed';
+    return err;
   }
 
   /* --- লগইন গেট + ডিভাইস: শুদ্ধ সহায়ক ফাংশন (v2.2.0 Phase C) ---
@@ -435,11 +509,14 @@
        screen.png + state.json লিখতে পারে। drive.file শুধু অ্যাপের
        বানানো/খোলা ফাইলেই লেখার অনুমতি দেয় — পুরো Drive নয়। */
   let _googleAccessToken = null;
-  const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
-  const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+  // v2.3.4 — নেটিভ সাইন-ইনে Drive টোকেন না এলে (অনুমতি দেওয়া হয়নি)
+  // সাইন-ইন তবুও হয় — শুধু এই ফ্ল্যাগটা true থাকে, যাতে Drive ব্যাকআপ/
+  // bridge ব্যবহারের সময় requestDriveToken() দিয়ে অনুমতিসহ চাওয়া যায়।
+  let _driveTokenMissing = false;
   function getGoogleAccessToken() { return _googleAccessToken; }
   function hasGoogleAccessToken() { return !!_googleAccessToken; }
-  function clearGoogleAccessToken() { _googleAccessToken = null; }
+  function isDriveTokenMissing() { return _driveTokenMissing; }
+  function clearGoogleAccessToken() { _googleAccessToken = null; _driveTokenMissing = false; }
   // টেস্ট-হুক: মক SDK-তে credentialFromResult না থাকলে টোকেন সরাসরি
   // বসানো যায় — প্রোডাকশন কোড কখনো ডাকে না।
   function _setGoogleAccessTokenForTest(token) { _googleAccessToken = token || null; }
@@ -524,23 +601,57 @@
       await plugin.initialize({ clientId: GOOGLE_WEB_CLIENT_ID, scopes: GOOGLE_SCOPES.slice(), grantOfflineAccess: false });
       res = await plugin.signIn();
     } catch (e) {
-      // ব্যবহারকারী পিকার বন্ধ করলে Firebase-এর popup-closed বার্তাই দেখান।
-      if (e && /cancel/i.test(String((e && e.message) || ''))) e.code = 'auth/popup-closed-by-user';
-      throw e;
+      // v2.3.4 — আসল কোডটা ধরে রাখুন (normalizeNativeGoogleError):
+      // আগে এখানে শুধু cancel ধরা হতো, বাকি সব authErrorKey-এর default-এ
+      // গিয়ে জেনেরিক "Something went wrong" হয়ে যেত — আসল status code
+      // (যেমন 10) ব্যবহারকারী কখনো দেখতেই পেত না।
+      throw normalizeNativeGoogleError(e);
     }
     const authn = (res && res.authentication) || {};
     const idToken = authn.idToken || res.idToken || '';
     const accessToken = authn.accessToken || res.accessToken || '';
     if (!idToken) { const e = new Error('native-no-token'); e.code = 'auth/native-no-token'; throw e; }
     const cred = _authMod.GoogleAuthProvider.credential(idToken, accessToken);
-    return { cred, accessToken };
+    // v2.3.4 — Drive টোকেন না এলেও (Java এখন idToken-দিয়েই resolve করে)
+    // credential বানানো হয়: Firebase লগইনে শুধু idToken লাগে। টোকেনের
+    // অভাব driveTokenMissing-এ জানানো হয় — Drive ব্যাকআপ/bridge-এর সময়
+    // requestDriveToken() দিয়ে অনুমতিসহ চাওয়া হবে।
+    const driveTokenMissing = authn.driveTokenMissing === true || !accessToken;
+    return { cred, accessToken, driveTokenMissing };
+  }
+  // v2.3.4 — Drive access token অনুমতিসহ চাওয়া (শুধু Capacitor/ফোন)।
+  // Java-র নতুন requestDriveToken() AccountManager.getAuthToken-কে
+  // Activity দিয়ে ডাকে — ব্যবহারকারী Drive স্কোপে আগে অনুমতি না দিয়ে
+  // থাকলে Google-এর consent স্ক্রিন দেখায়, চুপচাপ ব্যর্থ হয় না।
+  // সফল হলে টোকেন মেমরিতে বসে (getGoogleAccessToken) — Drive ব্যাকআপ/
+  // bridge তখনই চলে। প্লাগইন/মেথড না থাকলে auth/native-token-failed।
+  async function requestDriveToken() {
+    const plugin = await getNativeGoogleAuth();
+    if (!plugin) { const e = new Error('native-unavailable'); e.code = 'auth/native-unavailable'; throw e; }
+    if (typeof plugin.requestDriveToken !== 'function') {
+      const e = new Error('native-drive-token-unsupported'); e.code = 'auth/native-token-failed';
+      e.nativeMessage = 'requestDriveToken not available in this build';
+      throw e;
+    }
+    let res;
+    try {
+      res = await plugin.requestDriveToken();
+    } catch (e) {
+      throw normalizeNativeGoogleError(e);
+    }
+    const token = (res && (res.accessToken || res.token)) || '';
+    if (!token) { const e = new Error('native-no-drive-token'); e.code = 'auth/native-token-failed'; throw e; }
+    _googleAccessToken = token;
+    _driveTokenMissing = false;
+    return token;
   }
   // নেটিভ Google সাইন-ইন → Firebase লগইন। সফল হলে {uid, email}।
   function loginWithGoogleNative(modules) {
     return ensureAuth(modules).then(async a => {
-      const { cred, accessToken } = await nativeGoogleCredential();
+      const { cred, accessToken, driveTokenMissing } = await nativeGoogleCredential();
       const result = await _authMod.signInWithCredential(a, cred);
       if (!captureGoogleToken(result) && accessToken) _googleAccessToken = accessToken;
+      _driveTokenMissing = !!driveTokenMissing && !_googleAccessToken;
       return { uid: result.user.uid, email: result.user.email || '' };
     });
   }
@@ -549,9 +660,10 @@
     return ensureAuth(modules).then(async a => {
       const user = a.currentUser;
       if (!user) { const e = new Error('not-logged-in'); e.code = 'auth/not-logged-in'; throw e; }
-      const { cred, accessToken } = await nativeGoogleCredential();
+      const { cred, accessToken, driveTokenMissing } = await nativeGoogleCredential();
       const res = await _authMod.linkWithCredential(user, cred);
       if (!captureGoogleToken(res) && accessToken) _googleAccessToken = accessToken;
+      _driveTokenMissing = !!driveTokenMissing && !_googleAccessToken;
       return { uid: res.user.uid, email: res.user.email || '' };
     });
   }
@@ -712,7 +824,8 @@
     register, login, logout, sendPasswordReset,
     loginWithGoogle, linkWithGoogle, linkGoogleWithPendingCredential,
     fetchSignInMethods, handleGoogleRedirectResult, waitForAuthUser,
-    getGoogleAccessToken, hasGoogleAccessToken, clearGoogleAccessToken,
+    getGoogleAccessToken, hasGoogleAccessToken, clearGoogleAccessToken, isDriveTokenMissing,
+    describeNativeGoogleError, requestDriveToken,
     _setGoogleAccessTokenForTest, DRIVE_SCOPE, DRIVE_FILE_SCOPE,
     // v2.3.3 (A/B): নেটিভ Google লগইন + আপডেটের পর আবার লগইন।
     GOOGLE_WEB_CLIENT_ID, GOOGLE_SCOPES,

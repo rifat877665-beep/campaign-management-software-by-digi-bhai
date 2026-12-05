@@ -11,6 +11,8 @@ package com.codetrixstudio.capacitor.GoogleAuth;
  *      https://www.googleapis.com/auth/drive.appdata and
  *      https://www.googleapis.com/auth/drive.file, so the native sign-in
  *      also yields an access token the Drive backup/bridge can use.
+ *      v2.3.4: the scopes stay, but a token failure NO LONGER fails the
+ *      sign-in (see patch 5) — the token is fetched later, with consent UI.
  *  (2) verifyToken()'s Log.d that printed the raw access token is REMOVED
  *      — a raw token must never go to logcat.
  *  (3) The R import originally pointed at the APP module's R
@@ -23,14 +25,39 @@ package com.codetrixstudio.capacitor.GoogleAuth;
  *      string (added in v2.3.3) — the R constant does not exist at
  *      runtime and initialize() would fail with NoSuchFieldError.
  *      The value still comes from res/values/strings.xml either way.
- * If the upstream plugin is ever updated, re-apply (1), (2) and (4) to the new file.
+ * FORK PATCHES (v2.3.4):
+ *  (5) signInResult() NO LONGER rejects when the Drive access token
+ *      cannot be fetched: getAuthToken() is silent (4th arg false — NO
+ *      consent UI can ever appear), so when the user never consented to
+ *      the Drive scopes the bundle carries KEY_INTENT instead of
+ *      KEY_AUTHTOKEN and the whole sign-in used to reject with the
+ *      generic "Something went wrong while retrieving access token" —
+ *      even though the idToken (all Firebase needs) was already in hand.
+ *      This was the live v2.3.3 failure (picker appears, account tapped,
+ *      generic red error). Now the sign-in resolves with the idToken and
+ *      an empty accessToken + driveTokenMissing=true; the Drive token is
+ *      fetched later by requestDriveToken() (patch 6), which CAN show the
+ *      consent UI. getAuthToken() now also throws the sentinel
+ *      "drive-consent-required" when the bundle has no token, so
+ *      refresh() can reject with that code instead of a bare message.
+ *  (6) NEW @PluginMethod requestDriveToken(): calls
+ *      AccountManager.getAuthToken() WITH the Activity, so the KEY_INTENT
+ *      consent screen appears when the user has not granted the Drive
+ *      scopes yet. The token is verified off the main thread (network
+ *      I/O must never run on it) and resolved as
+ *      { accessToken, expires, expiresIn }. JS calls it from the Drive
+ *      backup/bridge flow only — never during sign-in.
+ * If the upstream plugin is ever updated, re-apply (1), (2), (4), (5), (6) to the new file.
  */
 
 import android.accounts.Account;
 import android.accounts.AccountManager;
+import android.accounts.AccountManagerCallback;
 import android.accounts.AccountManagerFuture;
+import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
 import android.util.Log;
 
 import androidx.activity.result.ActivityResult;
@@ -70,6 +97,12 @@ public class GoogleAuth extends Plugin {
   private final static String FIELD_TOKEN_EXPIRES_IN = "expires_in";
   private final static String FIELD_ACCESS_TOKEN = "accessToken";
   private final static String FIELD_TOKEN_EXPIRES = "expires";
+  // FORK (v2.3.4, patches 5-6): Drive scopes, shared by getAuthToken()
+  // (silent, sign-in path) and requestDriveToken() (with consent UI).
+  private final static String DRIVE_AUTH_TOKEN_TYPE = "oauth2:profile email https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/drive.file";
+  // Sentinel thrown by getAuthToken() when AccountManager has no token to
+  // give silently (user never consented — bundle carries KEY_INTENT).
+  private final static String DRIVE_CONSENT_REQUIRED = "drive-consent-required";
 
   // see https://developers.google.com/android/reference/com/google/android/gms/auth/api/signin/GoogleSignInStatusCodes#SIGN_IN_CANCELLED
   private final static int SIGN_IN_CANCELLED = 12501;
@@ -119,14 +152,36 @@ public class GoogleAuth extends Plugin {
       // The accessToken is retrieved by executing a network request against the Google API, so it needs to run in a thread
       ExecutorService executor = Executors.newSingleThreadExecutor();
       executor.execute(() -> {
+        // FORK (v2.3.4, patch 5): the Drive access token is OPTIONAL for
+        // sign-in — Firebase only needs the idToken, which is already in
+        // hand. getAuthToken() is silent (no consent UI can ever appear),
+        // so when the user never consented to the Drive scopes it fails
+        // (KEY_INTENT instead of KEY_AUTHTOKEN) and used to reject the
+        // WHOLE sign-in. Now resolve with the idToken and an empty
+        // accessToken + driveTokenMissing=true; JS fetches the Drive token
+        // later via requestDriveToken(), which CAN show the consent UI.
+        String accessToken = "";
+        long expires = 0;
+        int expiresIn = 0;
+        boolean driveTokenMissing = false;
         try {
           JSONObject accessTokenObject = getAuthToken(account.getAccount(), true);
+          accessToken = accessTokenObject.getString(FIELD_ACCESS_TOKEN);
+          expires = accessTokenObject.getLong(FIELD_TOKEN_EXPIRES);
+          expiresIn = accessTokenObject.getInt(FIELD_TOKEN_EXPIRES_IN);
+        } catch (Exception e) {
+          // No raw token is ever logged (fork patch 2).
+          Log.w("GoogleAuth", "Drive access token not available at sign-in (sign-in continues with idToken only): " + e.getMessage());
+          driveTokenMissing = true;
+        }
 
+        try {
           JSObject authentication = new JSObject();
           authentication.put("idToken", account.getIdToken());
-          authentication.put(FIELD_ACCESS_TOKEN, accessTokenObject.get(FIELD_ACCESS_TOKEN));
-          authentication.put(FIELD_TOKEN_EXPIRES, accessTokenObject.get(FIELD_TOKEN_EXPIRES));
-          authentication.put(FIELD_TOKEN_EXPIRES_IN, accessTokenObject.get(FIELD_TOKEN_EXPIRES_IN));
+          authentication.put(FIELD_ACCESS_TOKEN, accessToken);
+          authentication.put(FIELD_TOKEN_EXPIRES, expires);
+          authentication.put(FIELD_TOKEN_EXPIRES_IN, expiresIn);
+          authentication.put("driveTokenMissing", driveTokenMissing);
 
           JSObject user = new JSObject();
           user.put("serverAuthCode", account.getServerAuthCode());
@@ -145,7 +200,7 @@ public class GoogleAuth extends Plugin {
           call.resolve(user);
         } catch (Exception e) {
           e.printStackTrace();
-          call.reject("Something went wrong while retrieving access token", e);
+          call.reject("Something went wrong while building the sign-in result", e);
         }
       });
     } catch (ApiException e) {
@@ -173,9 +228,68 @@ public class GoogleAuth extends Plugin {
         call.resolve(authentication);
       } catch(Exception e){
         e.printStackTrace();
-        call.reject("Something went wrong while retrieving access token", e);
+        // FORK (v2.3.4, patch 5): surface the consent case distinctly —
+        // JS can then offer requestDriveToken() (consent UI) instead of
+        // showing the same generic message again.
+        if (DRIVE_CONSENT_REQUIRED.equals(e.getMessage())) {
+          call.reject("Something went wrong while retrieving access token", DRIVE_CONSENT_REQUIRED, e);
+        } else {
+          call.reject("Something went wrong while retrieving access token", e);
+        }
       }
     }
+  }
+
+  // FORK (v2.3.4, patch 6): Drive access token WITH a consent UI.
+  // Unlike getAuthToken() (silent), this passes the Activity, so when the
+  // user has not granted the Drive scopes yet AccountManager shows
+  // Google's consent screen (the KEY_INTENT in the silent bundle) instead
+  // of failing. Called from the Drive backup/bridge flow only — never
+  // during sign-in. The token is verified off the main thread: verifyToken()
+  // does network I/O, which must never run on the main thread.
+  @PluginMethod()
+  public void requestDriveToken(final PluginCall call) {
+    GoogleSignInAccount account = GoogleSignIn.getLastSignedInAccount(getContext());
+    if (account == null) {
+      call.reject("User not logged in.");
+      return;
+    }
+    Activity activity = getActivity();
+    if (activity == null) {
+      call.reject("Something went wrong while retrieving access token", DRIVE_CONSENT_REQUIRED, null);
+      return;
+    }
+    AccountManager manager = AccountManager.get(getContext());
+    manager.getAuthToken(account.getAccount(), DRIVE_AUTH_TOKEN_TYPE, null, activity,
+      new AccountManagerCallback<Bundle>() {
+        @Override
+        public void run(AccountManagerFuture<Bundle> future) {
+          ExecutorService executor = Executors.newSingleThreadExecutor();
+          executor.execute(() -> {
+            try {
+              Bundle bundle = future.getResult();
+              String authToken = bundle.getString(AccountManager.KEY_AUTHTOKEN);
+              if (authToken == null) {
+                call.reject("Something went wrong while retrieving access token", DRIVE_CONSENT_REQUIRED, null);
+                return;
+              }
+              JSONObject verified = verifyToken(authToken);
+              JSObject authentication = new JSObject();
+              authentication.put(FIELD_ACCESS_TOKEN, verified.get(FIELD_ACCESS_TOKEN));
+              authentication.put(FIELD_TOKEN_EXPIRES, verified.get(FIELD_TOKEN_EXPIRES));
+              authentication.put(FIELD_TOKEN_EXPIRES_IN, verified.get(FIELD_TOKEN_EXPIRES_IN));
+              call.resolve(authentication);
+            } catch (Exception e) {
+              e.printStackTrace();
+              if (DRIVE_CONSENT_REQUIRED.equals(e.getMessage())) {
+                call.reject("Something went wrong while retrieving access token", DRIVE_CONSENT_REQUIRED, e);
+              } else {
+                call.reject("Something went wrong while retrieving access token", e);
+              }
+            }
+          });
+        }
+      }, null);
   }
 
   @PluginMethod()
@@ -240,9 +354,16 @@ public class GoogleAuth extends Plugin {
   // Logic to retrieve accessToken, see https://github.com/EddyVerbruggen/cordova-plugin-googleplus/blob/master/src/android/GooglePlus.java
   private JSONObject getAuthToken(Account account, boolean retry) throws Exception {
     AccountManager manager = AccountManager.get(getContext());
-    AccountManagerFuture<Bundle> future = manager.getAuthToken(account, "oauth2:profile email https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/drive.file", null, false, null, null); // FORK (v2.3.3): Drive scopes added — see header note (1)
+    AccountManagerFuture<Bundle> future = manager.getAuthToken(account, DRIVE_AUTH_TOKEN_TYPE, null, false, null, null); // FORK (v2.3.3): Drive scopes added — see header note (1)
     Bundle bundle = future.getResult();
     String authToken = bundle.getString(AccountManager.KEY_AUTHTOKEN);
+    // FORK (v2.3.4, patch 5): no token in the bundle means AccountManager
+    // wants to show a consent UI (KEY_INTENT) — silent fetch can never
+    // satisfy that. Throw the sentinel instead of letting verifyToken(null)
+    // fail obscurely on a "...?access_token=null" request.
+    if (authToken == null) {
+      throw new IOException(DRIVE_CONSENT_REQUIRED);
+    }
     try {
       return verifyToken(authToken);
     } catch (IOException e) {

@@ -46,7 +46,7 @@ const SpendImport = require('./src/spend-import.js'); /* v2.3.1 — তারি
 
 const APP_NAME = 'Campaign Management Software by Digi Bhai';
 const SERVER_NAME = 'cm-software-mcp';
-const SERVER_VERSION = '2.3.3';
+const SERVER_VERSION = '2.3.4';
 const PROTOCOL_VERSION = '2024-11-05';
 const SECRET_KEY_RE = /apiKey|api_key|authToken|idToken|refreshToken|accessToken|password|passwd|secret|privateKey|firebase|firestore|metaSecret/i;
 const WRITE_TIMEOUT_MS = 10000;
