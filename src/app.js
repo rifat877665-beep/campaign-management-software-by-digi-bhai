@@ -220,6 +220,15 @@ function syncStatusText() {
     default: return '🔄 ' + st.pending + ' ' + t('sync.pending');
   }
 }
+/* v2.2.2 (অডিট ফিক্স): Settings-এর অ্যাকাউন্ট লাইন পিলের মতোই লাইভ
+   Firebase ব্যবহারকারী দেখে। syncAdapter শুধু লাইভ লগইনেই তৈরি হয় —
+   তাই শুধু লোকাল ফ্ল্যাগে খোলা থাকলে (অফলাইন) লাইনটি কখনো "সিঙ্ক
+   চালু আছে" বলবে না; পিলও একই অবস্থায় "লগইন প্রয়োজন" দেখায়। */
+function authStatusText() {
+  if (!authUser) return t('auth.notLoggedIn');
+  if (syncAdapter) return t('auth.loggedIn');
+  return t('auth.offlineLogin');
+}
 
 /* ---------- Firebase Auth (একমাত্র সিঙ্ক): ইমেইল + পাসওয়ার্ড + Google ----------
    Firebase-ই একমাত্র সিঙ্ক পদ্ধতি (v2.1.2-এ GitHub সিঙ্ক তুলে দেওয়া
@@ -425,6 +434,10 @@ function updateSyncPill() {
      পিল "synced" দেখাত (v2.1.3-এর অসঙ্গতি)। দুটো সবসময় একই লেখা দেখাবে। */
   const settingsLine = $('#settingsSyncStatus');
   if (settingsLine) settingsLine.textContent = syncStatusText();
+  /* v2.2.2 (অডিট ফিক্স): অ্যাকাউন্ট লাইনটাও পিলের সঙ্গে একই সময়ে
+     আপডেট করা হয় — পিল আর লাইন কখনো আলাদা কথা বলতে পারবে না। */
+  const authLine = $('#authStatus');
+  if (authLine) authLine.textContent = authStatusText();
 }
 function applyLanguage(lang) {
   I18n.setLanguage(lang);
@@ -862,8 +875,8 @@ function custRows() {
 function custTable() {
   const rows = custRows();
   if (!rows.length) return `<div class="empty">${db.customers.length ? esc(t('cust.emptySearch')) : esc(t('cust.emptyNone'))}${ui.cust.q ? `<div style="margin-top:12px"><button class="btn" data-act="clearCustSearch">${esc(t('cust.clearSearch'))}</button></div>` : ''}</div>`;
-  return `<table><thead><tr><th>${esc(t('cust.id'))}</th><th>${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th>${esc(t('common.phone'))}</th><th class="r">${esc(t('cust.txCount'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('cust.received'))}</th><th class="r">${esc(t('cust.used'))}</th><th class="r">${esc(t('cust.remaining'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>
-  ${rows.map(({ c, s }) => `<tr><td>${esc(c.code)}</td><td><b>${esc(c.name)}</b></td><td>${esc(c.page)}</td><td>${esc(c.phone)}</td><td class="r">${s.count}</td><td class="r">${bdt(s.paid)}</td><td class="r">${usd(s.received)}</td><td class="r">${usd(s.used)} ${usedPctHtml(s.used, s.received)}</td><td class="r ${negCls(s.remaining)}">${usd(s.remaining)}</td><td>${badge(s.status)}</td>
+  return `<table><thead><tr><th>${esc(t('cust.id'))}</th><th class="name-col">${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th>${esc(t('common.phone'))}</th><th class="r">${esc(t('cust.txCount'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('cust.received'))}</th><th class="r">${esc(t('cust.used'))}</th><th class="r">${esc(t('cust.remaining'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>
+  ${rows.map(({ c, s }) => `<tr><td>${esc(c.code)}</td><td class="name-col"><b>${esc(c.name)}</b></td><td>${esc(c.page)}</td><td>${esc(c.phone)}</td><td class="r">${s.count}</td><td class="r">${bdt(s.paid)}</td><td class="r">${usd(s.received)}</td><td class="r">${usd(s.used)} ${usedPctHtml(s.used, s.received)}</td><td class="r ${negCls(s.remaining)}">${usd(s.remaining)}</td><td>${badge(s.status)}</td>
   <td class="act">${c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${c.id}" title="${esc(t('msg.waTitle'))}">💬</button>` : ''}<button class="btn sm" data-act="profile" data-id="${c.id}">${esc(t('common.view'))}</button><button class="btn sm" data-act="editCust" data-id="${c.id}">✏️</button><button class="btn sm danger" data-act="delCust" data-id="${c.id}">🗑</button></td></tr>`).join('')}</tbody></table>`;
 }
 /* ফোনের কাস্টমার কার্ড (প্ল্যান §2.2): নাম + স্ট্যাটাস, পেইজ/ফোন,
@@ -981,8 +994,8 @@ function txTable() {
   const pct = k => (k.dollars > 0 ? Math.max(0, Math.min(100, k.used / k.dollars * 100)) : 0);
   const barCls = k => { const q = usedPct(k.used, k.dollars); return q.cls || 'g'; };
   const marginCell = k => marginVisible ? `${bdt(k.marginCost)} <small class="muted">(${N(k.marginPct || 0)}%)</small>` : '•••';
-  return `<table><thead><tr><th>${esc(t('common.date'))}</th><th>${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.marginCol'))}</th><th class="r">${esc(t('tx.rateCol'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th><th class="spent-col">${esc(t('tx.spentCol'))}</th><th>${esc(t('common.status'))}</th><th>${esc(t('common.note'))}</th><th></th></tr></thead><tbody>
-  ${rows.map(tx => { const k = C.calcTx(tx); return `<tr><td>${fdate(tx.date)}</td><td><b>${esc(custName(tx.customerId))}</b></td><td>${esc(tx.page)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${marginCell(k)}</td><td class="r">${N(k.rate)}</td><td class="r">${usd(k.dollars)}</td><td class="r">${usd(k.used)} ${usedPctHtml(k.used, k.dollars)}</td><td class="r ${negCls(k.remaining)}">${usd(k.remaining)}</td><td class="spent-col"><div class="pbar-wrap"><div class="pbar ${barCls(k)}"><i style="width:${pct(k).toFixed(0)}%"></i></div><small>${pct(k).toFixed(0)}%</small></div></td><td>${badge(k.status)}</td><td>${esc(tx.note)} <button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" title="${esc(t('proof.view'))}" style="display:none">📎</button></td>
+  return `<table><thead><tr><th>${esc(t('common.date'))}</th><th class="name-col">${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.marginCol'))}</th><th class="r">${esc(t('tx.rateCol'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th><th class="spent-col">${esc(t('tx.spentCol'))}</th><th>${esc(t('common.status'))}</th><th>${esc(t('common.note'))}</th><th></th></tr></thead><tbody>
+  ${rows.map(tx => { const k = C.calcTx(tx); return `<tr><td>${fdate(tx.date)}</td><td class="name-col"><b>${esc(custName(tx.customerId))}</b></td><td>${esc(tx.page)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${marginCell(k)}</td><td class="r">${N(k.rate)}</td><td class="r">${usd(k.dollars)}</td><td class="r">${usd(k.used)} ${usedPctHtml(k.used, k.dollars)}</td><td class="r ${negCls(k.remaining)}">${usd(k.remaining)}</td><td class="spent-col"><div class="pbar-wrap"><div class="pbar ${barCls(k)}"><i style="width:${pct(k).toFixed(0)}%"></i></div><small>${pct(k).toFixed(0)}%</small></div></td><td>${badge(k.status)}</td><td>${esc(tx.note)} <button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" title="${esc(t('proof.view'))}" style="display:none">📎</button></td>
   <td class="act"><button class="btn sm" data-act="addUse" data-id="${tx.id}" title="${esc(t('tx.addSpendTitle'))}">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="setBalance" data-id="${tx.id}" title="${esc(t('tx.setBalanceTitle'))}">${esc(t('tx.setBalance'))}</button><button class="btn sm" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}">📝</button><button class="btn sm" data-act="editTx" data-id="${tx.id}">✏️</button><button class="btn sm danger" data-act="delTx" data-id="${tx.id}">🗑</button></td></tr>`; }).join('')}
   <tr style="font-weight:800;background:rgba(79,70,229,.06)"><td colspan="3">${esc(t('tx.totalRow'))} (${rows.length})</td><td class="r">${bdt(tot.p)}</td><td class="r">${marginVisible ? bdt(tot.m) : '•••'}</td><td></td><td class="r">${usd(tot.d)}</td><td class="r">${usd(tot.u)} ${usedPctHtml(tot.u, tot.d)}</td><td class="r">${usd(tot.d - tot.u)}</td><td class="spent-col"></td><td colspan="3"></td></tr></tbody></table>`;
 }
@@ -1264,7 +1277,7 @@ async function viewSettings(v, top) {
   v.innerHTML = `<div class="set-stack">
   <section class="card span2"><h3>${esc(t('set.aboutTitle'))}</h3>
     <div class="about-logo"><img src="assets/cas/CAS-Primary-Horizontal-1200x617.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
-    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))} · ${esc(t('app.version'))} 2.2.1</p>
+    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))} · ${esc(t('app.version'))} 2.2.2</p>
     <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
     <details><summary>${esc(t('set.aboutMore'))}</summary><p class="muted" style="line-height:1.8">${esc(t('set.dataDesc'))}<br><span class="data-path-line" style="font-size:12.5px;word-break:break-all">${esc(t('set.dataPath'))} ${esc(meta.dataPath || '')}</span><span class="phone-only">${esc(t('set.dataLocalOnly'))}</span></p></details>
   </section>
@@ -1284,7 +1297,7 @@ async function viewSettings(v, top) {
     <div class="gate-or">${esc(t('auth.or'))}</div>
     <button class="btn gate-google" data-act="authGoogle"><span style="color:#4285F4;font-weight:800">G</span> ${esc(t('auth.google'))}</button>
     <p class="hint" style="margin-top:10px">${esc(t('auth.googleSetupHint'))}</p>`}
-    <div class="hint" id="authStatus" style="margin-top:8px">${authUser ? esc(t('auth.loggedIn')) : esc(t('auth.notLoggedIn'))}</div>
+    <div class="hint" id="authStatus" style="margin-top:8px">${esc(authStatusText())}</div>
   </section>
   <section class="card"><h3>${esc(t('set.syncTitle'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('sync.desc'))}</p>
@@ -1306,6 +1319,8 @@ async function viewSettings(v, top) {
   </section>
   ${isElectron() ? `<section class="card" id="mcpSection"><h3>${esc(t('mcp.title'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('mcp.desc'))}</p>
+    <div class="sect">${esc(t('mcp.toolsTitle'))}</div>
+    <p class="hint" style="margin-top:0">${esc(t('mcp.toolsDesc'))}</p>
     <div class="list">
       <div class="it"><span>${esc(t('mcp.status'))}</span><b id="mcpStatusLine">${esc(t('mcp.stopped'))}</b></div>
     </div>
@@ -1348,7 +1363,7 @@ async function viewSettings(v, top) {
   <section class="card" id="updaterSection"><h3>${esc(t('upd.title'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('upd.desc'))}</p>
     <div class="list">
-      <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.2.1')}</b></div>
+      <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.2.2')}</b></div>
     </div>
     <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
     <div class="row" style="margin-top:12px"><button class="btn pri sm" data-act="updCheck">${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.downloadedPath && isElectron() ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>
@@ -1889,6 +1904,9 @@ window.addEventListener('offline', () => updateSyncPill());
      main.js জানালে renderer আবার লোড করে — handleExternalDbChange-এ
      মোডাল খোলা থাকলে reload পিছিয়ে যায়। */
   try { if (window.api && window.api.onExternalChange) window.api.onExternalChange(() => handleExternalDbChange()); } catch (e) { /* উপেক্ষা */ }
+  /* v2.2.2: MCP go_to_view — main থেকে mcp:navigate এলে নির্দিষ্ট
+     ভিউতে যাওয়া (NAV-এর বাইরের নাম এলে কিছু করা হয় না)। */
+  try { if (window.api && window.api.mcp && window.api.mcp.onNavigate) window.api.mcp.onNavigate(v => { if (typeof v === 'string' && NAV.some(n => n[0] === v)) go(v); }); } catch (e) { /* উপেক্ষা */ }
   window.__CMSDB_READY__ = true;
   var __ov = document.getElementById('cmsdb-bootdiag'); if (__ov) __ov.remove();
 })();

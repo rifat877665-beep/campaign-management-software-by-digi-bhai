@@ -1,5 +1,5 @@
 'use strict';
-/* Campaign Management Software by Digi Bhai — local MCP server (v2.2.0 Phase D)
+/* Campaign Management Software by Digi Bhai — local MCP server (v2.2.2 Phase D)
    Muse-only, OPT-IN, OFF BY DEFAULT. stdio transport ONLY (newline-delimited
    JSON-RPC 2.0, MCP-style) — no TCP port, no HTTP server, never listens on
    any socket. Runnable two ways:
@@ -24,8 +24,16 @@
        replies ({type:'mcp-write-result'}), then notifies the renderer to
        reload. If the IPC channel is missing, it falls back to a direct
        atomic write (same as standalone).
+   COMMAND CHANNEL (v2.2.2 — go_to_view / get_screen_image): commands that
+   need the live app window go through main.js:
+     - Managed mode: IPC {type:'mcp-command'} → {type:'mcp-command-result'}.
+     - Standalone mode: a file pair mcp-cmd-request.json /
+       mcp-cmd-response.json in the data dir; main.js watches the request
+       file and writes the response. If the app is not running, the call
+       times out with a clear error — never a crash.
    FUND IS MANUAL ALWAYS: there is no fund tool, no fund write, and no fund
    read beyond the per-client balance summary inside get_client_spend.
+   update_setting refuses baseRate, anything fund-related, and deletes.
    NO SECRETS: no tool output ever contains Firebase config, tokens, Meta
    secrets or passwords — outputs pass through sanitizeOutput() and the
    unit test asserts it (test/mcp.test.js). */
@@ -37,7 +45,7 @@ const Core = require('./src/core.js');
 
 const APP_NAME = 'Campaign Management Software by Digi Bhai';
 const SERVER_NAME = 'cm-software-mcp';
-const SERVER_VERSION = '2.2.1';
+const SERVER_VERSION = '2.2.2';
 const PROTOCOL_VERSION = '2024-11-05';
 const SECRET_KEY_RE = /apiKey|api_key|authToken|idToken|refreshToken|accessToken|password|passwd|secret|privateKey|firebase|firestore|metaSecret/i;
 const WRITE_TIMEOUT_MS = 10000;
@@ -209,6 +217,57 @@ const TOOLS = [
     name: 'get_screen_state',
     description: 'READ-ONLY: the app\'s current view/route and a summary of what is visible (counts, selected customer, balances). Returns state only — never screenshots, never secrets.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false }
+  },
+  {
+    name: 'get_app_state',
+    description: 'READ-ONLY: full snapshot of the app — current view, ALL settings, fund summary, per-customer balances, sync status, this device, WhatsApp templates, MCP status. No secrets, ever.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false }
+  },
+  {
+    name: 'get_screen_image',
+    description: 'A screenshot of the app\'s current window as an image, so you can SEE the layout and the page. Needs the app open on this PC (managed instances ask the main process directly; standalone servers ask the app through a local file). Returns a clear error — never a crash — when the app is not running.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false }
+  },
+  {
+    name: 'go_to_view',
+    description: 'Switch the app to a named view: dashboard, customers, tx, fund, reports, settings. Returns the new view plus a short state summary.',
+    inputSchema: {
+      type: 'object',
+      properties: { view: { type: 'string', description: 'One of: dashboard, customers, tx, fund, reports, settings' } },
+      required: ['view'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'update_setting',
+    description: 'Change SAFE settings only, inside {settings: {...}}: language (bn/en), theme (light/dark/system), lowBalanceUsd, lowFundUsd, marginPct (0-99), ownerName, and the 6 WhatsApp templates (update/due/paused/lowbalance/complete/payment). NEVER allowed: baseRate (dollar rate), anything fund-related, mcpEnabled, or deletes — those stay hand-only in the app. Every change is audit-logged and carried by the next normal sync.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        settings: {
+          type: 'object',
+          properties: {
+            language: { type: 'string' },
+            theme: { type: 'string' },
+            lowBalanceUsd: { type: 'number' },
+            lowFundUsd: { type: 'number' },
+            marginPct: { type: 'number' },
+            ownerName: { type: 'string' },
+            templates: {
+              type: 'object',
+              properties: {
+                update: { type: 'string' }, due: { type: 'string' }, paused: { type: 'string' },
+                lowbalance: { type: 'string' }, complete: { type: 'string' }, payment: { type: 'string' }
+              },
+              additionalProperties: false
+            }
+          },
+          additionalProperties: false
+        }
+      },
+      required: ['settings'],
+      additionalProperties: false
+    }
   }
 ];
 
@@ -263,6 +322,94 @@ function handleIpcWriteResult(msg) {
       p.resolve();
     } catch (e) { p.reject(new Error(msg.error || e.message)); }
   }
+}
+
+/* ---------- command channel (v2.2.2 — go_to_view / get_screen_image) ----------
+   Commands that need the live app window go through Electron main.js
+   (main.js handleMcpCommand): managed mode via fork IPC, standalone mode
+   via the mcp-cmd-request.json / mcp-cmd-response.json file pair in the
+   data dir. A command the app never answers times out with a clear
+   error — the server never crashes and never hangs the client. */
+const CMD_TIMEOUT_MS = +(process.env.CMSDB_MCP_CMD_TIMEOUT_MS || 10000);
+const cmdRequestFile = dir => path.join(dir, 'mcp-cmd-request.json');
+const cmdResponseFile = dir => path.join(dir, 'mcp-cmd-response.json');
+let cmdSeq = 0;
+const pendingCmds = new Map();
+function requestCommand(dir, cmd) {
+  const managed = process.env.CMSDB_MCP_MANAGED === '1' && typeof process.send === 'function';
+  const id = 'c' + (++cmdSeq) + '-' + Date.now().toString(36);
+  if (managed) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pendingCmds.delete(id);
+        reject(toolError('the app did not answer the command in ' + (CMD_TIMEOUT_MS / 1000) + 's — it may be busy or the window may be closed'));
+      }, CMD_TIMEOUT_MS);
+      pendingCmds.set(id, { resolve, reject, timer });
+      try { process.send({ type: 'mcp-command', id, cmd }); }
+      catch (e) {
+        clearTimeout(timer);
+        pendingCmds.delete(id);
+        reject(toolError('could not reach the app: ' + e.message));
+      }
+    });
+  }
+  return new Promise((resolve, reject) => {
+    const req = { id, ...cmd, ts: new Date().toISOString() };
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      const tmp = cmdRequestFile(dir) + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify(req), 'utf8');
+      fs.renameSync(tmp, cmdRequestFile(dir));
+    } catch (e) { return reject(toolError('could not write the command request: ' + e.message)); }
+    const started = Date.now();
+    const timer = setInterval(() => {
+      if (Date.now() - started > CMD_TIMEOUT_MS) {
+        clearInterval(timer);
+        try { fs.unlinkSync(cmdRequestFile(dir)); } catch (e) { /* উপেক্ষা */ }
+        return reject(toolError('the app did not answer in ' + (CMD_TIMEOUT_MS / 1000) + 's — open the app on this PC (with MCP enabled in Settings) and try again'));
+      }
+      let res = null;
+      try { res = JSON.parse(fs.readFileSync(cmdResponseFile(dir), 'utf8')); } catch (e) { return; }
+      if (!res || res.id !== id) return;
+      clearInterval(timer);
+      try { fs.unlinkSync(cmdRequestFile(dir)); } catch (e) { /* উপেক্ষা */ }
+      try { fs.unlinkSync(cmdResponseFile(dir)); } catch (e) { /* উপেক্ষা */ }
+      if (res.ok) resolve(res);
+      else reject(toolError(res.error || 'command failed'));
+    }, 250);
+  });
+}
+function handleIpcCmdResult(msg) {
+  if (!msg || msg.type !== 'mcp-command-result' || !pendingCmds.has(msg.id)) return;
+  const p = pendingCmds.get(msg.id);
+  pendingCmds.delete(msg.id);
+  clearTimeout(p.timer);
+  if (msg.ok) p.resolve(msg);
+  else p.reject(toolError(msg.error || 'command failed'));
+}
+
+/* ---------- update_setting rules (v2.2.2 — safe settings only) ---------- */
+const MCP_VIEWS = ['dashboard', 'customers', 'tx', 'fund', 'reports', 'settings'];
+const TEMPLATE_KEYS = ['update', 'due', 'paused', 'lowbalance', 'complete', 'payment'];
+const SETTING_VALIDATORS = {
+  language: v => (v === 'bn' || v === 'en') ? v : null,
+  theme: v => (['light', 'dark', 'system'].includes(v)) ? v : null,
+  lowBalanceUsd: v => (typeof v === 'number' && isFinite(v) && v >= 0 && v <= 10000) ? v : null,
+  lowFundUsd: v => (typeof v === 'number' && isFinite(v) && v >= 0 && v <= 100000) ? v : null,
+  marginPct: v => (typeof v === 'number' && isFinite(v) && v >= 0 && v <= 99) ? v : null,
+  ownerName: v => (typeof v === 'string' && v.trim().length > 0 && v.trim().length <= 100) ? v.trim() : null
+};
+const FORBIDDEN_SETTINGS = {
+  baseRate: 'the dollar rate (baseRate) can only be changed by hand in the app — never via MCP',
+  mcpEnabled: 'MCP itself cannot be switched on or off through MCP',
+  deviceName: 'device name is set by hand in the app',
+  token: 'secrets are never handled through MCP'
+};
+function forbiddenSettingReason(key) {
+  if (FORBIDDEN_SETTINGS[key]) return key + ' — ' + FORBIDDEN_SETTINGS[key];
+  if (/fund/i.test(key)) return key + ' — fund can only be changed by hand in the app — never via MCP';
+  if (/token|secret|password|apiKey/i.test(key)) return key + ' — secrets are never handled through MCP';
+  return key + ' — not an allowed setting';
 }
 
 function readScreenState(dir) {
@@ -373,6 +520,130 @@ async function callTool(dir, name, args) {
     return out;
   }
 
+  if (name === 'get_app_state') {
+    const st = readScreenState(dir);
+    const s = db.settings || {};
+    /* Settings-এর কপি: token-জাতীয় কোনো কি থাকলে (থাকার কথা নয়)
+       সেটা বাদ দেওয়া হয় — sanitizeOutput-এর দ্বিতীয় স্তর। */
+    const settingsCopy = {};
+    for (const [k, v] of Object.entries(s)) {
+      if (SECRET_KEY_RE.test(k) || /token/i.test(k)) continue;
+      settingsCopy[k] = (k === 'templates' && v && typeof v === 'object') ? { ...v } : v;
+    }
+    const f = Core.fundSummary(db);
+    const m = db.syncMeta || {};
+    const outbox = Array.isArray(m.outbox) ? m.outbox.length : 0;
+    /* সিঙ্ক অবস্থা — কখনো ভুয়া "synced" নয়: synced শুধু যখন একটি
+       সিঙ্ক চক্র আসলেই শেষ হয়েছে (lastSyncAt আছে) আর outbox খালি। */
+    let syncState;
+    if (outbox > 0) syncState = 'pending-' + outbox;
+    else if (!m.lastSyncAt) syncState = 'never-synced';
+    else syncState = 'synced';
+    const out = {
+      appOpen: !!st,
+      view: st ? (st.view || null) : null,
+      viewLabel: st ? (st.viewLabel || null) : null,
+      screenStateStale: st ? (st.updatedAt ? (Date.now() - new Date(st.updatedAt).getTime() > 10 * 60 * 1000) : true) : true,
+      settings: settingsCopy,
+      fund: { loaded: r2(f.loaded), cost: r2(f.cost), used: r2(f.used), remaining: r2(f.remaining), avgRate: r2(f.avgRate), low: !!f.low },
+      customers: db.customers.slice().sort((a, b) => String(a.code || '').localeCompare(String(b.code || ''))).map(x => customerBalance(db, x)),
+      sync: {
+        state: syncState, lastSyncAt: m.lastSyncAt || null, lastPulledAt: m.lastPulledAt || null,
+        outboxCount: outbox, deviceId: m.deviceId || null,
+        note: 'from local data.json only — "synced" means a cycle completed here with an empty outbox, not a live check'
+      },
+      devices: { thisDevice: { id: m.deviceId || null, name: s.deviceName || '' }, cloudList: 'the full devices list lives in the cloud — see Settings → Devices in the app' },
+      templates: { ...(s.templates || {}) },
+      mcp: { enabled: !!s.mcpEnabled, mode: source, serverVersion: SERVER_VERSION, tools: TOOLS.length }
+    };
+    assertNoSecrets(out);
+    return sanitizeOutput(out);
+  }
+
+  if (name === 'get_screen_image') {
+    const res = await requestCommand(dir, { type: 'shot' });
+    const dataUrl = res.dataUrl || '';
+    const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+    if (!m) throw toolError('the app returned a screenshot in an unexpected format');
+    /* Image content — handleRequest এটাকে MCP image content হিসেবে
+       ফেরায় (নিচে দেখুন); সরাসরি callTool করলে এই marker-ই ফেরে। */
+    return { __mcpImage: { data: m[1], mimeType: 'image/png' } };
+  }
+
+  if (name === 'go_to_view') {
+    const view = String(args.view || '').trim();
+    if (!MCP_VIEWS.includes(view)) throw toolError('unknown view: "' + view + '" — allowed: ' + MCP_VIEWS.join(', '));
+    const res = await requestCommand(dir, { type: 'goto', view });
+    const f = Core.fundSummary(db);
+    const out = sanitizeOutput({
+      view: res.view || view,
+      summary: {
+        customers: db.customers.length, transactions: db.tx.length,
+        runningTransactions: db.tx.filter(x => x.status === 'Running').length,
+        fundRemainingUsd: r2(f.remaining)
+      }
+    });
+    assertNoSecrets(out);
+    return out;
+  }
+
+  if (name === 'update_setting') {
+    const incoming = args.settings;
+    if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) throw toolError('update_setting needs a {settings: {...}} object');
+    const keys = Object.keys(incoming);
+    if (!keys.length) throw toolError('update_setting: nothing to change — pass settings to update');
+    const rejected = keys.filter(k => !(k in SETTING_VALIDATORS) && k !== 'templates');
+    if (rejected.length) {
+      throw toolError('refused to change: ' + rejected.map(forbiddenSettingReason).join('; '), { rejected });
+    }
+    const changes = {};
+    for (const k of keys) {
+      if (k === 'templates') {
+        const tpls = incoming.templates;
+        if (!tpls || typeof tpls !== 'object' || Array.isArray(tpls)) throw toolError('templates must be an object of template texts');
+        const bad = Object.keys(tpls).filter(x => !TEMPLATE_KEYS.includes(x));
+        if (bad.length) throw toolError('unknown template(s): ' + bad.join(', ') + ' — allowed: ' + TEMPLATE_KEYS.join(', '));
+        const applied = {};
+        for (const [tk, tv] of Object.entries(tpls)) {
+          if (typeof tv !== 'string' || !tv.trim() || tv.length > 1000) throw toolError('template "' + tk + '" must be text of 1–1000 characters');
+          applied[tk] = tv;
+        }
+        changes.templates = applied;
+        continue;
+      }
+      const v = SETTING_VALIDATORS[k](incoming[k]);
+      if (v === null || v === undefined) throw toolError('invalid value for "' + k + '": ' + JSON.stringify(incoming[k]));
+      changes[k] = v;
+    }
+    if (!db.settings.templates) db.settings.templates = {};
+    for (const [k, v] of Object.entries(changes)) {
+      if (k === 'templates') {
+        for (const [tk, tv] of Object.entries(v)) db.settings.templates[tk] = tv;
+      } else {
+        db.settings[k] = v;
+      }
+    }
+    /* সিঙ্ক: trySync সফল চক্রে db.settings হুবহু push করে (app.js),
+       তাই outbox-এ কিছু যোগ করতে হয় না — বরং যোগ করা যাবে না:
+       pruneOutbox() outbox type-কে array collection ধরে নেয়, আর
+       'settings' type দিলে সেটা crash করবে। */
+    const result = sanitizeOutput({
+      changed: changes,
+      settings: {
+        language: db.settings.language, theme: db.settings.theme,
+        lowBalanceUsd: db.settings.lowBalanceUsd, lowFundUsd: db.settings.lowFundUsd,
+        marginPct: db.settings.marginPct, ownerName: db.settings.ownerName
+      }
+    });
+    assertNoSecrets(result);
+    await persistDb(dir, db, {
+      ts: now, tool: name, source,
+      args: { changed: changes },
+      result: { changed: Object.keys(changes) }
+    });
+    return result;
+  }
+
   throw toolError('unknown tool: ' + name);
 }
 
@@ -427,6 +698,10 @@ async function handleRequest(dir, msg) {
       if (!TOOLS.some(t => t.name === toolName)) return rpcError(id, -32602, 'Unknown tool: ' + toolName);
       try {
         const result = await callTool(dir, toolName, params.arguments || {});
+        /* v2.2.2: get_screen_image returns MCP image content, not text. */
+        if (result && result.__mcpImage) {
+          return rpcResult(id, { content: [{ type: 'image', data: result.__mcpImage.data, mimeType: result.__mcpImage.mimeType }], isError: false });
+        }
         return rpcResult(id, toolResultText(result));
       } catch (e) {
         if (e && e.isToolError) return rpcResult(id, toolErrorText(e));
@@ -442,7 +717,7 @@ async function handleRequest(dir, msg) {
 function startServer() {
   const dir = resolveDataDir();
   const rl = readline.createInterface({ input: process.stdin, terminal: false });
-  if (typeof process.send === 'function') process.on('message', handleIpcWriteResult);
+  if (typeof process.send === 'function') process.on('message', msg => { handleIpcWriteResult(msg); handleIpcCmdResult(msg); });
   rl.on('line', line => {
     (async () => {
       if (!line.trim()) return;
@@ -471,7 +746,8 @@ if (require.main === module) startServer();
 
 module.exports = {
   SERVER_NAME, SERVER_VERSION, PROTOCOL_VERSION, TOOLS,
+  MCP_VIEWS, TEMPLATE_KEYS, SETTING_VALIDATORS,
   resolveDataDir, readDb, writeDbAtomic, appendAudit, readAudit,
   sanitizeOutput, assertNoSecrets, callTool, handleRequest, findCustomer,
-  customerBalance, readScreenState, startServer
+  customerBalance, readScreenState, requestCommand, startServer
 };

@@ -29,7 +29,9 @@ contextBridge.exposeInMainWorld('api', {
     status: () => call('mcp:status'),
     setEnabled: on => call('mcp:setEnabled', !!on),
     connection: () => call('mcp:connection'),
-    audit: () => call('mcp:audit')
+    audit: () => call('mcp:audit'),
+    /* v2.2.2 — MCP go_to_view: main থেকে mcp:navigate এলে ভিউ বদলানো */
+    onNavigate: cb => ipcRenderer.on('mcp:navigate', (_e, v) => { try { cb(v); } catch (e) {} })
   },
   screen: {
     report: state => call('screen:report', state)

@@ -1,86 +1,13 @@
 {
   "author": "Digi Bhai",
-  "build": {
-    "appId": "com.digibhai.campaignmanager",
-    "asar": true,
-    "copyright": "Digi Bhai",
-    "directories": {
-      "buildResources": "build",
-      "output": "dist"
-    },
-    "files": [
-      "main.js",
-      "preload.js",
-      "mcp-server.js",
-      "src/**/*",
-      "build/icon.png",
-      "package.json"
-    ],
-    "asarUnpack": [
-      "mcp-server.js",
-      "src/core.js"
-    ],
-    "nsis": {
-      "allowElevation": false,
-      "allowToChangeInstallationDirectory": true,
-      "artifactName": "Campaign-Management-Software-by-Digi-Bhai-Setup-${version}.${ext}",
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "deleteAppDataOnUninstall": false,
-      "language": "1033",
-      "oneClick": false,
-      "perMachine": false,
-      "shortcutName": "Campaign Management Software by Digi Bhai"
-    },
-    "portable": {
-      "artifactName": "Campaign-Management-Software-by-Digi-Bhai-Portable-${version}.${ext}"
-    },
-    "productName": "Campaign Management Software by Digi Bhai",
-    "win": {
-      "icon": "build/icon.ico",
-      "signAndEditExecutable": false,
-      "target": [
-        {
-          "arch": [
-            "x64"
-          ],
-          "target": "nsis"
-        },
-        {
-          "arch": [
-            "x64"
-          ],
-          "target": "portable"
-        }
-      ]
-    }
-  },
   "dependencies": {
     "xlsx": "^0.18.5"
   },
   "description": "Campaign Management Software by Digi Bhai — campaign & ad fund management, Windows (Electron) + Android (Capacitor), offline-first with cloud sync, English + Bangla",
-  "devDependencies": {
-    "@capacitor/android": "^6.2.4",
-    "@capacitor/cli": "^6.2.4",
-    "@capacitor/core": "^6.2.4",
-    "electron": "^33.4.11",
-    "electron-builder": "^25.1.8"
-  },
-  "keywords": [],
   "license": "UNLICENSED",
   "main": "main.js",
   "name": "campaign-management-software-by-digi-bhai",
   "private": true,
   "productName": "Campaign Management Software by Digi Bhai",
-  "scripts": {
-    "android:build": "npx cap sync android && cd android && ./gradlew assembleDebug",
-    "cap:add:android": "npx cap add android",
-    "cap:init": "npx cap init \"CM Software\" com.digibhai.campaignmanager --web-dir=src",
-    "cap:open:android": "npx cap open android",
-    "cap:sync": "npx cap sync android",
-    "dist": "electron-builder --win nsis portable --x64",
-    "start": "electron .",
-    "test": "node test/core.test.js && node test/i18n.test.js && node test/sync.test.js && node test/firebase-auth.test.js && node test/auth-gate.test.js && node test/proof.test.js && node test/mcp.test.js && node test/drive-updater.test.js"
-  },
-  "version": "2.2.1"
+  "version": "2.2.2"
 }

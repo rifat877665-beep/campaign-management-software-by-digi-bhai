@@ -322,6 +322,38 @@ function readAuditTail(n) {
 function notifyRendererExternalChange() {
   if (win && !win.isDestroyed()) { try { win.webContents.send('db:external-change'); } catch (e) { /* উপেক্ষা */ } }
 }
+/* v2.2.2 — MCP command channel (go_to_view / get_screen_image)।
+   Managed MCP instance: IPC {type:'mcp-command'} → {type:'mcp-command-result'}।
+   Standalone instance: ফাইল-জোড়া mcp-cmd-request.json /
+   mcp-cmd-response.json (userData) — নিচে watchFile দেখে। দুটোই একই
+   handleMcpCommand() দিয়ে যায় — একটাই কোড পথ, একটাই validation।
+   অ্যাপ না চললে স্পষ্ট error ফেরে, কখনো crash নয়। */
+const MCP_VIEWS = ['dashboard', 'customers', 'tx', 'fund', 'reports', 'settings'];
+const mcpCmdRequestFile = () => path.join(app.getPath('userData'), 'mcp-cmd-request.json');
+const mcpCmdResponseFile = () => path.join(app.getPath('userData'), 'mcp-cmd-response.json');
+let mcpCmdLastId = null;
+async function handleMcpCommand(cmd) {
+  if (!cmd || typeof cmd !== 'object') return { ok: false, error: 'bad command' };
+  if (cmd.type === 'goto') {
+    if (!MCP_VIEWS.includes(cmd.view)) return { ok: false, error: 'unknown view: ' + String(cmd.view) + ' (allowed: ' + MCP_VIEWS.join(', ') + ')' };
+    if (!win || win.isDestroyed()) return { ok: false, error: 'app window is not open right now' };
+    try { win.webContents.send('mcp:navigate', cmd.view); } catch (e) { return { ok: false, error: e.message }; }
+    /* renderer-কে view বদলাতে + আবার render করতে একটু সময় দিন। */
+    await new Promise(r => setTimeout(r, 700));
+    return { ok: true, view: cmd.view };
+  }
+  if (cmd.type === 'shot') {
+    if (!win || win.isDestroyed()) return { ok: false, error: 'app window is not open right now' };
+    try {
+      const img = await win.webContents.capturePage();
+      return { ok: true, dataUrl: img.toDataURL() };
+    } catch (e) { return { ok: false, error: e.message }; }
+  }
+  return { ok: false, error: 'unknown command: ' + String(cmd.type) };
+}
+function writeMcpCmdResponse(res) {
+  try { fs.writeFileSync(mcpCmdResponseFile(), JSON.stringify(res), 'utf8'); } catch (e) { /* উপেক্ষা */ }
+}
 function startMcp() {
   if (mcpChild) return { running: true, status: mcpStatus };
   const serverPath = mcpServerFile();
@@ -340,7 +372,18 @@ function startMcp() {
     if (mcpChild.stdout) mcpChild.stdout.on('data', () => {});
     if (mcpChild.stderr) mcpChild.stderr.on('data', d => { try { console.error('[mcp]', String(d).slice(0, 500)); } catch (e) {} });
     mcpChild.on('message', msg => {
-      if (!msg || msg.type !== 'mcp-write' || !msg.db) return;
+      if (!msg || typeof msg !== 'object') return;
+      /* v2.2.2: MCP command (go_to_view / get_screen_image) — একই
+         handleMcpCommand; ফল IPC দিয়ে ফেরত। */
+      if (msg.type === 'mcp-command') {
+        handleMcpCommand(msg.cmd).then(res => {
+          if (mcpChild) { try { mcpChild.send({ type: 'mcp-command-result', id: msg.id, ...res }); } catch (e) {} }
+        }).catch(e => {
+          if (mcpChild) { try { mcpChild.send({ type: 'mcp-command-result', id: msg.id, ok: false, error: e.message }); } catch (e2) {} }
+        });
+        return;
+      }
+      if (msg.type !== 'mcp-write' || !msg.db) return;
       /* লেখার সারি: একটার পর একটা — দুই লেখা কখনো একসঙ্গে নয়। */
       mcpWriteChain = mcpWriteChain.then(() => {
         try {
@@ -434,6 +477,21 @@ app.whenReady().then(() => {
       notifyRendererExternalChange();
     });
   } catch (e) { /* উপেক্ষা — watcher ছাড়াই চলবে */ }
+  /* v2.2.2: standalone MCP সার্ভারের কমান্ড ফাইল (go_to_view /
+     get_screen_image) — নতুন id এলে handleMcpCommand চালিয়ে response
+     ফাইলে ফল লেখা হয়। চালুর সময় আগের ফাইলের id দেখে নেওয়া হয়, যাতে
+     পুরনো request আবার চালানো না হয়। */
+  try {
+    try { const o = JSON.parse(fs.readFileSync(mcpCmdRequestFile(), 'utf8')); if (o && o.id) mcpCmdLastId = o.id; } catch (e) { /* ফাইল নেই — ঠিক আছে */ }
+    fs.watchFile(mcpCmdRequestFile(), { interval: 500, persistent: false }, () => {
+      let req = null;
+      try { req = JSON.parse(fs.readFileSync(mcpCmdRequestFile(), 'utf8')); } catch (e) { return; }
+      if (!req || !req.id || req.id === mcpCmdLastId) return;
+      mcpCmdLastId = req.id;
+      handleMcpCommand(req).then(res => writeMcpCmdResponse({ id: req.id, ...res }))
+        .catch(e => writeMcpCmdResponse({ id: req.id, ok: false, error: e.message }));
+    });
+  } catch (e) { /* উপেক্ষা — command channel ছাড়াই চলবে */ }
   /* MCP চালু থাকলে (Settings-এ আগে চালু করা) সার্ভার fork করা হয়। */
   try { const db0 = readDb(); if (db0 && db0.settings && db0.settings.mcpEnabled) startMcp(); } catch (e) { /* উপেক্ষা */ }
   createWindow();

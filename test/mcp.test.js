@@ -1,14 +1,22 @@
-/* Campaign Management Software by Digi Bhai — MCP tests (v2.2.0 Phase D)
+/* Campaign Management Software by Digi Bhai — MCP tests (v2.2.2 Phase D)
    1. Unit: tool logic against TEMP data dirs (never the real one) —
-      initialize handshake, tools/list returns exactly the 4 tools,
+      initialize handshake, tools/list returns exactly the 8 tools,
       get_client_spend, add_daily_spend validation + overspend flag,
       add_customer code assignment (reuses Core.nextCustId), get_screen_state
       returns no secrets, audit.log lines written for writes only.
+      NEW in v2.2.2: get_app_state shape + never-synced rule,
+      go_to_view validation (bad view rejected before any command is sent),
+      update_setting allow-list + rejections + outbox-unchanged rule,
+      get_screen_image rejects cleanly when the app is not running
+      (child process with CMSDB_MCP_CMD_TIMEOUT_MS=2000 — the timeout is
+      read once at module load, so the env var must be set before require).
    2. Live stdio: spawn `node mcp-server.js` with a temp data dir, drive it
       over stdio with real JSON-RPC (initialize → tools/list → read →
       add_daily_spend → verify data.json + audit.log → add_customer →
       verify), malformed input must not crash the server (parse error,
-      then ping still answers).
+      then ping still answers). Also: get_app_state + update_setting over
+      live stdio, and get_screen_image with a 2s command timeout against
+      a second server instance with no app running → clear error.
    3. Managed mode: fork with CMSDB_MCP_MANAGED=1 — writes go through the
       parent (acting as Electron main) over IPC, then data.json + audit.log
       are verified on disk.
@@ -17,7 +25,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawn, fork } = require('child_process');
+const { spawn, fork, execFileSync } = require('child_process');
 const readline = require('readline');
 const Core = require('../src/core.js');
 const Mcp = require('../mcp-server.js');
@@ -66,7 +74,7 @@ async function unitProtocol() {
   const init = await Mcp.handleRequest('/nonexistent-dir', { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '0' } } });
   assert.strictEqual(init.result.protocolVersion, '2024-11-05');
   assert.strictEqual(init.result.serverInfo.name, 'cm-software-mcp');
-  assert.strictEqual(init.result.serverInfo.version, '2.2.1');
+  assert.strictEqual(init.result.serverInfo.version, '2.2.2');
   assert.ok(init.result.capabilities.tools);
 
   const ping = await Mcp.handleRequest('/nonexistent-dir', { jsonrpc: '2.0', id: 2, method: 'ping' });
@@ -77,12 +85,12 @@ async function unitProtocol() {
   assert.strictEqual(note, null);
 
   const list = await Mcp.handleRequest('/nonexistent-dir', { jsonrpc: '2.0', id: 4, method: 'tools/list' });
-  assert.strictEqual(list.result.tools.length, 4, 'exactly 4 tools, nothing else');
-  assert.deepStrictEqual(list.result.tools.map(t => t.name), ['get_client_spend', 'add_daily_spend', 'add_customer', 'get_screen_state']);
+  assert.strictEqual(list.result.tools.length, 8, 'exactly 8 tools, nothing else');
+  assert.deepStrictEqual(list.result.tools.map(t => t.name), ['get_client_spend', 'add_daily_spend', 'add_customer', 'get_screen_state', 'get_app_state', 'get_screen_image', 'go_to_view', 'update_setting']);
   for (const t of list.result.tools) assert.ok(t.inputSchema && t.inputSchema.type === 'object', t.name + ' needs an inputSchema');
   // No fund tool, no fund reads/writes in the tool list.
   assert.ok(!list.result.tools.some(t => /fund/i.test(t.name)), 'no fund tool allowed');
-  console.log('mcp unit: handshake + tools/list ok (exactly 4 tools)');
+  console.log('mcp unit: handshake + tools/list ok (exactly 8 tools)');
 }
 
 /* ---------- 2. unit: tool logic ---------- */
@@ -169,6 +177,128 @@ async function unitTools() {
   console.log('mcp unit: tool logic ok (spend validation, overspend flag, CUST-003, screen state, audit)');
 }
 
+/* ---------- 2b. unit: v2.2.2 new tools ---------- */
+async function unitNewTools() {
+  // get_app_state: full shape, no secrets, never 'synced' without lastSyncAt.
+  const dirA = tmpDir('unit-appstate');
+  writeSeed(dirA);
+  const appState = await Mcp.callTool(dirA, 'get_app_state', {});
+  assertClean(appState, 'get_app_state');
+  assert.strictEqual(appState.appOpen, false, 'no screen-state.json → appOpen false');
+  for (const k of ['settings', 'fund', 'customers', 'sync', 'devices', 'templates', 'mcp']) {
+    assert.ok(k in appState, 'get_app_state must include ' + k);
+  }
+  assert.strictEqual(appState.mcp.tools, 8);
+  assert.strictEqual(appState.mcp.serverVersion, '2.2.2');
+  assert.strictEqual(appState.mcp.enabled, false, 'MCP off by default in seed db');
+  assert.strictEqual(appState.customers.length, 2);
+  assert.ok(Math.abs(appState.customers[0].remainingUsd - 46.41) < 0.01);
+  assert.ok('loaded' in appState.fund && 'remaining' in appState.fund && 'avgRate' in appState.fund, 'fund summary keys');
+  assert.strictEqual(appState.sync.lastSyncAt, null);
+  assert.notStrictEqual(appState.sync.state, 'synced', 'sync must never claim "synced" when lastSyncAt is null');
+  assert.strictEqual(appState.sync.state, 'never-synced');
+  assert.strictEqual(appState.sync.outboxCount, 0);
+  // With a pending outbox entry the state reports pending, never 'synced'.
+  const dirA2 = tmpDir('unit-appstate-pending');
+  const seeded = seedDb();
+  seeded.syncMeta = { deviceId: 'dev-test', outbox: [{ type: 'tx', id: 'tx-1', updatedAt: '2026-12-05T00:00:00.000Z' }] };
+  fs.mkdirSync(dirA2, { recursive: true });
+  fs.writeFileSync(path.join(dirA2, 'data.json'), JSON.stringify(Core.ensure(seeded)), 'utf8');
+  const pending = await Mcp.callTool(dirA2, 'get_app_state', {});
+  assert.strictEqual(pending.sync.state, 'pending-1');
+  assert.strictEqual(pending.sync.outboxCount, 1);
+  assert.strictEqual(pending.sync.deviceId, 'dev-test');
+  console.log('mcp unit: get_app_state ok (shape, no secrets, never-synced / pending rules)');
+
+  // go_to_view validation: bad view rejected BEFORE any command is sent.
+  const dirB = tmpDir('unit-goto');
+  writeSeed(dirB);
+  await assertToolError(Mcp.callTool(dirB, 'go_to_view', { view: 'nowhere' }), 'unknown view');
+  await assertToolError(Mcp.callTool(dirB, 'go_to_view', {}), 'unknown view');
+  await assertToolError(Mcp.callTool(dirB, 'go_to_view', { view: 'Settings' }), 'unknown view');
+  assert.ok(!fs.existsSync(path.join(dirB, 'mcp-cmd-request.json')), 'rejected go_to_view must not send any command (no request file)');
+  console.log('mcp unit: go_to_view validation ok (bad views rejected, no command sent)');
+
+  // update_setting: valid changes apply + persist + audit; outbox UNCHANGED.
+  const dirC = tmpDir('unit-updatesetting');
+  const seededC = seedDb();
+  seededC.syncMeta = { deviceId: 'dev-test', outbox: [{ type: 'tx', id: 'tx-1', updatedAt: '2026-12-05T00:00:00.000Z' }] };
+  fs.mkdirSync(dirC, { recursive: true });
+  fs.writeFileSync(path.join(dirC, 'data.json'), JSON.stringify(Core.ensure(seededC)), 'utf8');
+  const beforeOutbox = JSON.parse(JSON.stringify(readDbOnDisk(dirC).syncMeta.outbox));
+  const changed = await Mcp.callTool(dirC, 'update_setting', { settings: { language: 'en', theme: 'dark', marginPct: 25, ownerName: 'Test Owner', templates: { due: 'New due text — pay soon.' } } });
+  assertClean(changed, 'update_setting result');
+  assert.strictEqual(changed.settings.language, 'en');
+  assert.strictEqual(changed.settings.theme, 'dark');
+  assert.strictEqual(changed.settings.marginPct, 25);
+  assert.strictEqual(changed.settings.ownerName, 'Test Owner');
+  assert.strictEqual(changed.changed.templates.due, 'New due text — pay soon.');
+  const dbC = readDbOnDisk(dirC);
+  assert.strictEqual(dbC.settings.language, 'en', 'language persisted to data.json');
+  assert.strictEqual(dbC.settings.theme, 'dark');
+  assert.strictEqual(dbC.settings.marginPct, 25);
+  assert.strictEqual(dbC.settings.ownerName, 'Test Owner');
+  assert.strictEqual(dbC.settings.templates.due, 'New due text — pay soon.');
+  assert.deepStrictEqual(dbC.syncMeta.outbox, beforeOutbox, 'update_setting must NOT mark the outbox (settings ride the next trySync wholesale; a settings outbox entry would crash pruneOutbox)');
+  const auditC = auditLines(dirC);
+  assert.strictEqual(auditC.length, 1, 'one audit line for the successful update_setting');
+  assert.strictEqual(auditC[0].tool, 'update_setting');
+  assert.deepStrictEqual(Object.keys(auditC[0].args.changed).sort(), ['language', 'marginPct', 'ownerName', 'templates', 'theme']);
+  // Second valid change: numeric bounds.
+  await Mcp.callTool(dirC, 'update_setting', { settings: { lowBalanceUsd: 0, lowFundUsd: 100000 } });
+  assert.strictEqual(readDbOnDisk(dirC).settings.lowBalanceUsd, 0);
+  assert.strictEqual(readDbOnDisk(dirC).settings.lowFundUsd, 100000);
+  assert.strictEqual(auditLines(dirC).length, 2);
+  console.log('mcp unit: update_setting allow-list ok (applies, persists, audit, outbox unchanged)');
+
+  // update_setting rejections: each with a clear error and NO data change.
+  const dirD = tmpDir('unit-updatesetting-reject');
+  writeSeed(dirD);
+  const snapshot = fs.readFileSync(path.join(dirD, 'data.json'), 'utf8');
+  const rejects = [
+    [{ settings: { baseRate: 140 } }, 'baseRate'],
+    [{ settings: { fundUsd: 10 } }, 'fund'],
+    [{ settings: { fund: [] } }, 'fund'],
+    [{ settings: { mcpEnabled: true } }, 'mcpEnabled'],
+    [{ settings: { unknownKey: 1 } }, 'unknownKey'],
+    [{ settings: { marginPct: 150 } }, 'marginPct'],
+    [{ settings: { marginPct: -1 } }, 'marginPct'],
+    [{ settings: { theme: 'purple' } }, 'theme'],
+    [{ settings: { language: 'fr' } }, 'language'],
+    [{ settings: { ownerName: '' } }, 'ownerName'],
+    [{ settings: { ownerName: '   ' } }, 'ownerName'],
+    [{ settings: { lowBalanceUsd: 10001 } }, 'lowBalanceUsd'],
+    [{ settings: { templates: { nope: 'x' } } }, 'nope'],
+    [{ settings: { templates: { due: '' } } }, 'due'],
+    [{ settings: {} }, 'nothing to change'],
+    [{}, 'needs a {settings'],
+    [{ settings: { templates: 'not-an-object' } }, 'templates must be an object']
+  ];
+  for (const [args, fragment] of rejects) {
+    await assertToolError(Mcp.callTool(dirD, 'update_setting', args), fragment);
+    assert.strictEqual(fs.readFileSync(path.join(dirD, 'data.json'), 'utf8'), snapshot, 'rejected update_setting must not change data.json: ' + JSON.stringify(args));
+  }
+  assert.strictEqual(auditLines(dirD).length, 0, 'rejected calls must not write audit lines');
+  console.log('mcp unit: update_setting rejections ok (' + rejects.length + ' cases, no data change, no audit)');
+}
+
+/* get_screen_image via callTool when the app is NOT running: standalone
+   mode must reject with a clear error, never hang or crash. The command
+   timeout is read once at module load, so this runs in a child process
+   with CMSDB_MCP_CMD_TIMEOUT_MS=2000 set before the require. */
+function unitScreenImageNotRunning() {
+  const dir = tmpDir('unit-shot');
+  writeSeed(dir);
+  const script = "const M=require(process.argv[1]);(async()=>{try{await M.callTool(process.argv[2],'get_screen_image',{});console.log('NO-ERROR')}catch(e){console.log('REJECTED:'+(e.isToolError?'toolError:':'')+e.message)}})()";
+  const out = execFileSync(process.execPath, ['-e', script, SERVER, dir], {
+    env: { ...process.env, CMSDB_MCP_CMD_TIMEOUT_MS: '2000' }, encoding: 'utf8', timeout: 15000
+  }).trim();
+  assert.ok(out.startsWith('REJECTED:toolError:'), 'get_screen_image with no app must reject as a tool error, got: ' + out);
+  assert.ok(/did not answer|open the app/i.test(out), 'error must say the app did not answer / to open the app: ' + out);
+  assert.ok(!fs.existsSync(path.join(dir, 'mcp-cmd-request.json')), 'timed-out command request file must be cleaned up');
+  console.log('mcp unit: get_screen_image (no app) ok — rejected in ~2s: ' + out.slice(0, 160));
+}
+
 /* ---------- 3. live stdio ---------- */
 function makeRpcClient(child, transcript) {
   const rl = readline.createInterface({ input: child.stdout, terminal: false });
@@ -216,7 +346,8 @@ async function liveStdio() {
 
     const list = await rpc.call('tools/list', {});
     transcript.push('<< ' + JSON.stringify(list));
-    assert.strictEqual(list.result.tools.length, 4);
+    assert.strictEqual(list.result.tools.length, 8);
+    assert.deepStrictEqual(list.result.tools.map(t => t.name), ['get_client_spend', 'add_daily_spend', 'add_customer', 'get_screen_state', 'get_app_state', 'get_screen_image', 'go_to_view', 'update_setting']);
 
     const read = await rpc.call('tools/call', { name: 'get_client_spend', arguments: { all: true } });
     transcript.push('<< ' + JSON.stringify(read).slice(0, 300));
@@ -257,12 +388,66 @@ async function liveStdio() {
     const screen = await rpc.call('tools/call', { name: 'get_screen_state', arguments: {} });
     transcript.push('<< ' + JSON.stringify(screen));
     assert.strictEqual(JSON.parse(screen.result.content[0].text).appOpen, false);
-    console.log('mcp live stdio: ok (initialize → list → read → spend → add_customer; malformed input survived)');
+
+    // v2.2.2 over live stdio: get_app_state + update_setting (valid + rejected).
+    const appState = await rpc.call('tools/call', { name: 'get_app_state', arguments: {} });
+    transcript.push('<< ' + JSON.stringify(appState).slice(0, 300));
+    const appStateText = JSON.parse(appState.result.content[0].text);
+    assert.strictEqual(appState.result.isError, false);
+    assert.strictEqual(appStateText.mcp.tools, 8);
+    assert.strictEqual(appStateText.sync.state, 'never-synced');
+    assert.strictEqual(appStateText.customers.length, 3);
+    assertClean(appStateText, 'live get_app_state');
+    const upd = await rpc.call('tools/call', { name: 'update_setting', arguments: { settings: { theme: 'dark', marginPct: 20 } } });
+    transcript.push('<< ' + JSON.stringify(upd));
+    assert.strictEqual(upd.result.isError, false);
+    assert.strictEqual(JSON.parse(upd.result.content[0].text).settings.theme, 'dark');
+    assert.strictEqual(readDbOnDisk(dir).settings.theme, 'dark');
+    assert.strictEqual(readDbOnDisk(dir).settings.marginPct, 20);
+    const updBad = await rpc.call('tools/call', { name: 'update_setting', arguments: { settings: { baseRate: 140 } } });
+    transcript.push('<< ' + JSON.stringify(updBad));
+    assert.strictEqual(updBad.result.isError, true);
+    assert.ok(JSON.parse(updBad.result.content[0].text).error.includes('baseRate'), 'live rejection must name baseRate');
+    assert.strictEqual(readDbOnDisk(dir).settings.baseRate, 136.5, 'rejected live update must not change baseRate');
+    assert.strictEqual(auditLines(dir).length, 3, 'audit: spend + add_customer + update_setting');
+    console.log('mcp live stdio: ok (initialize → list → read → spend → add_customer; malformed input survived; get_app_state + update_setting live)');
   } finally {
     await kill();
     if (stderr.trim()) console.log('mcp server stderr (live stdio): ' + stderr.trim().slice(0, 500));
     console.log('--- live stdio transcript ---');
     for (const line of transcript) console.log(line);
+  }
+}
+
+/* ---------- 3b. live stdio: get_screen_image with no app running ----------
+   Second server instance with CMSDB_MCP_CMD_TIMEOUT_MS=2000: the call must
+   come back as a tool error (isError true) in ~2s, with a clear message,
+   and the server must stay alive afterwards (ping still answers). */
+async function liveScreenImageTimeout() {
+  const dir = tmpDir('stdio-shot');
+  writeSeed(dir);
+  const env = { ...process.env, CMSDB_MCP_DATA_DIR: dir, CMSDB_MCP_CMD_TIMEOUT_MS: '2000' };
+  delete env.CMSDB_MCP_MANAGED;
+  const child = spawn(process.execPath, [SERVER], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  let stderr = '';
+  child.stderr.on('data', d => { stderr += String(d); });
+  const rpc = makeRpcClient(child, []);
+  const kill = () => new Promise(res => { try { child.kill('SIGTERM'); } catch (e) {} child.on('exit', () => res()); setTimeout(res, 3000); });
+  try {
+    await rpc.call('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'mcp-test-shot', version: '1' } });
+    const t0 = Date.now();
+    const shot = await rpc.call('tools/call', { name: 'get_screen_image', arguments: {} });
+    const tookMs = Date.now() - t0;
+    assert.strictEqual(shot.result.isError, true, 'get_screen_image with no app must be a tool error');
+    const errText = JSON.parse(shot.result.content[0].text).error;
+    assert.ok(/did not answer|open the app/i.test(errText), 'error must be clear: ' + errText);
+    assert.ok(tookMs >= 1500 && tookMs < 10000, 'should time out in ~2s, took ' + tookMs + 'ms');
+    const ping = await rpc.call('ping', {});
+    assert.deepStrictEqual(ping.result, {}, 'server must stay alive after the timeout');
+    console.log('mcp live stdio: get_screen_image (no app) ok — clear error in ' + tookMs + 'ms, server alive: ' + errText.slice(0, 120));
+  } finally {
+    await kill();
+    if (stderr.trim()) console.log('mcp server stderr (live shot): ' + stderr.trim().slice(0, 500));
   }
 }
 
@@ -306,11 +491,14 @@ async function managedMode() {
 }
 
 (async () => {
-  const timer = setTimeout(() => { console.error('mcp tests timed out'); process.exit(1); }, 60000);
+  const timer = setTimeout(() => { console.error('mcp tests timed out'); process.exit(1); }, 120000);
   try {
     await unitProtocol();
     await unitTools();
+    await unitNewTools();
+    unitScreenImageNotRunning();
     await liveStdio();
+    await liveScreenImageTimeout();
     await managedMode();
     console.log('mcp tests passed');
   } finally {
