@@ -473,6 +473,29 @@ function createWindow() {
     }
   });
   Menu.setApplicationMenu(null);
+  /* v2.3.3 (D): PC-তে রাইট-ক্লিক মেনু — Electron ডিফল্টে কোনো মেনু দেয়
+     না (আগে রাইট-ক্লিকে কিছুই আসত না)। শুধু টেক্সট-এডিটিং অ্যাকশন
+     (Undo/Redo/Cut/Copy/Paste/Select All); কোনটা চালু থাকবে তা
+     params.editFlags-ই ঠিক করে। এডিট করা যায় না এমন জায়গায় সিলেক্ট
+     করা টেক্সট থাকলেও Copy দেখায়। লেবেলগুলো OS-স্ট্যান্ডার্ড ইংরেজি
+     (Cut/Copy/Paste…) — এগুলো অ্যাপের অনুবাদ-কপি নয়, সব ডেস্কটপ
+     অ্যাপেই একই লেবেল থাকে। */
+  win.webContents.on('context-menu', (event, params) => {
+    const f = params.editFlags || {};
+    const items = [];
+    if (f.canUndo) items.push({ label: 'Undo', click: () => win.webContents.undo() });
+    if (f.canRedo) items.push({ label: 'Redo', click: () => win.webContents.redo() });
+    if (items.length) items.push({ type: 'separator' });
+    if (f.canCut) items.push({ label: 'Cut', click: () => win.webContents.cut() });
+    if (f.canCopy || (params.selectionText || '').trim()) items.push({ label: 'Copy', click: () => win.webContents.copy() });
+    if (f.canPaste) items.push({ label: 'Paste', click: () => win.webContents.paste() });
+    if (f.canSelectAll) {
+      if (items.length) items.push({ type: 'separator' });
+      items.push({ label: 'Select All', click: () => win.webContents.selectAll() });
+    }
+    if (!items.length) return;
+    Menu.buildFromTemplate(items).popup({ window: win });
+  });
   win.loadFile(path.join(__dirname, 'src', 'index.html'));
   win.once('ready-to-show', () => win.show());
   // বাইরের কোনো লিংক অ্যাপের ভেতরে খুলবে না — ব্যতিক্রম শুধু Firebase

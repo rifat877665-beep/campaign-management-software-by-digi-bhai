@@ -4,6 +4,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.webkit.WebView;
+import com.codetrixstudio.capacitor.GoogleAuth.GoogleAuth;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.WebViewListener;
 
@@ -27,6 +28,14 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        /* v2.3.3 (A) — vendored GoogleAuth plugin, registered BEFORE
+           super.onCreate (which builds the bridge): `cap sync` only
+           discovers plugins from node_modules, so capacitor.plugins.json
+           stays [] and PluginManager would never load this class. Without
+           this line the JS plugin proxy has no native implementation and
+           native sign-in fails. The class is the vendored fork at
+           android/app/src/main/java/com/codetrixstudio/.../GoogleAuth.java. */
+        registerPlugin(GoogleAuth.class);
         super.onCreate(savedInstanceState);
         getBridge().addWebViewListener(new WebViewListener() {
             private long loadStartMs = 0;
@@ -60,7 +69,7 @@ public class MainActivity extends BridgeActivity {
                             String url = wv.getUrl();
                             if (url == null) return;
                             if (url.startsWith("http://localhost") || url.startsWith("https://localhost")) {
-                                String fallback = "file:///android_asset/public/error.html?v=2.3.1&url="
+                                String fallback = "file:///android_asset/public/error.html?v=2.3.3&url="
                                         + java.net.URLEncoder.encode(url, "UTF-8");
                                 wv.loadUrl(fallback);
                             }

@@ -27,7 +27,7 @@
   <aside class="sidebar">
     <div class="brand"><img class="brand-logo" src="assets/logo.png" alt="CM Software logo"><div class="brand-text"><b>CM Software</b><small>Campaign Management Software by Digi Bhai</small></div></div>
     <nav id="nav"></nav>
-    <div class="side-foot"><div id="saveState">● Saved</div><small id="verTxt">Version 2.3.1</small></div>
+    <div class="side-foot"><div id="saveState">● Saved</div><small id="verTxt">Version 2.3.3</small></div>
   </aside>
   <main>
     <header class="topbar">
@@ -58,6 +58,10 @@
 <script src="sync-firebase.js"></script>
 <script src="drive-updater.js"></script>
 <script src="firebase-config.js"></script>
+<!-- v2.3.3 (A): native Google login — loads the vendored GoogleAuth plugin
+     on Android only (no-op on PC/web, 0 console errors). Module script:
+     runs after parsing, sets window.GoogleAuthNative(+Ready). -->
+<script type="module" src="vendor/google-auth-loader.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

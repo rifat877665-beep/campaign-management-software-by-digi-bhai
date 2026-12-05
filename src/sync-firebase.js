@@ -69,6 +69,8 @@
       case 'auth/unauthorized-domain': return 'auth.errUnauthorizedDomain';
       case 'auth/not-logged-in': return 'auth.errNotLoggedIn';
       case 'auth/no-pending-credential': return 'auth.errLinkNoPending';
+      // v2.3.3 (A) — native Google login.
+      case 'auth/native-unavailable': return 'auth.errNativeUnavailable';
       default: return 'auth.errUnknown';
     }
   }
@@ -461,8 +463,134 @@
     }
     return provider;
   }
+
+  /* --- নেটিভ Google লগইন (v2.3.3, A) — Android/Capacitor-এ ডিভাইসের
+     অ্যাকাউন্ট পিকার। ভেন্ডর করা প্লাগইন
+     (@codetrix-studio/capacitor-google-auth@3.4.0-rc.4-এর fork,
+     src/vendor/google-auth/ + ভেন্ডর করা Java ফাইল) — redirect/popup নয়।
+     - GOOGLE_WEB_CLIENT_ID: আসল Web Client ID
+       (xxxx.apps.googleusercontent.com) এখনো আসেনি — placeholder-ই আছে।
+       NEVER guess/invent one: আসল ID এলে এই এক জায়গা + strings.xml-এর
+       server_client_id + capacitor.config.json-এর
+       plugins.GoogleAuth.androidClientId — এই তিন জায়গায় একই মান বসাতে
+       হবে (তিনটিই '__WEB_CLIENT_ID__' দিয়ে চিহ্নিত)।
+     - initialize() → signIn() (অ্যাকাউন্ট পিকার) → authentication
+       { idToken, accessToken } → GoogleAuthProvider.credential(...) →
+       signInWithCredential — Firebase-এর ভেতরে একই ব্যবহারকারী (uid)।
+       accessToken মেমরিতে থাকে (getGoogleAccessToken) — Drive ব্যাকআপ/
+       bridge ওই টোকেনেই চলে, আগের redirect-লগইনের মতোই।
+     - প্লাগইন না থাকলে / ID placeholder থাকলে 'auth/native-unavailable'
+       দিয়ে ব্যর্থ হয় — app.js তখন redirect-ফ্লোতে ফিরে যায় (fallback)।
+     - account-exists এরর এলে Firebase-এর এরর (.credential সহ) যেমন
+       আছে তেমনই ওপরে যায় — app.js-এর v2.3.0 pending-credential পথ
+       (tryLinkPendingGoogle) সেটা ধরে। */
+  const GOOGLE_WEB_CLIENT_ID_DEFAULT = '__WEB_CLIENT_ID__'; // PLACEHOLDER — আসল Web Client ID এলে ৩ জায়গায় বদলাতে হবে (ওপরে দেখুন)
+  let GOOGLE_WEB_CLIENT_ID = GOOGLE_WEB_CLIENT_ID_DEFAULT;
+  // টেস্ট-হুক: মক প্লাগইন দিয়ে নেটিভ পথ পরীক্ষা করতে আসল ID ছাড়াই
+  // একটি পরীক্ষামূলক ID বসানো যায় — প্রোডাকশন কোড কখনো ডাকে না।
+  function _setGoogleWebClientIdForTest(id) { GOOGLE_WEB_CLIENT_ID = id ? String(id) : GOOGLE_WEB_CLIENT_ID_DEFAULT; }
+  const GOOGLE_SCOPES = ['profile', 'email', DRIVE_SCOPE, DRIVE_FILE_SCOPE];
+  function getNativeGoogleAuthPlugin() {
+    if (typeof window === 'undefined') return null;
+    if (window.GoogleAuthNative) return window.GoogleAuthNative;
+    if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.GoogleAuth) {
+      return window.Capacitor.Plugins.GoogleAuth;
+    }
+    return null;
+  }
+  function isNativeGoogleAuthAvailable() {
+    return !!getNativeGoogleAuthPlugin() &&
+      GOOGLE_WEB_CLIENT_ID !== '' && GOOGLE_WEB_CLIENT_ID !== '__WEB_CLIENT_ID__';
+  }
+  async function getNativeGoogleAuth() {
+    if (typeof window === 'undefined') return null;
+    const direct = getNativeGoogleAuthPlugin();
+    if (direct) return direct;
+    // লোডার মডিউল (src/vendor/google-auth-loader.js) এখনো চলেনি —
+    // তার promise-এর জন্য অপেক্ষা করুন (Android-এ এটাই প্লাগইন আনে)।
+    if (window.GoogleAuthNativeReady && typeof window.GoogleAuthNativeReady.then === 'function') {
+      try { const p = await window.GoogleAuthNativeReady; if (p) return p; } catch (e) { /* নিচে null */ }
+    }
+    return getNativeGoogleAuthPlugin();
+  }
+  // নেটিভ প্লাগইন থেকে Firebase credential বানান (লগইন ও লিঙ্ক — দুটোতেই)।
+  async function nativeGoogleCredential() {
+    const plugin = await getNativeGoogleAuth();
+    if (!plugin) { const e = new Error('native-unavailable'); e.code = 'auth/native-unavailable'; throw e; }
+    if (GOOGLE_WEB_CLIENT_ID === '__WEB_CLIENT_ID__') { const e = new Error('native-unavailable'); e.code = 'auth/native-unavailable'; throw e; }
+    let res;
+    try {
+      await plugin.initialize({ clientId: GOOGLE_WEB_CLIENT_ID, scopes: GOOGLE_SCOPES.slice(), grantOfflineAccess: false });
+      res = await plugin.signIn();
+    } catch (e) {
+      // ব্যবহারকারী পিকার বন্ধ করলে Firebase-এর popup-closed বার্তাই দেখান।
+      if (e && /cancel/i.test(String((e && e.message) || ''))) e.code = 'auth/popup-closed-by-user';
+      throw e;
+    }
+    const authn = (res && res.authentication) || {};
+    const idToken = authn.idToken || res.idToken || '';
+    const accessToken = authn.accessToken || res.accessToken || '';
+    if (!idToken) { const e = new Error('native-no-token'); e.code = 'auth/native-no-token'; throw e; }
+    const cred = _authMod.GoogleAuthProvider.credential(idToken, accessToken);
+    return { cred, accessToken };
+  }
+  // নেটিভ Google সাইন-ইন → Firebase লগইন। সফল হলে {uid, email}।
+  function loginWithGoogleNative(modules) {
+    return ensureAuth(modules).then(async a => {
+      const { cred, accessToken } = await nativeGoogleCredential();
+      const result = await _authMod.signInWithCredential(a, cred);
+      if (!captureGoogleToken(result) && accessToken) _googleAccessToken = accessToken;
+      return { uid: result.user.uid, email: result.user.email || '' };
+    });
+  }
+  // নেটিভ Google দিয়ে লগইন করা অ্যাকাউন্টে লিঙ্ক করুন (v2.3.3, A)।
+  function linkWithGoogleNative(modules) {
+    return ensureAuth(modules).then(async a => {
+      const user = a.currentUser;
+      if (!user) { const e = new Error('not-logged-in'); e.code = 'auth/not-logged-in'; throw e; }
+      const { cred, accessToken } = await nativeGoogleCredential();
+      const res = await _authMod.linkWithCredential(user, cred);
+      if (!captureGoogleToken(res) && accessToken) _googleAccessToken = accessToken;
+      return { uid: res.user.uid, email: res.user.email || '' };
+    });
+  }
+
+  /* --- অ্যাপ আপডেটের পর আবার লগইন (v2.3.3, B) — শুধু ফোন (Capacitor) ---
+     বুটে শেষ-দেখা versionCode (localStorage `cmsdb_last_version_code`)
+     বর্তমান কোডের সঙ্গে মেলানো হয় (DriveUpdater.APP_VERSION_CODE)।
+     - মার্কার নেই + Firebase সেশন আছে → v2.3.2 থেকে আপডেট: একবার
+       আবার লগইন করতেই হবে (মার্কারটি 2.3.3-এ নতুন, তাই পুরনো
+       ব্যবহারকারীদের মার্কার নেই)।
+     - মার্কার আছে কিন্তু কোড আলাদা → আপডেট হয়েছে: আবার লগইন।
+     - মার্কার মিলে গেলে / সেশন না থাকলে (নতুন ইনস্টল) → কিছু নয়,
+       শুধু মার্কার লেখা হয়। PC (Electron) এই পথে আসে না — সেখানকার
+       সেশন আগের মতোই থাকে। শুধু Auth সেশন সাইন-আউট হয় — লোকাল
+       ডাটা কখনো মোছা হয় না; একই অ্যাকাউন্টে লগইন করলে Firestore
+       থেকে ডাটা আবার সিঙ্ক হয়। */
+  const LAST_VERSION_CODE_KEY = 'cmsdb_last_version_code';
+  function readLastVersionCode(storage) {
+    const v = storageGet(storage, LAST_VERSION_CODE_KEY);
+    if (v == null || v === '') return null;
+    return String(v);
+  }
+  function writeLastVersionCode(code, storage) {
+    storageSet(storage, LAST_VERSION_CODE_KEY, String(code));
+  }
+  function shouldForceRelogin(opts) {
+    const o = opts || {};
+    if (o.platform !== 'capacitor') return false;
+    const current = (o.currentCode == null || o.currentCode === '') ? NaN : Number(o.currentCode);
+    if (!Number.isFinite(current)) return false;
+    const stored = (o.storedCode == null || o.storedCode === '') ? null : String(o.storedCode);
+    if (stored === String(current)) return false;
+    if (stored === null) return !!o.hasSession; // মার্কার নতুন — সেশন থাকলেই আপডেট ধরা হয়
+    return true; // মার্কার আছে, কোড বদলেছে → আপডেট
+  }
   function loginWithGoogle(modules, opts) {
     opts = opts || {};
+    // v2.3.3 (A): নেটিভ অ্যাকাউন্ট পিকার — শুধু opts.method === 'native'
+    // হলে (app.js ফোনে আগে এটাই চেষ্টা করে, না হলে redirect-এ ফেরে)।
+    if (opts.method === 'native') return loginWithGoogleNative(modules);
     return ensureAuth(modules).then(async a => {
       const provider = googleProvider();
       const useRedirect = opts.method ? opts.method === 'redirect' : isCapacitorEnv();
@@ -483,6 +611,8 @@
   // লগইন করা না থাকলে auth/not-logged-in দিয়ে ব্যর্থ হয়।
   function linkWithGoogle(modules, opts) {
     opts = opts || {};
+    // v2.3.3 (A): নেটিভ লিঙ্ক — loginWithGoogle-এর মতোই।
+    if (opts.method === 'native') return linkWithGoogleNative(modules);
     return ensureAuth(modules).then(async a => {
       const user = a.currentUser;
       if (!user) { const e = new Error('not-logged-in'); e.code = 'auth/not-logged-in'; throw e; }
@@ -583,6 +713,12 @@
     fetchSignInMethods, handleGoogleRedirectResult, waitForAuthUser,
     getGoogleAccessToken, hasGoogleAccessToken, clearGoogleAccessToken,
     _setGoogleAccessTokenForTest, DRIVE_SCOPE, DRIVE_FILE_SCOPE,
+    // v2.3.3 (A/B): নেটিভ Google লগইন + আপডেটের পর আবার লগইন।
+    GOOGLE_WEB_CLIENT_ID, GOOGLE_SCOPES,
+    getNativeGoogleAuthPlugin, isNativeGoogleAuthAvailable,
+    loginWithGoogleNative, linkWithGoogleNative,
+    shouldForceRelogin, readLastVersionCode, writeLastVersionCode,
+    LAST_VERSION_CODE_KEY, _setGoogleWebClientIdForTest,
     decideGate, readLocalAuthFlag, writeLocalAuthFlag, clearLocalAuthFlag,
     wasDeviceRegistered, markDeviceRegistered, clearDeviceRegisteredFlag,
     readDeviceLastWrite, writeDeviceLastWrite,

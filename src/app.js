@@ -367,6 +367,7 @@ function renderGate(notice) {
     <p style="line-height:1.7;margin:12px 0 0">${esc(t('gate.desc'))}</p>
     ${notice === 'offline' ? `<div class="note" style="margin-top:14px;text-align:left">${esc(t('gate.offlineNotice'))}</div>` : ''}
     ${notice === 'removed' ? `<div class="note" style="margin-top:14px;text-align:left">${esc(t('auth.removedDevice'))}</div>` : ''}
+    ${notice === 'relogin' ? `<div class="note" style="margin-top:14px;text-align:left">${esc(t('auth.reloginAfterUpdate'))}</div>` : ''}
     <div class="form" style="margin-top:16px">
       <label class="full">${esc(t('auth.email'))}<input type="email" id="gateEmail" autocomplete="off"></label>
       <label class="full">${esc(t('auth.password'))}<input type="password" id="gatePass" autocomplete="off"></label>
@@ -540,13 +541,19 @@ function modal({ title, body, saveLabel, onSave, wide, noFooter, onOpen, extraFo
   ov.innerHTML = `<div class="modal ${wide ? 'wide' : ''} ${sheet ? 'sheet' : ''} ${confirm ? 'confirm' : ''}" role="dialog"><header><h2>${esc(title)}</h2><button class="x no-print" data-m="close" aria-label="${esc(t('common.close'))}">×</button></header><div class="body">${body}</div>${noFooter ? '' : `<footer class="no-print">${extraFooter ? extraFooter + '<span class="sp"></span>' : ''}<button class="btn" data-m="close">${esc(t('common.cancel'))}</button><button class="btn pri" data-m="save">${esc(saveLabel || t('common.save'))}</button></footer>`}</div>`;
   ov.classList.remove('hidden'); document.body.classList.add('has-modal');
   const first = ov.querySelector('input:not([type=hidden]),select'); if (first) first.focus();
+  /* v2.3.3 (E): ব্যাকড্রপে ক্লিকেই শুধু বন্ধ হবে — ভেতরে টেক্সট সিলেক্ট
+     করে টেনে ব্যাকড্রপে ছাড়লে (drag) নয়। mousedown-এর টার্গেটও
+     ব্যাকড্রপ হতে হবে; ফ্ল্যাগটি ov-তেই রাখা হয় যাতে confirmBox-এর
+     wrapper-ও একই নিয়ম মানতে পারে। */
+  ov._downOnBackdrop = false;
+  ov.onmousedown = e => { ov._downOnBackdrop = (e.target === ov); };
   const save = async () => {
     const data = {}; ov.querySelectorAll('[name]').forEach(el => { data[el.name] = el.value; });
     if (onSave && (await onSave(data)) === false) return;
     closeModal();
   };
   ov.onclick = async e => {
-    if (e.target === ov || e.target.dataset.m === 'close') return closeModal();
+    if ((e.target === ov && ov._downOnBackdrop) || e.target.dataset.m === 'close') return closeModal();
     if (e.target.dataset.m === 'save') return save();
     const a = e.target.closest('[data-act]'); if (a && actions[a.dataset.act]) actions[a.dataset.act](a.dataset, a);
   };
@@ -558,7 +565,7 @@ function confirmBox(msg, okLabel) {
     let done = false;
     modal({ title: t('common.confirm'), confirm: true, body: `<p style="margin:4px 0;line-height:1.7">${msg}</p>`, saveLabel: okLabel || t('common.yesConfirm'), onSave: () => { done = true; res(true); } });
     const ov = $('#overlay'); const prev = ov.onclick;
-    ov.onclick = e => { prev(e); if (!done && (e.target === ov || e.target.dataset.m === 'close')) { done = true; res(false); } };
+    ov.onclick = e => { prev(e); if (!done && ((e.target === ov && ov._downOnBackdrop) || e.target.dataset.m === 'close')) { done = true; res(false); } };
   });
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#overlay').classList.contains('hidden')) closeModal(); });
@@ -1595,7 +1602,7 @@ async function viewSettings(v, top) {
   v.innerHTML = `<div class="set-stack">
   <section class="card span2"><h3>${esc(t('set.aboutTitle'))}</h3>
     <div class="about-logo"><img src="assets/cas/CAS-Primary-Horizontal-1200x617.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
-    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))} · ${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.3.2')}</p>
+    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))} · ${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.3.3')}</p>
     <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
     <details><summary>${esc(t('set.aboutMore'))}</summary><p class="muted" style="line-height:1.8">${esc(t('set.dataDesc'))}<br><span class="data-path-line" style="font-size:12.5px;word-break:break-all">${esc(t('set.dataPath'))} ${esc(meta.dataPath || '')}</span><span class="phone-only">${esc(t('set.dataLocalOnly'))}</span></p></details>
   </section>
@@ -1691,7 +1698,7 @@ async function viewSettings(v, top) {
   <section class="card" id="updaterSection"><h3>${esc(t('upd.title'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('upd.desc'))}</p>
     <div class="list">
-      <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.3.2')}</b></div>
+      <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.3.3')}</b></div>
     </div>
     <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
     <div class="row" style="margin-top:12px"><button class="btn pri sm" data-act="updCheck">${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.downloadedPath && isElectron() ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>
@@ -2179,7 +2186,19 @@ const actions = {
     if (!FirebaseSync || !FirebaseSync.isConfigured()) return toast(t('auth.notConfigured'), true);
     const line = gateShown ? $('#gateStatus') : $('#authStatus');
     try {
-      const u = await FirebaseSync.loginWithGoogle();
+      /* v2.3.3 (A): ফোনে (Capacitor) আগে নেটিভ অ্যাকাউন্ট পিকার চেষ্টা
+         করুন — প্লাগইন/ID না থাকলে (native-unavailable) redirect-ফ্লোতে
+         ফিরে যান; অন্য এরর (যেমন account-exists) নিচের catch-এ যায়। */
+      let u;
+      if (FirebaseSync.isNativeGoogleAuthAvailable && FirebaseSync.isNativeGoogleAuthAvailable()) {
+        try { u = await FirebaseSync.loginWithGoogle(null, { method: 'native' }); }
+        catch (e) {
+          if (e && e.code === 'auth/native-unavailable') u = await FirebaseSync.loginWithGoogle();
+          else throw e;
+        }
+      } else {
+        u = await FirebaseSync.loginWithGoogle();
+      }
       /* Android redirect: পেজ এখন Google-এর দিকে যাচ্ছে — ফিরে এলে
          handleGoogleRedirectResult + onAuthChanged লগইন ধরবে। */
       if (u && u.pendingRedirect) { toast(t('auth.googleRedirecting')); return; }
@@ -2215,7 +2234,17 @@ const actions = {
     if (!authUser) return toast(t('auth.errNotLoggedIn'), true);
     const line = $('#authStatus');
     try {
-      const u = await FirebaseSync.linkWithGoogle();
+      /* v2.3.3 (A): ফোনে আগে নেটিভ পিকার; না হলে redirect/popup-এ ফেরা। */
+      let u;
+      if (FirebaseSync.isNativeGoogleAuthAvailable && FirebaseSync.isNativeGoogleAuthAvailable()) {
+        try { u = await FirebaseSync.linkWithGoogle(null, { method: 'native' }); }
+        catch (e) {
+          if (e && e.code === 'auth/native-unavailable') u = await FirebaseSync.linkWithGoogle();
+          else throw e;
+        }
+      } else {
+        u = await FirebaseSync.linkWithGoogle();
+      }
       if (u && u.pendingRedirect) { toast(t('auth.googleRedirecting')); return; }
       markGoogleLogin(true);
       if (line) line.textContent = t('auth.linked');
@@ -2435,14 +2464,34 @@ window.addEventListener('offline', () => updateSyncPill());
         fbUser = w.user; sdkFailed = !!w.sdkFailed;
       } catch (e) { sdkFailed = true; }
     }
-    const decision = FirebaseSync.decideGate({ firebaseUser: fbUser, localFlag, sdkFailed });
+    /* v2.3.3 (B): ফোনে (Capacitor) অ্যাপ আপডেটের পর একবার আবার লগইন
+       — শুধু ফোন; PC (Electron) এই পথে আসে না, সেখানকার সেশন আগের
+       মতোই থাকে। শুধু Firebase Auth সেশন সাইন-আউট হয় (logout) —
+       লোকাল ডাটা কখনো মোছা হয় না; একই অ্যাকাউন্টে লগইন করলে
+       Firestore থেকে ডাটা আবার সিঙ্ক হয়। মার্কারটি 2.3.3-এ নতুন,
+       তাই v2.3.2 থেকে আপডেট করা ব্যবহারকারীর মার্কার নেই — সেশন
+       থাকলেই সেটাকে আপডেট ধরা হয় (shouldForceRelogin)। */
+    let forcedRelogin = false;
+    if (devicePlatform === 'capacitor' && typeof DriveUpdater !== 'undefined' && DriveUpdater && DriveUpdater.APP_VERSION_CODE) {
+      const storedCode = FirebaseSync.readLastVersionCode();
+      const hasSession = !!(fbUser || localFlag);
+      if (FirebaseSync.shouldForceRelogin({ storedCode, currentCode: DriveUpdater.APP_VERSION_CODE, hasSession, platform: 'capacitor' })) {
+        forcedRelogin = true;
+        try { await FirebaseSync.logout(); } catch (e) { /* সাইন-আউট না হলেও গেট দেখানো হবে */ }
+        FirebaseSync.clearLocalAuthFlag();
+        markGoogleLogin(false);
+        fbUser = null; authUser = null;
+      }
+      FirebaseSync.writeLastVersionCode(DriveUpdater.APP_VERSION_CODE);
+    }
+    const decision = forcedRelogin ? 'gate' : FirebaseSync.decideGate({ firebaseUser: fbUser, localFlag, sdkFailed });
     if (decision === 'open') {
       if (fbUser) { authUser = fbUser; FirebaseSync.writeLocalAuthFlag(fbUser); }
       else if (localFlag) { authUser = localFlag; }
       gateShown = false;
       document.body.classList.remove('gated');
     } else {
-      showGate(decision === 'gate-offline' ? 'offline' : null);
+      showGate(decision === 'gate-offline' ? 'offline' : (forcedRelogin ? 'relogin' : null));
     }
   } else {
     gateShown = false;

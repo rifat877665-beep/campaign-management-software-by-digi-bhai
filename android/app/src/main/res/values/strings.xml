@@ -4,4 +4,14 @@
     <string name="title_activity_main">CM Software</string>
     <string name="package_name">com.digibhai.campaignmanager</string>
     <string name="custom_url_scheme">com.digibhai.campaignmanager</string>
+    <!-- v2.3.3 (A) — NATIVE GOOGLE LOGIN: Web Client ID placeholder.
+         initialize() evaluates getString(R.string.server_client_id) even when
+         a clientId is passed from JS, so this entry MUST exist or the app
+         crashes on initialize(). Replace __WEB_CLIENT_ID__ with the real
+         Web Client ID (xxxx.apps.googleusercontent.com) from Google Cloud
+         Console (APIs & Services -> Credentials -> OAuth 2.0 Client ID,
+         type "Web application") in ALL THREE places: here, the root
+         capacitor.config.json (plugins.GoogleAuth.androidClientId), and
+         src/sync-firebase.js (GOOGLE_WEB_CLIENT_ID). -->
+    <string name="server_client_id">__WEB_CLIENT_ID__</string>
 </resources>

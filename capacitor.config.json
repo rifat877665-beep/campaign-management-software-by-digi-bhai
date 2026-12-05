@@ -1,1 +1,20 @@
-{"appId":"com.digibhai.campaignmanager","appName":"CM Software","backgroundColor":"#0a1e5b","server":{"allowNavigation":["digi-bhai-campaign.firebaseapp.com","accounts.google.com","*.google.com"],"androidScheme":"https","errorPath":"error.html"},"webDir":"src"}
+{
+  "appId": "com.digibhai.campaignmanager",
+  "appName": "CM Software",
+  "backgroundColor": "#0a1e5b",
+  "server": {
+    "allowNavigation": [
+      "digi-bhai-campaign.firebaseapp.com",
+      "accounts.google.com",
+      "*.google.com"
+    ],
+    "androidScheme": "https",
+    "errorPath": "error.html"
+  },
+  "webDir": "src",
+  "plugins": {
+    "GoogleAuth": {
+      "androidClientId": "__WEB_CLIENT_ID__"
+    }
+  }
+}
