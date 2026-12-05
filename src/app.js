@@ -138,6 +138,22 @@ function toast(msg, err) {
   clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.add('hidden'), err ? 5000 : 2600);
 }
 
+/* v2.3.2 (G-03): একবচন/বহুবচন — EN-এ 1 = singular ("1 transaction",
+   "1 customer", "1 customer owes"); 0 = plural ("0 customers owe")।
+   BN-এ একবচন/বহুবচন একই রূপ, বদল নেই। */
+function txCountText(n) {
+  if (I18n.getLanguage() === 'bn') return n + ' ' + t('dash.totalCollectedSub');
+  return n === 1 ? '1 transaction' : n + ' transactions';
+}
+function custCountText(n) {
+  if (I18n.getLanguage() === 'bn') return n + ' ' + t('cust.countSuffix');
+  return n === 1 ? '1 customer' : n + ' customers';
+}
+function dueCountText(n) {
+  if (I18n.getLanguage() === 'bn') return n + ' ' + t('dash.totalDueSub');
+  return n === 1 ? '1 customer owes' : n + ' customers owe';
+}
+
 /* ---------- সংরক্ষণ + সিঙ্ক ---------- */
 function diagLineText() {
   if (!lastSave) return t('diag.never');
@@ -420,7 +436,7 @@ async function forceSignOut(reason) {
   toast(t(reason === 'removed' ? 'auth.removedDevice' : 'auth.loggedOut'));
   forceSigningOut = false;
 }
-async function refreshDeviceList() {
+async function refreshDeviceList(retried) {
   const box = $('#deviceList'); if (!box) return;
   if (!syncAdapter || !syncAdapter.listDevices) {
     box.innerHTML = `<p class="hint">${esc(t('devices.loginNeeded'))}</p>`;
@@ -444,7 +460,17 @@ async function refreshDeviceList() {
       return `<div class="it"><span><b>${esc(d.deviceName || t('devices.unknown'))}</b>${isOwn ? ` <span class="badge b-Active dev-badge">${esc(t('devices.thisDevice'))}</span>` : ''}<br><small class="muted">${esc(d.platform || '')} · ${esc(t('devices.lastSeen'))}: ${esc(relTime(d.lastSeen))}</small></span>${isOwn ? '' : `<button class="btn sm danger" data-act="removeDevice" data-id="${esc(d.deviceId)}">${esc(t('devices.remove'))}</button>`}</div>`;
     }).join('')}</div>`;
   } catch (e) {
-    box.innerHTML = `<p class="hint">${esc(t('devices.loadFailed'))}</p>`;
+    /* v2.3.2 (S-02): আসল এরর console + অডিট লগে লেখা হয় (কারণ ধরা
+       যায়), একবার ২ সেকেন্ড পরে আবার চেষ্টা করা হয়, তারপরও না হলে
+       এররের কারণসহ বার্তা দেখায়। ডিভাইস রেজিস্ট্রেশন আলাদাভাবে
+       যাচাই করা আছে — লগইনে maybeRegisterDevice(true) + সফল সিঙ্কে
+       throttle-সহ লেখা হয়; রেজিস্ট্রেশন না হলে তালিকা খালি দেখাবে
+       ("No devices yet"), "loadFailed" নয়। */
+    const reason = e && e.message ? String(e.message) : '';
+    console.error('[devices] list failed:', e);
+    audit('devices.loadFail', reason || 'unknown');
+    box.innerHTML = `<p class="hint">${esc(t('devices.loadFailed'))}${reason ? ' (' + esc(reason) + ')' : ''} ${esc(t('devices.retryHint'))}</p>`;
+    if (!retried) setTimeout(() => { if ($('#deviceList')) refreshDeviceList(true); }, 2000);
   }
 }
 function subscribeToAdapter() {
@@ -470,6 +496,9 @@ function updateSyncPill() {
   pill.textContent = syncStatusText();
   pill.className = 'sync-pill st-' + (st.state.startsWith('pending') ? 'pending' : st.state);
   pill.title = st.lastSyncAt ? t('sync.lastSynced') + ': ' + new Date(st.lastSyncAt).toLocaleString() : t('sync.lastSynced') + ': ' + t('sync.never');
+  /* v2.3.2 (G-05): ফোনে title/hover দেখা যায় না বলে স্ক্রিন রিডারের
+     জন্য aria-label-ও একই সিঙ্ক-লেখা বসে; ট্যাপে টোস্ট দেখায় (নিচে)। */
+  pill.setAttribute('aria-label', syncStatusText());
   /* Settings-এর সিঙ্ক-অবস্থার লাইনও একই সঙ্গে আপডেট করা হয় — নইলে
      সিঙ্ক চলার সময় render() হলে Settings "syncing"-এ আটকে থাকত, আর
      পিল "synced" দেখাত (v2.1.3-এর অসঙ্গতি)। দুটো সবসময় একই লেখা দেখাবে। */
@@ -545,7 +574,10 @@ function renderNav() {
   /* ফোনের bottom nav-এ এক লাইনের ছোট লেবেল (v2.2.0 Phase B §4):
      ড্যাশবোর্ড / কাস্টমার / লেনদেন / ফান্ড / রিপোর্ট / সেটিংস। */
   const bn = $('#bottomNav'); if (bn) bn.innerHTML = NAV.map(([k, i]) => `<button class="${view === k ? 'on' : ''}" data-go="${k}"><span class="ic"><img class="nav-ic" src="assets/icons/svg/${i}.svg" alt=""></span><span class="lbl">${esc(t('nav.short.' + k))}</span></button>`).join('');
-  $('#title').textContent = t(NAV.find(n => n[0] === view)[2]);
+  /* v2.3.2 (G-02): ফোনে (≤820px) ছোট শিরোনাম — "Campaigns & Tr…" /
+     "Settings & Back…" কাটা যেত; ডেস্কটপে আগের লম্বা নামই থাকে। */
+  const isPhone = window.matchMedia('(max-width:820px)').matches;
+  $('#title').textContent = isPhone ? t('nav.short.' + view) : t(NAV.find(n => n[0] === view)[2]);
 }
 /* ফোনে Topbar থেকে সরানো বাটনগুলো পেজের ভেতরে আসে (প্ল্যান §3):
    প্রাইমারি অ্যাকশন পূর্ণ প্রস্থে, CSV ⋯ মেনুতে। ডেস্কটপে এই সারি
@@ -1020,11 +1052,11 @@ function viewDashboard(v, top) {
   ${empty ? `<div class="card" style="margin-bottom:14px"><h3>${esc(t('dash.welcome'))}</h3><p class="muted" style="margin-top:0">${esc(t('dash.welcomeDesc'))}</p><div class="row"><button class="btn pri" data-act="importXlsx">${esc(t('dash.importExcel'))}</button><button class="btn" data-act="newCust">+ ${esc(t('cust.new'))}</button><button class="btn" data-act="restoreFile">${esc(t('dash.restoreBackup'))}</button></div></div>` : ''}
   ${pageActions(`<button class="btn pri" data-act="goTx">+ ${esc(t('tx.new'))}</button><button class="btn" data-act="newCust">+ ${esc(t('cust.new'))}</button>`)}
   <div class="grid kpis">
-    <div class="card kpi indigo"><small>${esc(t('dash.totalCollected'))}</small><b>${bdt(all.paid)}</b><div class="sub">${db.tx.length} ${esc(t('dash.totalCollectedSub'))}</div></div>
+    <div class="card kpi indigo"><small>${esc(t('dash.totalCollected'))}</small><b>${bdt(all.paid)}</b><div class="sub">${esc(txCountText(db.tx.length))}</div></div>
     <div class="card kpi"><small>${esc(t('dash.totalReceived'))}</small><b>${usd(all.dollars)}</b><div class="sub">${esc(t('dash.totalReceivedSub'))}</div></div>
     <div class="card kpi"><small>${esc(t('dash.totalUsed'))}</small><b>${usd(all.used)}</b><div class="sub">${esc(t('dash.totalUsedSub'))} ${usd(all.dollars - all.used)}</div></div>
-    <div class="card kpi ${dueUsd > C.EPS ? 'bad' : 'ok'}"><small>${esc(t('dash.totalDue'))}</small><b>${usd(dueUsd)}</b><div class="sub">${dues.length} ${esc(t('dash.totalDueSub'))}</div></div>
-    <div class="card kpi ok"><div class="kpi-head"><small class="lbl-full">${esc(t('dash.margin'))}</small><small class="lbl-short">${esc(t('dash.marginShort'))}</small><button class="eye-btn" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈 ' + esc(t('dash.hideMargin')) : '👁️ ' + esc(t('dash.showMargin'))}</button></div><b class="${marginVisible ? '' : 'masked-val'}">${marginVisible ? bdt(all.margin) : '•••'}</b><div class="sub">${esc(t('dash.marginSub'))} ${marginVisible ? bdt(all.estProfit) : '•••'}</div></div>
+    <div class="card kpi ${dueUsd > C.EPS ? 'bad' : 'ok'}"><small>${esc(t('dash.totalDue'))}</small><b>${usd(dueUsd)}</b><div class="sub">${esc(dueCountText(dues.length))}</div></div>
+    <div class="card kpi ok margin-kpi"><div class="kpi-head"><small class="lbl-full">${esc(t('dash.margin'))}</small><small class="lbl-short">${esc(t('dash.marginShort'))}</small><button class="eye-btn" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈 ' + esc(t('dash.hideMargin')) : '👁️ ' + esc(t('dash.showMargin'))}</button></div><b class="${marginVisible ? '' : 'masked-val'}">${marginVisible ? bdt(all.margin) : '•••'}</b><div class="sub">${esc(t('dash.marginSub'))} ${marginVisible ? bdt(all.estProfit) : '•••'}</div></div>
   </div>
   <div class="card" style="margin-bottom:14px"><h3>${esc(t('dash.morningTitle'))}</h3>
     <p class="muted" style="margin-top:0">${esc(t('dash.morningSub'))} · ${fdate(C.todayISO())}</p>
@@ -1043,7 +1075,7 @@ function viewDashboard(v, top) {
     <div class="card dash-fund"><h3>${esc(t('dash.fundTitle'))}</h3>
       <div class="list"><div class="it"><span>${esc(t('dash.fundLoaded'))}</span><b>${usd(f.loaded)}</b></div><div class="it"><span>${esc(t('dash.fundUsed'))}</span><b>${usd(f.used)}</b></div><div class="it"><span>${esc(t('dash.fundRemaining'))}</span><b>${usd(f.remaining)}</b></div>
       <div class="it"><span>${esc(t(fundState === 'extra' ? 'dash.fundExtra' : fundState === 'needed' ? 'dash.fundNeed' : 'dash.fundBalanced'))}</span><b class="${fundState === 'extra' ? 'pos' : fundState === 'needed' ? 'neg' : ''}">${usd(fundState === 'balanced' ? 0 : Math.abs(fundDiff))}</b></div></div>
-      <div class="alert ${f.low ? 'bad' : 'ok'}" style="margin-top:10px">${f.low ? esc(t('dash.fundLow')) : esc(t('dash.fundOk'))}</div></div>
+      ${f.low ? `<div class="alert bad" style="margin-top:10px">${esc(t('dash.fundLow'))}</div>` : ''}</div>
   </div>
   <div class="card"><h3>${esc(t('dash.recentTx'))}</h3>${recent.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.date'))}</th><th>${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th>${esc(t('common.status'))}</th></tr></thead><tbody>${recent.map(tx => { const k = C.calcTx(tx); return `<tr><td>${fdate(tx.date)}</td><td>${esc(custName(tx.customerId))}</td><td>${esc(tx.page)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${usd(k.dollars)}</td><td>${badge(k.status)}</td></tr>`; }).join('')}</tbody></table></div>
   <div class="phone-list">${recent.map(tx => { const k = C.calcTx(tx); return `<div class="pr-row"><div class="pr-main"><div class="pr-date">${fdate(tx.date)}</div><div class="pr-name">${esc(custName(tx.customerId))}</div></div><div class="pr-money"><b class="amt">${usd(k.remaining)}</b><small class="muted">${esc(t('tx.left'))}</small></div><button class="btn sm" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button></div>`; }).join('')}</div>
@@ -1086,10 +1118,11 @@ function custCards() {
     const lt = latestTx(c.id), nt = latestNotedTx(c.id);
     return `<article class="pcard">
     <div class="pc-row1"><b class="pc-name">${esc(c.name)}</b><span class="pc-row1-right">${nt ? `<button class="icon-btn" data-act="viewNote" data-id="${nt.id}" title="${esc(t('tx.viewNote'))}" aria-label="${esc(t('tx.viewNote'))}">📝</button>` : ''}${badge(s.status)}</span></div>
-    <div class="pc-row2">${esc(c.page || t('profile.noPage'))}${c.phone ? ' · ' + esc(c.phone) : ''}</div>
-    <div class="pc-money"><div><small class="muted">${esc(t('cust.remaining'))}</small><br><b class="amt ${negCls(s.remaining)}">${usd(s.remaining)}</b></div><div class="pc-sub"><span>${esc(t('cust.received'))} ${usd(s.received)}</span><span>${esc(t('cust.used'))} ${usd(s.used)} · ${q.text}</span></div></div>
+    <div class="pc-row2">${esc(c.page || t('profile.noPage'))}</div>
+    ${c.phone ? `<div class="pc-row2">${esc(c.phone)}</div>` : ''}
+    <div class="pc-money"><div><small class="muted">${esc(t('cust.remaining'))}</small><br><b class="amt ${negCls(s.remaining)}">${usd(s.remaining)}</b></div><div class="pc-sub"><span>${esc(t('cust.received'))} ${usd(s.received)}</span><span>${esc(t('cust.used'))} ${usd(s.used)}${s.received > 0 ? ' · ' + q.text : ''}</span></div></div>
     <div class="pbar-wrap"><div class="pbar ${q.cls || 'g'}"><i style="width:${pct.toFixed(0)}%"></i></div><small>${pct.toFixed(0)}% ${esc(t('tx.spentCol'))}</small></div>
-    <div class="pc-actions">${lt ? `<button class="btn" data-act="addUse" data-id="${lt.id}">${esc(t('tx.addSpend'))}</button><button class="btn" data-act="setBalance" data-id="${lt.id}">${esc(t('tx.setBalance'))}</button>` : ''}${c.phone ? `<button class="btn wa" data-act="wa" data-id="${c.id}">💬 WhatsApp</button>` : ''}</div>
+    <div class="pc-actions">${lt ? `<button class="btn" data-act="addUse" data-id="${lt.id}">${esc(t('tx.addSpend'))}</button><button class="btn" data-act="setBalance" data-id="${lt.id}">${esc(t('tx.setBalance'))}</button>` : `<button class="btn pri" data-act="newTx">+ ${esc(t('tx.new'))}</button>`}${c.phone ? `<button class="btn wa" data-act="wa" data-id="${c.id}">💬 WhatsApp</button>` : ''}</div>
     <div class="pc-actions"><button class="btn" data-act="profile" data-id="${c.id}">👁️ ${esc(t('common.view'))}</button><button class="btn" data-act="editCust" data-id="${c.id}">✏️ ${esc(t('common.edit'))}</button><button class="btn danger" data-act="delCust" data-id="${c.id}">🗑 ${esc(t('common.delete'))}</button></div>
     <div class="pc-proof"><button class="btn sm" data-act="viewCustProofs" data-id="${c.id}" style="display:none">📎 <span data-proof-for-cust="${c.id}"></span> ${esc(t('profile.proofs'))}</button></div>
   </article>`;
@@ -1106,10 +1139,10 @@ function viewCustomers(v, top) {
   <div class="cust-filters ${filtersCollapsed ? 'collapsed' : ''}" id="custFilters"><select id="fs"><option value="">${esc(t('cust.allStatus'))}</option>${['Active', 'Running with Due', 'Due', 'Pending', 'Settled', 'New'].map(s => `<option value="${s}" ${ui.cust.status === s ? 'selected' : ''}>${esc(t('status.' + s))}</option>`).join('')}</select></div>
   <div class="tablewrap" id="tbl">${custTable()}</div>
   <div class="phone-cards" id="ccards">${custCards()}</div>`;
-  const upd = () => { $('#tbl').innerHTML = custTable(); $('#ccards').innerHTML = custCards(); $('#fc').textContent = custRows().length + ' ' + t('cust.countSuffix'); refreshProofBadges(); };
+  const upd = () => { $('#tbl').innerHTML = custTable(); $('#ccards').innerHTML = custCards(); $('#fc').textContent = custCountText(custRows().length); refreshProofBadges(); };
   $('#fq').oninput = e => { ui.cust.q = e.target.value; upd(); };
   $('#fs').onchange = e => { ui.cust.status = e.target.value; upd(); };
-  $('#fc').textContent = custRows().length + ' ' + t('cust.countSuffix');
+  $('#fc').textContent = custCountText(custRows().length);
 }
 function custForm(c) {
   modal({
@@ -1195,7 +1228,7 @@ function txTotals(rows) {
 }
 function txStripHtml(rows) {
   const tot = txTotals(rows);
-  return `${esc(t('tx.totalRow'))}: ${esc(t('cust.paid'))} ${bdt(tot.p)} · ${esc(t('tx.leftCol'))} ${usd(tot.d - tot.u)} · ${rows.length} ${esc(t('dash.totalCollectedSub'))}`;
+  return `${esc(t('tx.totalRow'))}: ${esc(t('cust.paid'))} ${bdt(tot.p)} · ${esc(t('tx.leftCol'))} ${usd(tot.d - tot.u)} · ${esc(txCountText(rows.length))}`;
 }
 function txCards() {
   const rows = txRows();
@@ -1209,7 +1242,7 @@ function txCards() {
     <div class="pc-row2">${esc(tx.page || '')}</div>
     <div class="pc-money"><div class="pc-amounts"><span>${bdt(k.paid)} → ${usd(k.dollars)}</span><span class="muted">${esc(t('tx.usedCol'))} ${usd(k.used)}</span></div><div class="pc-remaining"><small class="muted">${esc(t('tx.leftCol'))}</small><br><b class="amt ${negCls(k.remaining)}">${usd(k.remaining)}</b></div></div>
     <div class="pbar-wrap"><div class="pbar ${q.cls || 'g'}"><i style="width:${pct.toFixed(0)}%"></i></div><small>${pct.toFixed(0)}% · ${esc(t('status.' + k.status))}</small></div>
-    <div class="pc-actions"><button class="btn" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button><button class="btn" data-act="setBalance" data-id="${tx.id}">${esc(t('tx.setBalance'))}</button><button class="btn" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}">📝</button></div>
+    <div class="pc-actions"><button class="btn" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button><button class="btn" data-act="setBalance" data-id="${tx.id}">${esc(t('tx.setBalance'))}</button><button class="btn" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}">📝 ${esc(t('tx.noteBtn'))}</button></div>
     <div class="pc-actions"><button class="btn" data-act="editTx" data-id="${tx.id}">✏️ ${esc(t('common.edit'))}</button><button class="btn danger" data-act="delTx" data-id="${tx.id}">🗑 ${esc(t('common.delete'))}</button><button class="btn" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">📎</button></div>
   </article>`;
   }).join('');
@@ -1226,7 +1259,7 @@ function viewTx(v, top) {
   <div class="toolbar tx-filters ${filtersCollapsed ? 'collapsed' : ''}" id="txFilters"><input class="search" id="tq" placeholder="${esc(t('tx.searchPh'))}" value="${esc(f.q)}">
   <select id="tc"><option value="">${esc(t('tx.allCust'))}</option>${db.customers.map(c => `<option value="${c.id}" ${f.cust === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
   <select id="ts"><option value="">${esc(t('tx.allStatus'))}</option>${['Active', 'Completed', 'Pending', 'Due'].map(s => `<option value="${s}" ${f.status === s ? 'selected' : ''}>${esc(t('status.' + s))}</option>`).join('')}</select>
-  <label class="muted">${esc(t('common.from'))} <input type="date" id="tf" value="${f.from}"></label><label class="muted">${esc(t('common.to'))} <input type="date" id="tt" value="${f.to}"></label>
+  <label class="muted">${esc(t('common.from'))} <input type="date" id="tf" value="${f.from}"> <span class="hint">dd/mm/yyyy</span></label><label class="muted">${esc(t('common.to'))} <input type="date" id="tt" value="${f.to}"> <span class="hint">dd/mm/yyyy</span></label>
   <button class="btn sm eye-btn" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈 ' + esc(t('dash.hideMargin')) : '👁️ ' + esc(t('dash.showMargin'))}</button></div>
   <div class="tablewrap" id="tbl">${txTable()}</div>
   <div class="phone-cards" id="tcards">${txCards()}</div>`;
@@ -1378,13 +1411,14 @@ function viewCustProofs(custId) {
 function viewFund(v, top) {
   top.innerHTML = `<button class="btn" data-act="exportFund">⬇ CSV</button><button class="btn pri" data-act="newFund">+ ${esc(t('fund.new'))}</button>`;
   const f = C.fundSummary(db);
+  const pr = purchaseRateInfo();
   const rows = [...db.fund].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   v.innerHTML = `${pageActions(`<button class="btn pri" data-act="newFund">+ ${esc(t('fund.new'))}</button>`, `<button class="btn" data-act="exportFund">⬇ CSV</button>`)}
   <div class="grid kpis fund-kpis">
     <div class="card kpi"><small>${esc(t('fund.totalLoaded'))}</small><b>${usd(f.loaded)}</b><div class="sub">${esc(t('fund.totalCost'))} ${bdt(f.cost)}</div></div>
     <div class="card kpi"><small>${esc(t('fund.totalUsed'))}</small><b>${usd(f.used)}</b></div>
     <div class="card kpi ${f.low ? 'bad' : 'ok'}"><small>${esc(t('fund.remaining'))}</small><b>${usd(f.remaining)}</b></div>
-    <div class="card kpi"><small>${esc(t('fund.avgRate'))}</small><b>${bdt(f.avgRate)}</b><div class="sub">${esc(t('fund.avgRateSub'))}</div></div>
+    <div class="card kpi"><small>${esc(t('fund.avgRate'))}</small><b>${bdt(f.avgRate)}</b><div class="sub">${esc(pr.source === 'log' ? t('fund.avgRateSub') : t('buy.avgFallback'))}</div></div>
     <div class="card kpi"><small>${esc(t('fund.status'))}</small><div class="alert ${f.low ? 'bad' : 'ok'}" style="margin-top:6px">${f.low ? esc(t('fund.low')) : esc(t('fund.ok'))}</div><div class="sub">${esc(t('fund.limitLabel'))} ${usd(db.settings.lowFundUsd)}</div></div></div>
   <div class="tablewrap">${rows.length ? `<table><thead><tr><th>${esc(t('common.date'))}</th><th>${esc(t('fund.source'))}</th><th class="r">${esc(t('tx.rateCol'))} ৳</th><th class="r">${esc(t('fund.totalLoaded'))} $</th><th class="r">${esc(t('fund.totalCost'))}</th><th>${esc(t('common.note'))}</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td>${fdate(r.date)}</td><td>${esc(r.source)}</td><td class="r">${N(r.rate)}</td><td class="r">${usd(r.usd)}</td><td class="r">${bdt(r.rate * r.usd)}</td><td>${esc(r.note)}</td><td class="act"><button class="btn sm" data-act="editFund" data-id="${r.id}">✏️</button><button class="btn sm danger" data-act="delFund" data-id="${r.id}">🗑</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">' + esc(t('fund.empty')) + '</div>'}</div>
   <div class="phone-cards">${rows.length ? rows.map(r => `<article class="pcard"><div class="pc-row1"><div class="pr-main"><div class="pr-date">${fdate(r.date)}</div><div class="pc-source">${esc(r.source)}${r.note ? ` <span class="muted">— ${esc(r.note)}</span>` : ''}</div></div><div class="pc-remaining"><b class="amt">${usd(r.usd)}</b><br><small class="muted">${bdt(r.rate * r.usd)} · ${esc(t('tx.rateCol'))} ${N(r.rate)}</small></div></div><div class="pc-actions"><button class="btn" data-act="editFund" data-id="${r.id}">✏️ ${esc(t('common.edit'))}</button><button class="btn danger" data-act="delFund" data-id="${r.id}">🗑 ${esc(t('common.delete'))}</button></div></article>`).join('') : '<div class="empty">' + esc(t('fund.empty')) + '</div>'}</div>`;
@@ -1408,7 +1442,7 @@ function buySectionHtml() {
     <div class="it"><span>${esc(pr.source === 'log' ? t('buy.avgFromLog') : t('buy.avgFallback'))}</span><b>${bdt(pr.avg)}</b></div>
     <div class="it"><span>${esc(t('buy.countLabel'))}</span><b>${pr.count} · $${N(pr.totalUsd)}</b></div>
   </div>
-  <div class="row" style="margin-top:10px"><button class="btn pri" data-act="newPurchase">+ ${esc(t('buy.new'))}</button></div>
+  <div class="row" style="margin-top:10px"><button class="btn pri" data-act="newPurchase">+ ${esc(t('buy.new'))}</button><button class="btn" data-act="importFundLoads">${esc(t('buy.importFundLoads'))}</button></div>
   <div class="tablewrap" style="margin-top:10px">${rows.length ? `<table><thead><tr><th>${esc(t('common.date'))}</th><th class="r">${esc(t('buy.amount'))}</th><th class="r">${esc(t('buy.rate'))}</th><th class="r">${esc(t('buy.total'))}</th><th></th></tr></thead><tbody>${rows.map(p => `<tr><td>${fdate(p.date)}</td><td class="r">${usd(p.usd)}</td><td class="r">${N(p.rate)}</td><td class="r">${bdt(p.bdt != null ? p.bdt : p.usd * p.rate)}</td><td class="act"><button class="btn sm danger" data-act="delPurchase" data-id="${p.id}">🗑</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">' + esc(t('buy.empty')) + '</div>'}</div>
   <div class="phone-cards">${rows.length ? rows.map(p => `<article class="pcard"><div class="pc-row1"><div class="pr-main"><div class="pr-date">${fdate(p.date)}</div><div class="pc-source">${esc(t('buy.rate'))} ${N(p.rate)}</div></div><div class="pc-remaining"><b class="amt">${usd(p.usd)}</b><br><small class="muted">${bdt(p.bdt != null ? p.bdt : p.usd * p.rate)}</small></div></div><div class="pc-actions"><button class="btn danger" data-act="delPurchase" data-id="${p.id}">🗑 ${esc(t('common.delete'))}</button></div></article>`).join('') : '<div class="empty">' + esc(t('buy.empty')) + '</div>'}</div>    <details style="margin-top:10px"><summary>${esc(t('csv.guide'))}</summary><p class="muted" style="line-height:1.7">${esc(t('csv.guideBody'))}</p></details>
     <div class="row" style="margin-top:10px"><button class="btn" data-act="downloadSpendCsvTemplate">${esc(t('csv.template'))}</button><button class="btn pri" data-act="importSpendCsv">${esc(t('csv.btn'))}</button></div>
@@ -1441,17 +1475,40 @@ function fundForm(r) {
     <label>${esc(t('tx.rateLabel'))}<input type="number" step="any" name="rate" value="${v.rate}"></label>
     <label>${esc(t('fund.totalLoaded'))} ($)<input type="number" step="any" name="usd" value="${v.usd}"></label>
     <label class="full">${esc(t('common.note'))}<input name="note" value="${esc(v.note)}"></label>
+    <label class="full" style="flex-direction:row;align-items:flex-start;gap:8px"><input type="checkbox" name="addPurchase" checked style="width:20px;height:20px;min-height:0;padding:0;flex-shrink:0;margin-top:2px">${esc(t('fund.addToPurchaseLog'))}</label>
     <div class="full preview" style="grid-template-columns:1fr"><div><small>${esc(t('fund.costLabel'))}</small><b id="ft">৳0</b></div></div></div>`,
     onOpen: ov => { const u = () => { ov.querySelector('#ft').textContent = bdt((+ov.querySelector('[name=rate]').value || 0) * (+ov.querySelector('[name=usd]').value || 0)); }; ov.oninput = u; u(); },
     onSave: async d => {
       if (!(+d.rate > 0) || !(+d.usd > 0)) { toast(t('fund.invalid'), true); return false; }
       const rec = { date: d.date || C.todayISO(), source: d.source.trim(), rate: +d.rate, usd: +d.usd, note: d.note.trim() };
+      /* v2.3.2 (F-02): চেকবক্স চেক থাকলে একই তারিখ/$/রেট/মোট ৳ দিয়ে
+         ডলার কেনার লগেও এন্ট্রি বানানো হয় — ফান্ডের অঙ্ক বদলায় না,
+         শুধু কেনার লগে কপি যায়। fund.purchaseId দিয়ে লগের এন্ট্রির
+         সঙ্গে বাঁধা থাকে, যাতে এডিট করলে পুরনো এন্ট্রি না থেকে নতুন
+         এন্ট্রি না বনে — লিংকড এন্ট্রিটাই আপডেট হয়। লিংক না থাকলে
+         একই তারিখ+$+রেটের এন্ট্রি থাকলে সেটাই বাঁধা হয় (ডুপ্লিকেট নয়)। */
+      const cb = document.querySelector('#overlay input[name="addPurchase"]');
+      const addPurchase = cb ? cb.checked : false;
+      const upsertPurchase = fundRec => {
+        if (!addPurchase) return null;
+        db.dollarPurchases = db.dollarPurchases || [];
+        const bdtVal = Math.round(fundRec.usd * fundRec.rate * 100) / 100;
+        const linked = fundRec.purchaseId && db.dollarPurchases.find(p => p.id === fundRec.purchaseId);
+        if (linked) { Object.assign(linked, { date: fundRec.date, usd: fundRec.usd, rate: fundRec.rate, bdt: bdtVal }); return linked.id; }
+        const dup = db.dollarPurchases.find(p => p.date === fundRec.date && +p.usd === +fundRec.usd && +p.rate === +fundRec.rate);
+        if (dup) { fundRec.purchaseId = dup.id; return null; }
+        const prec = { id: C.uid(), date: fundRec.date, usd: fundRec.usd, rate: fundRec.rate, bdt: bdtVal, fundId: fundRec.id };
+        db.dollarPurchases.push(prec); fundRec.purchaseId = prec.id;
+        audit('purchase.add', '$' + prec.usd + ' @ ' + prec.rate + ' = ৳' + N(prec.bdt) + ' (fund)');
+        return prec.id;
+      };
       if (r) {
         const oldUsd = +r.usd || 0, oldRate = +r.rate || 0;
-        Object.assign(r, rec); await commit(t('fund.saved'), [{ type: 'fund', id: r.id }]);
+        Object.assign(r, rec); const pid = upsertPurchase(r);
+        await commit(t('fund.saved'), pid ? [{ type: 'fund', id: r.id }, { type: 'dollarPurchases', id: pid }] : [{ type: 'fund', id: r.id }]);
         audit('fund.edit', (oldUsd !== rec.usd || oldRate !== rec.rate) ? (rec.source || '—') + ': $' + oldUsd + ' @ ' + oldRate + ' → $' + rec.usd + ' @ ' + rec.rate : (rec.source || '—'));
       }
-      else { const nf = { id: C.uid(), ...rec }; db.fund.push(nf); await commit(t('fund.saved'), [{ type: 'fund', id: nf.id }]); audit('fund.add', (rec.source || '—') + ': $' + rec.usd + ' @ ' + rec.rate); }
+      else { const nf = { id: C.uid(), ...rec }; const pid = upsertPurchase(nf); db.fund.push(nf); await commit(t('fund.saved'), pid ? [{ type: 'fund', id: nf.id }, { type: 'dollarPurchases', id: pid }] : [{ type: 'fund', id: nf.id }]); audit('fund.add', (rec.source || '—') + ': $' + rec.usd + ' @ ' + rec.rate); }
     }
   });
 }
@@ -1492,22 +1549,22 @@ function viewReports(v, top) {
   <div class="card" style="margin-bottom:14px"><h3>${esc(t('rep.dailyTitle'))}</h3>
   ${dailyReportAuto ? `<div class="alert bad" style="margin-bottom:10px">${esc(t('rep.autoBanner'))}</div>` : ''}
   <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('rep.dailyDesc'))}<br>${esc(t('rep.dailyLocalNote'))}</p>
+  <p class="hint">${esc(t('rep.daysLeftHint'))}</p>
   <div class="row" style="margin-bottom:12px"><button class="btn pri sm" data-act="genDailyReport">${esc(t('rep.generateNow'))}</button><button class="btn sm" data-act="copyDailyReport">${esc(t('rep.copyAll'))}</button>${dailyReportAt ? `<span class="muted">${esc(t('rep.generatedAt'))}: ${esc(new Date(dailyReportAt).toLocaleString())}</span>` : ''}${lastBalanceCheckAt ? `<span class="muted">${esc(t('rep.lastChecked'))}: ${esc(new Date(lastBalanceCheckAt).toLocaleString())}</span>` : ''}</div>
   ${balRows.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.name'))}</th><th class="r">${esc(t('cust.received'))}</th><th class="r">${esc(t('cust.used'))}</th><th class="r">${esc(t('cust.remaining'))}</th><th class="r">${esc(t('rep.daysLeft'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>${balRows.map(r => `<tr class="${balRowCls(r)}"><td><b>${esc(r.c.name)}</b></td><td class="r">${usd(r.received)}</td><td class="r">${usd(r.used)}</td><td class="r ${negCls(r.remaining)}">${usd(r.remaining)}</td><td class="r">${r.daysLeft == null ? '—' : r.daysLeft}</td><td>${balFlag(r)}</td><td class="act">${r.c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${r.c.id}" data-kind="${Report.waKindForRow(r)}">WhatsApp</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
   <div class="phone-cards">${balRows.map(r => `<article class="pcard ${balRowCls(r)}"><div class="pc-row1"><b class="pc-name">${esc(r.c.name)}</b>${balFlag(r)}</div><div class="pc-money"><div class="pc-amounts"><span>${esc(t('cust.received'))} ${usd(r.received)}</span><span class="muted">${esc(t('cust.used'))} ${usd(r.used)} · ${esc(t('rep.daysLeft'))} ${r.daysLeft == null ? '—' : r.daysLeft}</span></div><div class="pc-remaining"><small class="muted">${esc(t('cust.remaining'))}</small><br><b class="amt ${negCls(r.remaining)}">${usd(r.remaining)}</b></div></div>${r.c.phone ? `<div class="pc-actions"><button class="btn wa" data-act="wa" data-id="${r.c.id}" data-kind="${Report.waKindForRow(r)}">💬 WhatsApp</button></div>` : ''}</article>`).join('')}</div>` : '<div class="empty">' + esc(t('rep.noClients')) + '</div>'}</div>
   <div class="card rep-donut" style="margin-bottom:14px"><h3>${esc(t('dash.statusTitle'))}</h3>${donut([{ l: t('dash.statusRunning'), v: st.Running, c: '#12a150' }, { l: t('dash.statusCompleted'), v: st.Completed, c: '#6d63ff' }, { l: t('dash.statusPending'), v: st.Pending, c: '#d98a00' }, { l: t('dash.statusDue'), v: st.Due, c: '#d92d20' }])}</div>
   <div class="toolbar"><select id="rp"><option value="month">${esc(t('rep.presetMonth'))}</option><option value="last">${esc(t('rep.presetLast'))}</option><option value="30">${esc(t('rep.preset30'))}</option><option value="all">${esc(t('rep.presetAll'))}</option><option value="custom">${esc(t('rep.presetCustom'))}</option></select>
   <span id="rc" class="row ${ui.rep.preset === 'custom' ? '' : 'hidden'}"><input type="date" id="rf" value="${ui.rep.from}"> — <input type="date" id="rt" value="${ui.rep.to}"></span></div>
-  <div class="grid kpis rep-kpis"><div class="card kpi indigo"><small>${esc(t('rep.totalCollected'))}</small><b>${bdt(P.paid)}</b><div class="sub">${txs.length} ${esc(t('dash.totalCollectedSub'))}</div></div>
-  <div class="card kpi ok"><small>${esc(t('rep.margin'))}</small><b class="${marginVisible ? '' : 'masked-val'}">${msk(bdt(P.margin))}</b></div>
+  <div class="grid kpis rep-kpis"><div class="card kpi indigo"><small>${esc(t('rep.totalCollected'))}</small><b>${bdt(P.paid)}</b><div class="sub">${esc(txCountText(txs.length))}</div></div>
   <div class="card kpi"><small>${esc(t('rep.dollarsGiven'))}</small><b>${usd(P.dollars)}</b><div class="sub">${esc(t('rep.estCost'))} ${bdt(P.estCost)}</div></div>
   <div class="card kpi ${P.estProfit >= 0 ? 'ok' : 'bad'}"><small>${esc(t('rep.estProfit'))}</small><b class="${marginVisible ? '' : 'masked-val'}">${msk(bdt(P.estProfit))}</b><div class="sub">${esc(t('rep.avgRate'))} ${N(P.avgRate)}</div></div>
   <div class="card kpi"><small>${esc(t('rep.fundLoadedPeriod'))}</small><b>${usd(funds.reduce((s, f) => s + f.usd, 0))}</b></div></div>
   <details class="how-note"><summary>${esc(t('rep.howTitle'))}</summary><div class="note" style="margin-top:8px">${t('rep.profitNote')}</div></details>
   <div class="grid two"><div><div class="sect">${esc(t('rep.byCustomer'))}</div><div class="tablewrap">${byC.length ? `<table><thead><tr><th>${esc(t('common.name'))}</th><th class="r">${esc(t('rep.txCol'))}</th><th class="r">${esc(t('rep.collectedCol'))}</th><th class="r">${esc(t('rep.marginCol'))}</th><th class="r">${esc(t('rep.profitCol'))}</th></tr></thead><tbody>${byC.map(x => `<tr><td>${esc(x.c.name)}</td><td class="r">${x.n}</td><td class="r">${bdt(x.paid)}</td><td class="r">${msk(bdt(x.margin))}</td><td class="r">${msk(bdt(x.estProfit))}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">' + esc(t('rep.empty')) + '</div>'}</div>
-  <div class="phone-cards">${byC.length ? byC.map(x => `<article class="pcard"><div class="pc-row1"><b class="pc-name">${esc(x.c.name)}</b><span class="muted">${x.n} ${esc(t('dash.totalCollectedSub'))}</span></div><div class="pc-money"><div class="pc-amounts"><span>${esc(t('rep.collectedCol'))} ${bdt(x.paid)}</span><span class="muted">${esc(t('rep.marginCol'))} ${msk(bdt(x.margin))}</span></div><div class="pc-remaining"><small class="muted">${esc(t('tx.leftCol'))}</small><br><b class="amt">${usd(x.dollars - x.used)}</b></div></div></article>`).join('') : '<div class="empty">' + esc(t('rep.empty')) + '</div>'}</div></div>
+  <div class="phone-cards">${byC.length ? byC.map(x => `<article class="pcard"><div class="pc-row1"><b class="pc-name">${esc(x.c.name)}</b><span class="muted">${esc(txCountText(x.n))}</span></div><div class="pc-money"><div class="pc-amounts"><span>${esc(t('rep.collectedCol'))} ${bdt(x.paid)}</span><span class="muted">${esc(t('rep.marginCol'))} ${msk(bdt(x.margin))}</span></div><div class="pc-remaining"><small class="muted">${esc(t('tx.leftCol'))}</small><br><b class="amt">${usd(x.dollars - x.used)}</b></div></div></article>`).join('') : '<div class="empty">' + esc(t('rep.empty')) + '</div>'}</div></div>
   <div><div class="sect">${esc(t('rep.byMonth'))}</div><div class="tablewrap">${mrows.length ? `<table><thead><tr><th>${esc(t('rep.monthCol'))}</th><th class="r">${esc(t('rep.txCol'))}</th><th class="r">${esc(t('rep.collectedCol'))}</th><th class="r">${esc(t('rep.profitCol'))}</th></tr></thead><tbody>${mrows.map(x => `<tr><td>${x.k.slice(5)}/${x.k.slice(0, 4)}</td><td class="r">${x.n}</td><td class="r">${bdt(x.paid)}</td><td class="r">${msk(bdt(x.estProfit))}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">' + esc(t('rep.noData')) + '</div>'}</div>
-  <div class="phone-list">${mrows.length ? mrows.map(x => `<div class="pr-row"><div class="pr-main"><div class="pr-date">${x.k.slice(5)}/${x.k.slice(0, 4)}</div><div class="pr-name">${x.n} ${esc(t('dash.totalCollectedSub'))} · ${bdt(x.paid)}</div></div><div class="pr-money"><b class="amt">${msk(bdt(x.estProfit))}</b><small class="muted">${esc(t('rep.profitCol'))}</small></div></div>`).join('') : '<div class="empty">' + esc(t('rep.noData')) + '</div>'}</div></div></div>`;
+  <div class="phone-list">${mrows.length ? mrows.map(x => `<div class="pr-row"><div class="pr-main"><div class="pr-date">${x.k.slice(5)}/${x.k.slice(0, 4)}</div><div class="pr-name">${esc(txCountText(x.n))} · ${bdt(x.paid)}</div></div><div class="pr-money"><b class="amt">${msk(bdt(x.estProfit))}</b><small class="muted">${esc(t('rep.profitCol'))}</small></div></div>`).join('') : '<div class="empty">' + esc(t('rep.noData')) + '</div>'}</div></div></div>`;
   $('#rp').value = ui.rep.preset;
   $('#rp').onchange = e => { ui.rep.preset = e.target.value; render(); };
   const rf = $('#rf'), rt = $('#rt'); if (rf) { rf.onchange = e => { ui.rep.from = e.target.value; render(); }; rt.onchange = e => { ui.rep.to = e.target.value; render(); }; }
@@ -1532,7 +1589,7 @@ async function viewSettings(v, top) {
   v.innerHTML = `<div class="set-stack">
   <section class="card span2"><h3>${esc(t('set.aboutTitle'))}</h3>
     <div class="about-logo"><img src="assets/cas/CAS-Primary-Horizontal-1200x617.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
-    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))} · ${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.3.1')}</p>
+    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))} · ${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.3.2')}</p>
     <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
     <details><summary>${esc(t('set.aboutMore'))}</summary><p class="muted" style="line-height:1.8">${esc(t('set.dataDesc'))}<br><span class="data-path-line" style="font-size:12.5px;word-break:break-all">${esc(t('set.dataPath'))} ${esc(meta.dataPath || '')}</span><span class="phone-only">${esc(t('set.dataLocalOnly'))}</span></p></details>
   </section>
@@ -1628,7 +1685,7 @@ async function viewSettings(v, top) {
   <section class="card" id="updaterSection"><h3>${esc(t('upd.title'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('upd.desc'))}</p>
     <div class="list">
-      <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.3.1')}</b></div>
+      <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.3.2')}</b></div>
     </div>
     <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
     <div class="row" style="margin-top:12px"><button class="btn pri sm" data-act="updCheck">${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.downloadedPath && isElectron() ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>
@@ -1989,6 +2046,27 @@ const actions = {
   newFund: () => fundForm(null), editFund: d => fundForm(db.fund.find(f => f.id === d.id)),
   delFund: async d => { const f = db.fund.find(x => x.id === d.id); if (await confirmBox(esc(t('fund.delConfirm')))) { db.fund = db.fund.filter(f => f.id !== d.id); Sync.markDeleted(db, 'fund', d.id); commit(t('fund.deleted')); if (f) audit('fund.delete', (f.source || '—') + ': $' + f.usd + ' @ ' + f.rate); } },
   newPurchase: () => purchaseForm(),
+  importFundLoads: async () => {
+    /* v2.3.2 (F-02): এককালীন ইমপোর্ট — যেসব ফান্ড লোড এখনো কেনার লগে
+       নেই (তারিখ+$+রেট মিলিয়ে), সেগুলো লগে আনা হয়। ডুপ্লিকেট হয় না —
+       একই তারিখ+$+রেট থাকলে বাদ। ফান্ডের অঙ্ক বদলায় না; শুধু কেনার
+       লগে কপি যায় (গড় রেট তখন ভারিত গড়ে বদলায়)। */
+    db.dollarPurchases = db.dollarPurchases || [];
+    const key = (date, usd, rate) => [date, +usd, +rate].join('|');
+    const seen = new Set(db.dollarPurchases.map(p => key(p.date, p.usd, p.rate)));
+    const changed = [];
+    let added = 0;
+    for (const f of db.fund) {
+      const k = key(f.date, f.usd, f.rate);
+      if (seen.has(k)) continue;
+      const rec = { id: C.uid(), date: f.date, usd: +f.usd, rate: +f.rate, bdt: Math.round(+f.usd * +f.rate * 100) / 100, fundId: f.id };
+      db.dollarPurchases.push(rec); f.purchaseId = rec.id;
+      changed.push({ type: 'dollarPurchases', id: rec.id }, { type: 'fund', id: f.id });
+      seen.add(k); added++;
+    }
+    if (added) { await commit(added + ' ' + t('buy.imported'), changed); audit('purchase.add', 'import: ' + added + ' fund load(s)'); }
+    else toast(t('buy.importNone'));
+  },
   delPurchase: async d => { const p = (db.dollarPurchases || []).find(x => x.id === d.id); if (!p) return; if (await confirmBox(esc(t('buy.delConfirm')))) { db.dollarPurchases = db.dollarPurchases.filter(x => x.id !== d.id); Sync.markDeleted(db, 'dollarPurchases', d.id); commit(t('buy.deleted')); audit('purchase.delete', '$' + p.usd + ' @ ' + p.rate + ' = ৳' + N(p.bdt != null ? p.bdt : p.usd * p.rate)); } },
   saveRate: () => {
     const b = +$('#dBase').value, m = +$('#dMargin').value;
@@ -2265,7 +2343,14 @@ const actions = {
 };
 $('#view').addEventListener('click', e => { const a = e.target.closest('[data-act]'); if (a && actions[a.dataset.act]) { if (a.dataset.act !== 'moreMenu') document.querySelectorAll('.more-menu.open').forEach(m => m.classList.remove('open')); actions[a.dataset.act](a.dataset, a); } });
 $('#topActions').addEventListener('click', e => { const a = e.target.closest('[data-act]'); if (a && actions[a.dataset.act]) actions[a.dataset.act](a.dataset, a); });
-$('#syncPill').addEventListener('click', () => trySync(true));
+/* v2.3.2 (G-05): সিঙ্ক-ডটে ট্যাপ করলে সিঙ্কের লেখা + শেষ সিঙ্কের সময়
+   টোস্টে দেখায় (টাচে title/hover কখনো দেখা যায় না)। সিঙ্ক চালাতে
+   Settings → "এখনই সিঙ্ক করুন" বোতাম। */
+$('#syncPill').addEventListener('click', () => {
+  const st = Sync.getStatus(db, syncAdapter, syncing, lastSyncError);
+  const last = st.lastSyncAt ? new Date(st.lastSyncAt).toLocaleString() : t('sync.never');
+  toast(syncStatusText() + ' · ' + t('sync.lastSynced') + ': ' + last);
+});
 $('#langSwitch').addEventListener('click', e => {
   const b = e.target.closest('[data-lang]'); if (!b) return;
   applyLanguage(b.dataset.lang); Store.save(db).catch(() => {}); render();
