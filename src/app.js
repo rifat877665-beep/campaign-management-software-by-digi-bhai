@@ -77,9 +77,9 @@ function scheduleSync() {
 async function trySync(manual) {
   if (!syncAdapter || syncing) {
     if (manual && !syncAdapter) toast(syncKind === 'firebase' ? t('auth.loginNeeded') : t('sync.noCloud'), true);
-    return;
+    return false;
   }
-  if (!Sync.isOnline()) { updateSyncPill(); return; }
+  if (!Sync.isOnline()) { updateSyncPill(); return false; }
   syncing = true; lastSyncError = null; updateSyncPill();
   try {
     const r = await Sync.syncNow(db, syncAdapter);
@@ -88,13 +88,30 @@ async function trySync(manual) {
       await Store.save(db);
       if (manual) toast(t('sync.done'));
       render();
-    } else if (manual) {
-      toast(r.reason === 'cloud-off' ? t('sync.noCloud') : t('sync.failed'), true);
+      return true;
     }
+    if (manual) toast(r.reason === 'cloud-off' ? t('sync.noCloud') : t('sync.failed'), true);
+    return false;
   } catch (e) {
     lastSyncError = e.message;
     if (manual) toast(t('sync.failed'), true);
+    return false;
   } finally { syncing = false; updateSyncPill(); }
+}
+/* ---------- সিঙ্ক মেরামত (Repair sync) ----------
+   রিস্টোরের পর বা কোনো রেকর্ড সিঙ্ক না হলে: সব রেকর্ড আবার আপলোডের
+   জন্য চিহ্নিত করা হয়, আর পরের সিঙ্ক পুরো চক্র করে (syncNow-এ pull-first
+   থাকায় ক্লাউডের নতুন এডিট কখনো মুছে যায় না)। লোকাল ডাটা মোছা হয় না,
+   অন্য ডিভাইসের ডাটা ছোঁয়া হয় না। অফলাইনে শুধু জমা রেখে জানানো হয়। */
+async function repairSync() {
+  if (!syncAdapter) { toast(syncKind === 'firebase' ? t('auth.loginNeeded') : t('sync.noCloud'), true); return; }
+  Sync.queueAll(db);
+  await Store.save(db);
+  updateSyncPill(); render();
+  if (!Sync.isOnline()) { toast(t('sync.repairQueued')); return; }
+  const ok = await trySync(false);
+  if (ok) toast(t('sync.repairDone'));
+  else toast(t('sync.failed'), true);
 }
 function syncStatusText() {
   const st = Sync.getStatus(db, syncAdapter, syncing, lastSyncError);
@@ -155,6 +172,11 @@ function updateSyncPill() {
   pill.textContent = syncStatusText();
   pill.className = 'sync-pill st-' + (st.state.startsWith('pending') ? 'pending' : st.state);
   pill.title = st.lastSyncAt ? t('sync.lastSynced') + ': ' + new Date(st.lastSyncAt).toLocaleString() : t('sync.lastSynced') + ': ' + t('sync.never');
+  /* Settings-এর সিঙ্ক-অবস্থার লাইনও একই সঙ্গে আপডেট করা হয় — নইলে
+     সিঙ্ক চলার সময় render() হলে Settings "syncing"-এ আটকে থাকত, আর
+     পিল "synced" দেখাত (v2.1.3-এর অসঙ্গতি)। দুটো সবসময় একই লেখা দেখাবে। */
+  const settingsLine = $('#settingsSyncStatus');
+  if (settingsLine) settingsLine.textContent = syncStatusText();
 }
 function applyLanguage(lang) {
   I18n.setLanguage(lang);
@@ -509,11 +531,12 @@ async function viewSettings(v, top) {
     <div class="sect">${esc(t('set.syncTitle'))}</div>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('sync.desc'))}</p>
     <div class="list">
-      <div class="it"><span>${esc(t('sync.title'))}</span><b>${esc(syncStatusText())}</b></div>
+      <div class="it"><span>${esc(t('sync.title'))}</span><b id="settingsSyncStatus">${esc(syncStatusText())}</b></div>
       <div class="it"><span>${esc(t('sync.device'))}</span><b>${esc(s.deviceName || ((db.syncMeta || {}).deviceId || ''))}</b></div>
       <div class="it"><span>${esc(t('sync.lastSynced'))}</span><b>${st.lastSyncAt ? new Date(st.lastSyncAt).toLocaleString() : esc(t('sync.never'))}</b></div>
     </div>
-    <div class="row" style="margin-top:12px"><button class="btn pri sm" data-act="syncNow">🔄 ${esc(t('sync.syncNow'))}</button></div>
+    <div class="row" style="margin-top:12px"><button class="btn pri sm" data-act="syncNow">🔄 ${esc(t('sync.syncNow'))}</button><button class="btn sm" data-act="repairSync">🛠️ ${esc(t('sync.repair'))}</button></div>
+    <p class="hint">${esc(t('sync.repairHint'))}</p>
     <p class="hint">${syncAdapter ? esc(t('sync.cloudOn')) : esc(t('sync.cloudHint'))}</p>
     <div class="sect">${esc(t('auth.title'))}</div>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('auth.desc'))}</p>
@@ -554,7 +577,7 @@ async function viewSettings(v, top) {
   <div class="grid two eq" style="margin-top:14px">
     <div class="card"><h3>${esc(t('set.dataTitle'))}</h3><p class="muted" style="margin-top:0;line-height:1.8">${t('set.dataDesc')}<br><span style="font-size:12.5px;word-break:break-all">${esc(t('set.dataPath'))} ${esc(meta.dataPath || '')}</span></p>
     <div class="row"><button class="btn danger sm" data-act="resetAll">${esc(t('set.deleteAll'))}</button></div></div>
-    <div class="card"><h3>ℹ️ ${esc(t('app.name'))}</h3><div class="about-logo"><img src="assets/cas/CAS-Primary-Horizontal-1200x617.png" alt="CAS — Campaign Management Software by Digi Bhai"></div><p class="muted" style="margin-top:0;line-height:1.8">${esc(t('app.full'))}<br>${esc(t('app.version'))} 2.1.3<br>${esc(t('sync.device'))}: ${esc((db.syncMeta || {}).deviceId || '')}</p></div>
+    <div class="card"><h3>ℹ️ ${esc(t('app.name'))}</h3><div class="about-logo"><img src="assets/cas/CAS-Primary-Horizontal-1200x617.png" alt="CAS — Campaign Management Software by Digi Bhai"></div><p class="muted" style="margin-top:0;line-height:1.8">${esc(t('app.full'))}<br>${esc(t('app.version'))} 2.1.4<br>${esc(t('sync.device'))}: ${esc((db.syncMeta || {}).deviceId || '')}</p></div>
     <div class="card"><h3>${esc(t('diag.title'))}</h3><p class="muted" style="margin-top:0;line-height:1.8" id="diagLine">${esc(diagLineText())}</p>
     <div class="row"><button class="btn sm" data-act="testSave">${esc(t('diag.testSave'))}</button></div></div></div>`;
   if (isElectron()) {
@@ -609,6 +632,11 @@ async function doRestore(res, label) {
   if (isElectron()) await window.api.safetyBackup();
   db = C.ensure(d);
   Store.ensureSyncMeta(db);
+  /* রিস্টোর করা রেকর্ডও সিঙ্কে উঠতে হবে: সবাইকে outbox-এ তোলা হয়
+     (updatedAt না বদলে) আর lastPulledAt শূন্য করা হয়, যাতে পরের সিঙ্ক
+     পুরো push + পুরো pull করে। নইলে রিস্টোর করা ডাটা শুধু এই ডিভাইসেই
+     থেকে যেত — v2.1.3-এর সিঙ্ক-বাগের আসল কারণ। */
+  Sync.queueAll(db);
   await commit(t('msg.restoreDone'));
 }
 async function doRestoreWeb() {
@@ -730,6 +758,7 @@ const actions = {
   saveDeviceName: () => { db.settings.deviceName = $('#sDevice').value.trim(); commit(t('set.savedSettings')); },
   setLang: async d => { applyLanguage(d.lang); await Store.save(db); render(); },
   syncNow: () => trySync(true),
+  repairSync: async () => { if (await confirmBox(esc(t('sync.repairConfirm')), t('sync.repair'))) await repairSync(); },
   authRegister: async () => {
     if (!FirebaseSync || !FirebaseSync.isConfigured()) return toast(t('auth.notConfigured'), true);
     const email = $('#authEmail').value.trim(), pass = $('#authPass').value;

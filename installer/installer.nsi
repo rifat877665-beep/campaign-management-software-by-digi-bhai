@@ -1,7 +1,7 @@
 ; Campaign Management Software by Digi Bhai – সহজ ইনস্টলার (অ্যাডমিন অনুমতি লাগে না, শুধু বর্তমান ইউজারের জন্য)
 Unicode true
 !define APPNAME "Campaign Management Software by Digi Bhai"
-!define APPVER  "2.1.3"
+!define APPVER  "2.1.4"
 !define PUBLISHER "Digi Bhai"
 !define EXE "Campaign Management Software by Digi Bhai.exe"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\DigiBhaiCampaignManager"

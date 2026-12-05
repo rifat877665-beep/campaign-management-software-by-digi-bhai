@@ -114,6 +114,42 @@
     return m.outbox.length;
   }
 
+  /* রিস্টোর / মেরামতের পর সব রেকর্ড আবার আপলোডের জন্য চিহ্নিত করা।
+     markChanged-এর মতো নয় — রেকর্ডের updatedAt বদলানো হয় না, যাতে
+     ক্লাউডের নতুন সংস্করণের সঙ্গে last-write-wins মার্জ সঠিক থাকে।
+     সঙ্গে lastPulledAt ও lastSyncAt শূন্য করা হয়, যাতে পরের pull পুরো হয়
+     আর ব্যাকআপ থেকে আসা পুরনো "সিঙ্ক হয়েছে" সময় আর কখনো না দেখায় —
+     পুরো সিঙ্ক আসলেই শেষ না হওয়া পর্যন্ত অবস্থা syncing/pending থাকবে। */
+  function queueAll(db) {
+    if (!db.syncMeta) db.syncMeta = { deviceId: '', outbox: [], tombstones: [], lastSyncAt: null, lastPulledAt: null };
+    const m = db.syncMeta;
+    if (!Array.isArray(m.outbox)) m.outbox = [];
+    let queued = 0;
+    for (const type of COLLECTIONS) {
+      for (const rec of (db[type] || [])) {
+        if (!rec || rec.id == null) continue;
+        if (m.outbox.some(o => o.type === type && o.id === rec.id)) continue;
+        m.outbox.push({ type, id: rec.id, updatedAt: rec.updatedAt || '' });
+        queued++;
+      }
+    }
+    m.lastPulledAt = null;
+    m.lastSyncAt = null;
+    pruneOutbox(db);
+    return { queued, pending: m.outbox.length };
+  }
+
+  /* outbox থেকে সেই এন্ট্রি ছেঁটে ফেলা, যার রেকর্ড আর লোকাল db-তে নেই
+     (যেমন ক্লাউডের tombstone-এ মুছে যাওয়া রেকর্ড) — নইলে পিল চিরকাল
+     "N টি বাকি" দেখাত। */
+  function pruneOutbox(db) {
+    const m = db.syncMeta || {};
+    if (!Array.isArray(m.outbox)) return 0;
+    const before = m.outbox.length;
+    m.outbox = m.outbox.filter(o => (db[o.type] || []).some(r => r.id === o.id));
+    return before - m.outbox.length;
+  }
+
   function getStatus(db, adapter, syncing, lastError) {
     const m = (db && db.syncMeta) || {};
     const pending = (m.outbox || []).length;
@@ -124,6 +160,10 @@
     if (lastError) return { state: STATUS.ERROR, pending, lastSyncAt: m.lastSyncAt || null, online: isOnline(), error: lastError };
     if (!isOnline()) return { state: STATUS.OFFLINE, pending, lastSyncAt: m.lastSyncAt || null, online: false };
     if (pending > 0) return { state: 'pending-' + pending, pending, lastSyncAt: m.lastSyncAt || null, online: true };
+    /* কঠোর নিয়ম (v2.1.4): "সিঙ্ক হয়েছে" শুধু তখনই, যখন একটি সিঙ্ক চক্র
+       আসলেই সম্পন্ন হয়েছে (lastSyncAt আছে) — কখনো সিঙ্ক না হলে (নতুন
+       লগইন/ইনস্টল) "সিঙ্ক হচ্ছে" দেখাবে, "সিঙ্ক হয়েছে" নয়। */
+    if (!m.lastSyncAt) return { state: STATUS.SYNCING, pending: 0, lastSyncAt: null, online: true };
     return { state: STATUS.SYNCED, pending: 0, lastSyncAt: m.lastSyncAt || null, online: true };
   }
 
@@ -133,6 +173,16 @@
     if (!adapter || !adapter.isConfigured || !adapter.isConfigured()) return { ok: false, reason: 'cloud-off' };
     if (!isOnline()) return { ok: false, reason: 'offline' };
     const m = db.syncMeta || {};
+    /* পুরো চক্র বাকি থাকলে (রিস্টোর/মেরামতের পর: lastPulledAt শূন্য +
+       outbox ভরা) আগে পুরো pull — নইলে পুরনো লোকাল কপি push-এ ক্লাউডের
+       নতুন এডিট মুছে দিতে পারত। pull ব্যর্থ হলে push না করে থেমে যাওয়া হয়। */
+    if (!m.lastPulledAt && (m.outbox || []).length > 0) {
+      const first = await adapter.pull(null);
+      if (first && (first.customers || first.tx || first.fund || first.settings)) {
+        mergeDb(db, first);
+        pruneOutbox(db);
+      }
+    }
     const since = m.lastPulledAt || null;
     const pending = pendingChanges(db);
     if (pending.changes.length || pending.tombstones.length) {
@@ -150,6 +200,6 @@
 
   return {
     COLLECTIONS, STATUS, nowISO, isOnline, markChanged, markDeleted,
-    mergeCollection, mergeDb, pendingChanges, clearOutbox, getStatus, syncNow
+    mergeCollection, mergeDb, pendingChanges, clearOutbox, queueAll, pruneOutbox, getStatus, syncNow
   };
 });
