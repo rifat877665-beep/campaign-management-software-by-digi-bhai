@@ -344,9 +344,9 @@ function setupFirebaseAuth() {
    জায়গাতেই চলে (authFormValues গেট/Settings দেখে ঠিক ইনপুট নেয়)। */
 function authFormValues() {
   if (gateShown && $('#gateEmail')) {
-    return { email: $('#gateEmail').value.trim(), pass: $('#gatePass').value, line: $('#gateStatus') };
+    return { email: $('#gateEmail').value.trim(), pass: $('#gatePass').value, pass2: ($('#gatePass2') || { value: '' }).value, line: $('#gateStatus') };
   }
-  return { email: ($('#authEmail') || { value: '' }).value.trim(), pass: ($('#authPass') || { value: '' }).value, line: $('#authStatus') };
+  return { email: ($('#authEmail') || { value: '' }).value.trim(), pass: ($('#authPass') || { value: '' }).value, pass2: ($('#authPass2') || { value: '' }).value, line: $('#authStatus') };
 }
 function openGate() {
   gateShown = false;
@@ -372,7 +372,9 @@ function renderGate(notice) {
     <div class="form" style="margin-top:16px">
       <label class="full">${esc(t('auth.email'))}<input type="email" id="gateEmail" autocomplete="off"></label>
       <label class="full">${esc(t('auth.password'))}<input type="password" id="gatePass" autocomplete="off"></label>
+      <label class="full">${esc(t('auth.confirmPassword'))}<input type="password" id="gatePass2" autocomplete="off"></label>
     </div>
+    <p class="hint" style="margin-top:10px;text-align:left">${esc(t('auth.registerHint'))}</p>
     <div class="row" style="margin-top:14px"><button class="btn pri" style="flex:1" data-act="authLogin">${esc(t('auth.login'))}</button><button class="btn" style="flex:1" data-act="authRegister">${esc(t('auth.register'))}</button></div>
     <div class="row" style="margin-top:10px;justify-content:center"><button class="linklike" data-act="authForgot">${esc(t('auth.forgot'))}</button></div>
     <div class="gate-or">${esc(t('auth.or'))}</div>
@@ -1369,7 +1371,7 @@ function custCards() {
     ${c.phone ? `<div class="pc-row2">${esc(c.phone)}</div>` : ''}
     <div class="pc-money"><div><small class="muted">${esc(t('cust.remaining'))}</small><br><b class="amt ${negCls(s.remaining)}">${usd(s.remaining)}</b></div><div class="pc-sub"><span>${esc(t('cust.received'))} ${usd(s.received)}</span><span>${esc(t('cust.used'))} ${usd(s.used)}${s.received > 0 ? ' · ' + q.text : ''}</span></div></div>
     <div class="pbar-wrap"><div class="pbar ${q.cls || 'g'}"><i style="width:${pct.toFixed(0)}%"></i></div><small>${pct.toFixed(0)}% ${esc(t('tx.spentCol'))}</small></div>
-    <div class="pc-actions">${lt ? `<button class="btn" data-act="addUse" data-id="${lt.id}">${esc(t('tx.addSpend'))}</button><button class="btn" data-act="setBalance" data-id="${lt.id}">${esc(t('tx.setBalance'))}</button>` : `<button class="btn pri" data-act="newTx">+ ${esc(t('tx.new'))}</button>`}${c.phone ? `<button class="btn wa" data-act="wa" data-id="${c.id}">💬 WhatsApp</button>` : ''}</div>
+    <div class="pc-actions">${lt ? `<button class="btn" data-act="addUse" data-id="${lt.id}">${esc(t('tx.addSpend'))}</button><button class="btn" data-act="setTotalSpend" data-id="${lt.id}">${esc(t('tx.setTotalSpend'))}</button>` : `<button class="btn pri" data-act="newTx">+ ${esc(t('tx.new'))}</button>`}${c.phone ? `<button class="btn wa" data-act="wa" data-id="${c.id}">💬 WhatsApp</button>` : ''}</div>
     <div class="pc-actions"><button class="btn" data-act="profile" data-id="${c.id}">👁️ ${esc(t('common.view'))}</button><button class="btn" data-act="editCust" data-id="${c.id}">✏️ ${esc(t('common.edit'))}</button><button class="btn danger" data-act="delCust" data-id="${c.id}">🗑 ${esc(t('common.delete'))}</button></div>
     <div class="pc-proof"><button class="btn sm" data-act="viewCustProofs" data-id="${c.id}" style="display:none">📎 <span data-proof-for-cust="${c.id}"></span> ${esc(t('profile.proofs'))}</button></div>
   </article>`;
@@ -1422,7 +1424,7 @@ function profile(id) {
     <div class="grid profile-kpis">
       <div class="card kpi"><small>${esc(t('profile.totalPaid'))}</small><b class="amt">${bdt(s.paid)}</b></div><div class="card kpi"><small>${esc(t('profile.received'))}</small><b class="amt">${usd(s.received)}</b></div>
       <div class="card kpi"><small>${esc(t('profile.used'))}</small><b class="amt">${usd(s.used)}</b><div class="sub">${usedPctHtml(s.used, s.received, '')}</div></div><div class="card kpi ${s.remaining < -C.EPS ? 'bad' : 'ok'}"><small>${esc(t('profile.remaining'))} (${esc(t('status.' + s.status))})</small><b class="amt">${usd(s.remaining)}</b>${s.dueBdt ? `<div class="sub">${esc(t('profile.dueBdt'))} ${bdt(s.dueBdt)}</div>` : ''}</div></div>
-    ${txs.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.date'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.rateCol'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th><th>${esc(t('common.status'))}</th><th>${esc(t('common.note'))}</th></tr></thead><tbody>${txs.map(tx => { const k = C.calcTx(tx); return `<tr><td>${fdate(tx.date)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${N(k.rate)}</td><td class="r">${usd(k.dollars)}</td><td class="r">${usd(k.used)}</td><td class="r ${negCls(k.remaining)}">${usd(k.remaining)}</td><td>${badge(k.status)}</td><td>${esc(tx.note)} <button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">📎</button> <button class="btn sm" data-act="receipt" data-id="${tx.id}" title="${esc(t('profile.receipt'))}">🧾</button></td></tr>`; }).join('')}</tbody></table></div>
+    ${txs.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.date'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.rateCol'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>${txs.map(tx => { const k = C.calcTx(tx); return `<tr><td>${fdate(tx.date)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${N(k.rate)}</td><td class="r">${usd(k.dollars)}</td><td class="r">${usd(k.used)}</td><td class="r ${negCls(k.remaining)}">${usd(k.remaining)}</td><td>${badge(k.status)}</td><td><button class="btn sm" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}">📝</button> <button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">📎</button> <button class="btn sm" data-act="receipt" data-id="${tx.id}" title="${esc(t('profile.receipt'))}">🧾</button></td></tr>`; }).join('')}</tbody></table></div>
     <div class="phone-list">${txs.map(tx => { const k = C.calcTx(tx); return `<div class="pr-row"><div class="pr-main"><div class="pr-date">${fdate(tx.date)}</div><div class="pr-name">${bdt(k.paid)} → ${usd(k.dollars)}</div></div><div class="pr-money"><b class="amt ${negCls(k.remaining)}">${usd(k.remaining)}</b><small class="muted">${esc(t('tx.left'))}</small></div><button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">📎</button><button class="btn sm" data-act="receipt" data-id="${tx.id}" title="${esc(t('profile.receipt'))}">🧾</button></div>`; }).join('')}</div>` : '<div class="empty">' + esc(t('profile.noTx')) + '</div>'}`
   });
 }
@@ -1456,15 +1458,18 @@ function txTable() {
      ("$45.20 · 87%") — বার চোখের ঝলকে, % নির্ভুলতায়; রঙ একই নিয়মে
      (<80% সবুজ, 80–99% অ্যাম্বার, ≥100% লাল); ফোনে জায়গা কম বলে বার
      কলাম লুকানো থাকে (শুধু % দেখায়); মার্জিন কলাম 👁️ masking-এর
-     আওতায় (লুকানো থাকলে '•••'); নোট আইকন ও ⚖️ ব্যালান্স বাটন
-     অ্যাকশন কলামে। */
+     আওতায় (লুকানো থাকলে '•••'); নোট আইকন ও মোট-খরচ বাটন
+     অ্যাকশন কলামে। v2.4.0: নোটের আলাদা কলাম তুলে দেওয়া হয়েছে —
+     নোটের লেখা ও 📝 বাটন দুটোই থাকায় নোট দুইবার দেখাত; এখন নোট
+     শুধু 📝 বাটনে এক ট্যাপে (viewNote মডাল) — 📎 প্রুফ বাটনও
+     অ্যাকশন কলামেই থাকে। */
   const pct = k => (k.dollars > 0 ? Math.max(0, Math.min(100, k.used / k.dollars * 100)) : 0);
   const barCls = k => { const q = usedPct(k.used, k.dollars); return q.cls || 'g'; };
   const marginCell = k => marginVisible ? `${bdt(k.marginCost)} <small class="muted">(${N(k.marginPct || 0)}%)</small>` : '•••';
-  return `<table><thead><tr><th>${esc(t('common.date'))}</th><th class="name-col">${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.marginCol'))}</th><th class="r">${esc(t('tx.rateCol'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th><th class="spent-col">${esc(t('tx.spentCol'))}</th><th>${esc(t('common.status'))}</th><th>${esc(t('common.note'))}</th><th></th></tr></thead><tbody>
-  ${rows.map(tx => { const k = C.calcTx(tx); return `<tr><td>${fdate(tx.date)}</td><td class="name-col"><b>${esc(custName(tx.customerId))}</b></td><td>${esc(tx.page)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${marginCell(k)}</td><td class="r">${N(k.rate)}</td><td class="r">${usd(k.dollars)}</td><td class="r">${usd(k.used)} ${usedPctHtml(k.used, k.dollars)}</td><td class="r ${negCls(k.remaining)}">${usd(k.remaining)}</td><td class="spent-col"><div class="pbar-wrap"><div class="pbar ${barCls(k)}"><i style="width:${pct(k).toFixed(0)}%"></i></div><small>${pct(k).toFixed(0)}%</small></div></td><td>${badge(k.status)}</td><td>${esc(tx.note)} <button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" title="${esc(t('proof.view'))}" style="display:none">📎</button></td>
-  <td class="act"><button class="btn sm" data-act="addUse" data-id="${tx.id}" title="${esc(t('tx.addSpendTitle'))}">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="setBalance" data-id="${tx.id}" title="${esc(t('tx.setBalanceTitle'))}">${esc(t('tx.setBalance'))}</button><button class="btn sm" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}">📝</button><button class="btn sm" data-act="editTx" data-id="${tx.id}">✏️</button><button class="btn sm danger" data-act="delTx" data-id="${tx.id}">🗑</button></td></tr>`; }).join('')}
-  <tr style="font-weight:800;background:rgba(79,70,229,.06)"><td colspan="3">${esc(t('tx.totalRow'))} (${rows.length})</td><td class="r">${bdt(tot.p)}</td><td class="r">${marginVisible ? bdt(tot.m) : '•••'}</td><td></td><td class="r">${usd(tot.d)}</td><td class="r">${usd(tot.u)} ${usedPctHtml(tot.u, tot.d)}</td><td class="r">${usd(tot.d - tot.u)}</td><td class="spent-col"></td><td colspan="3"></td></tr></tbody></table>`;
+  return `<table><thead><tr><th>${esc(t('common.date'))}</th><th class="name-col">${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.marginCol'))}</th><th class="r">${esc(t('tx.rateCol'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th><th class="spent-col">${esc(t('tx.spentCol'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>
+  ${rows.map(tx => { const k = C.calcTx(tx); return `<tr><td>${fdate(tx.date)}</td><td class="name-col"><b>${esc(custName(tx.customerId))}</b></td><td>${esc(tx.page)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${marginCell(k)}</td><td class="r">${N(k.rate)}</td><td class="r">${usd(k.dollars)}</td><td class="r">${usd(k.used)} ${usedPctHtml(k.used, k.dollars)}</td><td class="r ${negCls(k.remaining)}">${usd(k.remaining)}</td><td class="spent-col"><div class="pbar-wrap"><div class="pbar ${barCls(k)}"><i style="width:${pct(k).toFixed(0)}%"></i></div><small>${pct(k).toFixed(0)}%</small></div></td><td>${badge(k.status)}</td>
+  <td class="act"><button class="btn sm" data-act="addUse" data-id="${tx.id}" title="${esc(t('tx.addSpendTitle'))}">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="setTotalSpend" data-id="${tx.id}" title="${esc(t('tx.setTotalSpendTitle'))}">${esc(t('tx.setTotalSpend'))}</button><button class="btn sm" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}">📝</button><button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" title="${esc(t('proof.view'))}" style="display:none">📎</button><button class="btn sm" data-act="editTx" data-id="${tx.id}">✏️</button><button class="btn sm danger" data-act="delTx" data-id="${tx.id}">🗑</button></td></tr>`; }).join('')}
+  <tr style="font-weight:800;background:rgba(79,70,229,.06)"><td colspan="3">${esc(t('tx.totalRow'))} (${rows.length})</td><td class="r">${bdt(tot.p)}</td><td class="r">${marginVisible ? bdt(tot.m) : '•••'}</td><td></td><td class="r">${usd(tot.d)}</td><td class="r">${usd(tot.u)} ${usedPctHtml(tot.u, tot.d)}</td><td class="r">${usd(tot.d - tot.u)}</td><td class="spent-col"></td><td colspan="2"></td></tr></tbody></table>`;
 }
 /* ফোনের লেনদেন কার্ড (প্ল্যান §2.3): নাম + তারিখ, টাকার লাইন
    (প্রদত্ত → প্রাপ্ত · ব্যবহৃত · বড় বাকি), প্রোগ্রেস বার + % +
@@ -1489,7 +1494,7 @@ function txCards() {
     <div class="pc-row2">${esc(tx.page || '')}</div>
     <div class="pc-money"><div class="pc-amounts"><span>${bdt(k.paid)} → ${usd(k.dollars)}</span><span class="muted">${esc(t('tx.usedCol'))} ${usd(k.used)}</span></div><div class="pc-remaining"><small class="muted">${esc(t('tx.leftCol'))}</small><br><b class="amt ${negCls(k.remaining)}">${usd(k.remaining)}</b></div></div>
     <div class="pbar-wrap"><div class="pbar ${q.cls || 'g'}"><i style="width:${pct.toFixed(0)}%"></i></div><small>${pct.toFixed(0)}% · ${esc(t('status.' + k.status))}</small></div>
-    <div class="pc-actions"><button class="btn" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button><button class="btn" data-act="setBalance" data-id="${tx.id}">${esc(t('tx.setBalance'))}</button><button class="btn" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}">📝 ${esc(t('tx.noteBtn'))}</button></div>
+    <div class="pc-actions"><button class="btn" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button><button class="btn" data-act="setTotalSpend" data-id="${tx.id}">${esc(t('tx.setTotalSpend'))}</button><button class="btn" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}">📝 ${esc(t('tx.noteBtn'))}</button></div>
     <div class="pc-actions"><button class="btn" data-act="editTx" data-id="${tx.id}">✏️ ${esc(t('common.edit'))}</button><button class="btn danger" data-act="delTx" data-id="${tx.id}">🗑 ${esc(t('common.delete'))}</button><button class="btn" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">📎</button></div>
   </article>`;
   }).join('');
@@ -1592,23 +1597,27 @@ function addUse(id) {
     onSave: async d => { const a = +d.amt; if (!(a > 0)) { toast(t('tx.invalidSpend'), true); return false; } const oldUsed = +tx.used || 0; tx.used = oldUsed + a; db.settings.lastSpendAmt = a; await commit(t('tx.addedSpend'), [{ type: 'tx', id: tx.id }]); audit('tx.spend', custName(tx.customerId) + ': Used $' + oldUsed.toFixed(2) + ' → $' + tx.used.toFixed(2)); }
   });
 }
-/* v2.1.5: ⚖️ ব্যালান্স — বাকি ব্যালান্স সরাসরি লিখলেই অ্যাপ নিজে হিসাব
-   করে: ব্যবহৃত = প্রাপ্ত − বাকি। ইউজারকে আর মাথায় হিসাব করতে হয় না। */
-function setBalance(id) {
+/* v2.4.0: মোট খরচ — এ পর্যন্ত মোট কত খরচ হয়েছে তা সরাসরি লিখলেই
+   হয় (আগে "ব্যালান্স" নামে বাকি টাকা লিখতে হতো — বিভ্রান্তিকর
+   ছিল)। পদ্ধতি আগের setBalance-এর মতোই: tx.used-এ সরাসরি বসানো
+   + commit + audit; শুধু ইনপুট (মোট খরচ, বর্তমান মান ভরা থাকে),
+   যাচাই (0 ≤ খরচ ≤ প্রাপ্ত) আর লেবেল বদলেছে। গণিত core.js-এরই
+   (calcTx) — এখানে কোনো হিসাব নেই। */
+function setTotalSpend(id) {
   const tx = db.tx.find(x => x.id === id); if (!tx) return; const k = C.calcTx(tx);
   modal({
-    title: t('tx.setBalanceTitle'), saveLabel: t('tx.setBalanceBtn'), sheet: true,
-    body: `<p class="muted" style="margin-top:0">${esc(custName(tx.customerId))} — ${esc(t('tx.dollarsCol'))} ${usd(k.dollars)}, ${esc(t('tx.left'))} ${usd(k.remaining)}</p><div class="form"><label class="full">${esc(t('tx.setBalanceLabel'))}<input type="number" step="any" name="remaining" value="${k.remaining.toFixed(2)}" inputmode="decimal"></label></div>`,
+    title: t('tx.setTotalSpendTitle'), saveLabel: t('tx.setTotalSpendBtn'), sheet: true,
+    body: `<p class="muted" style="margin-top:0">${esc(custName(tx.customerId))} — ${esc(t('tx.dollarsCol'))} ${usd(k.dollars)}, ${esc(t('tx.usedCol'))} ${usd(k.used)}, ${esc(t('tx.left'))} ${usd(k.remaining)}</p><div class="form"><label class="full">${esc(t('tx.setTotalSpendLabel'))}<input type="number" step="any" name="used" value="${k.used.toFixed(2)}" inputmode="decimal"></label></div><p class="hint">${esc(t('tx.setTotalSpendHint'))}</p>`,
     onOpen: ov => {
-      const inp = ov.querySelector('[name=remaining]');
+      const inp = ov.querySelector('[name=used]');
       inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ov.querySelector('[data-m=save]').click(); } });
     },
     onSave: async d => {
-      const rem = +d.remaining;
-      if (!isFinite(rem) || rem < 0 || rem > k.dollars + C.EPS) { toast(t('tx.invalidBalance'), true); return false; }
-      tx.used = Math.max(0, k.dollars - rem);
-      await commit(t('tx.balanceUpdated'), [{ type: 'tx', id: tx.id }]);
-      audit('tx.balance', custName(tx.customerId) + ': $' + k.remaining.toFixed(2) + ' → $' + rem.toFixed(2));
+      const used = +d.used;
+      if (!isFinite(used) || used < 0 || used > k.dollars + C.EPS) { toast(t('tx.invalidTotalSpend'), true); return false; }
+      tx.used = Math.max(0, used);
+      await commit(t('tx.totalSpendUpdated'), [{ type: 'tx', id: tx.id }]);
+      audit('tx.totalSpend', custName(tx.customerId) + ': $' + k.used.toFixed(2) + ' → $' + used.toFixed(2));
     }
   });
 }
@@ -1852,7 +1861,9 @@ async function viewSettings(v, top) {
     : `<div class="form">
       <label>${esc(t('auth.email'))}<input type="email" id="authEmail" value="" autocomplete="off"></label>
       <label>${esc(t('auth.password'))}<input type="password" id="authPass" value="" autocomplete="off"></label>
+      <label>${esc(t('auth.confirmPassword'))}<input type="password" id="authPass2" value="" autocomplete="off"></label>
     </div>
+    <p class="hint" style="margin-top:10px">${esc(t('auth.registerHint'))}</p>
     <div class="row" style="margin-top:10px"><button class="btn pri sm" data-act="authRegister">${esc(t('auth.register'))}</button><button class="btn sm" data-act="authLogin">${esc(t('auth.login'))}</button><button class="btn sm" data-act="authForgot">${esc(t('auth.forgot'))}</button></div>
     <div class="gate-or">${esc(t('auth.or'))}</div>
     <button class="btn gate-google" data-act="authGoogle"><span style="color:#4285F4;font-weight:800">G</span> ${esc(t('auth.google'))}</button>
@@ -2231,6 +2242,7 @@ function authErrorDisplay(e) {
 // একই কম্পোজিশন + স্ট্যাটাস লাইন + টোস্ট + অডিট লগ — authGoogle ও
 // authLinkGoogle-এর catch দুটোতেই এটাই ডাকা হয়।
 let lastAuthErrorForTest = null; // শুধু টেস্ট — শেষ auth এররের আসল কোড/বার্তা
+let testRegisterImpl = null; // শুধু টেস্ট — authRegister-এ FirebaseSync.register-এর বদলে ডাকা হয়
 function showAuthError(e, line, prefix) {
   const msg = (prefix ? prefix + ' ' : '') + authErrorDisplay(e);
   if (line) line.textContent = msg;
@@ -2294,7 +2306,7 @@ const actions = {
       catch (e2) { toast(t('rep.copyFailed'), true); }
     }
   },
-  newTx: () => txForm(null), editTx: d => txForm(db.tx.find(tx => tx.id === d.id)), addUse: d => addUse(d.id), setBalance: d => setBalance(d.id), viewNote: d => viewNote(d.id),
+  newTx: () => txForm(null), editTx: d => txForm(db.tx.find(tx => tx.id === d.id)), addUse: d => addUse(d.id), setTotalSpend: d => setTotalSpend(d.id), viewNote: d => viewNote(d.id),
   toggleFilters: () => { ui.tx.filtersOpen = !ui.tx.filtersOpen; const f = $('#txFilters'); if (f) f.classList.toggle('collapsed', !ui.tx.filtersOpen); },
   toggleCustFilters: () => { ui.cust.filtersOpen = !ui.cust.filtersOpen; const f = $('#custFilters'); if (f) f.classList.toggle('collapsed', !ui.cust.filtersOpen); },
   clearCustSearch: () => { ui.cust.q = ''; render(); },
@@ -2433,9 +2445,21 @@ const actions = {
   repairSync: async () => { if (await confirmBox(esc(t('sync.repairConfirm')), t('sync.repair'))) await repairSync(); },
   authRegister: async () => {
     if (!FirebaseSync || !FirebaseSync.isConfigured()) return toast(t('auth.notConfigured'), true);
-    const { email, pass, line } = authFormValues();
+    const { email, pass, pass2, line } = authFormValues();
+    /* v2.4.0 — Register-এ পাসওয়ার্ড দুইবার মিলতে হবে; না মিললে
+       Firebase-এ যাওয়ার আগেই থামুন (ভুল পাসওয়ার্ডে অ্যাকাউন্ট
+       তৈরি হয়ে যাওয়ার ভুল আর হবে না)। */
+    if (pass !== (pass2 || '')) {
+      const msg = t('auth.errPasswordMismatch');
+      if (line) line.textContent = msg;
+      toast(msg, true);
+      const c = gateShown ? $('#gatePass2') : $('#authPass2');
+      if (c) c.focus();
+      return;
+    }
     try {
-      const u = await FirebaseSync.register(email, pass);
+      const registerFn = testRegisterImpl || FirebaseSync.register;
+      const u = await registerFn(email, pass);
       authUser = u;
       FirebaseSync.writeLocalAuthFlag(u);
       markGoogleLogin(false); // ইমেইল+পাসওয়ার্ড লগইনে Drive নেই
@@ -2443,6 +2467,17 @@ const actions = {
       toast(t('auth.registered'));
       if (gateShown) openGate(); else render();
     } catch (e) {
+      /* v2.4.0 — এই ইমেইলে আগেই রেজিস্টার করা থাকলে শুধু এরর
+         টোস্ট নয়: লগইন করতে বলুন, ইমেইল ভরা রাখুন, পাসওয়ার্ড
+         ঘরে ফোকাস নিন (ভিউ বদলানো বা পাসওয়ার্ড মোছা নয়)। */
+      if (e.code === 'auth/email-already-in-use') {
+        const msg = t('auth.errEmailInUseLogin');
+        if (line) line.textContent = msg;
+        toast(msg, true);
+        const pw = gateShown ? $('#gatePass') : $('#authPass');
+        if (pw) pw.focus();
+        return;
+      }
       const key = e.code === 'auth/validation' ? e.message : FirebaseSync.authErrorKey(e.code || '');
       const msg = t(key);
       if (line) line.textContent = msg;
@@ -2733,7 +2768,12 @@ window.__CMSDB_TEST__ = {
     const line = gateShown ? $('#gateStatus') : $('#authStatus');
     return showAuthError(e, line);
   },
-  getLastAuthError: () => lastAuthErrorForTest
+  getLastAuthError: () => lastAuthErrorForTest,
+  /* v2.4.0 — গেট UX smoke হুক (শুধু টেস্ট; প্রোডাকশন কোড কখনো
+     ডাকে না): authRegister-এ আসল Firebase register-এর বদলে এই
+     ফাংশন ডাকা হয় — আসল অ্যাকাউন্ট না বানিয়েই email-already-in-use
+     পথটি যাচাই করা যায়। null দিলে আবার আসল register ফেরে। */
+  setRegisterForTest: (fn) => { testRegisterImpl = fn || null; }
 };
 window.addEventListener('online', () => { updateSyncPill(); scheduleSync(); });
 window.addEventListener('offline', () => updateSyncPill());
