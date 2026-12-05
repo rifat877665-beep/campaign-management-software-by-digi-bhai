@@ -1,9 +1,11 @@
-/* CM Software — startup watchdog (v2.1.2)
+/* CM Software — startup watchdog (v2.1.3)
    If the app's own scripts fail to boot (dead WebView, blocked script, bad
    local-server load), the user must NEVER see a dead blank screen. This file
    runs before app.js: it collects early errors and, if the app has not
    signalled ready within 10 s, shows a Bangla diagnostics overlay with the
-   real device info and recovery steps. No dependencies, no network. */
+   real device info and recovery steps. No dependencies, no network.
+   v2.1.3: overlay also shows the app version + Android/WebView versions and
+   has a "Copy diagnostics" button so the user can paste it to support. */
 (function () {
   'use strict';
   var errors = [];
@@ -16,12 +18,34 @@
     try { errors.push('promise: ' + (e.reason && e.reason.message ? e.reason.message : String(e.reason))); } catch (_) {}
   });
 
+  function parseUA(ua) {
+    var android = (ua.match(/Android ([\d.]+)/) || [])[1] || 'unknown';
+    var chrome = (ua.match(/Chrome\/([\d.]+)/) || [])[1] || '';
+    var ver = (ua.match(/Version\/([\d.]+)/) || [])[1] || chrome;
+    return { android: android, webview: ver || 'unknown' };
+  }
+
+  function appVersion() {
+    try {
+      var el = document.getElementById('verTxt');
+      if (el && el.textContent) return el.textContent.replace('Version', '').trim();
+    } catch (_) {}
+    return 'unknown';
+  }
+
   function info() {
     var ua = '', href = '', on = true;
     try { ua = navigator.userAgent || ''; } catch (_) {}
     try { href = location.href || ''; } catch (_) {}
     try { on = navigator.onLine; } catch (_) {}
-    return { ua: ua, href: href, online: on, errors: errors.slice(-5), ms: Date.now() - startedAt };
+    var p = parseUA(ua);
+    return { ua: ua, href: href, online: on, errors: errors.slice(-5), ms: Date.now() - startedAt, version: appVersion(), android: p.android, webview: p.webview };
+  }
+
+  function diagText(d) {
+    return 'App version: ' + d.version + '\nAndroid: ' + d.android + '\nWebView: ' + d.webview +
+      '\nURL: ' + d.href + '\nOnline: ' + (d.online ? 'yes' : 'no') + '\nWaited: ' + d.ms + ' ms\nUA: ' + d.ua +
+      (d.errors.length ? '\nErrors:\n' + d.errors.join('\n') : '\nErrors: none');
   }
 
   function show() {
@@ -44,12 +68,20 @@
       '<li>তাতেও না হলে APK-টি আনইনস্টল করে আবার ইনস্টল করুন (লগইন করলে আপনার ডেটা Firebase থেকে ফিরে আসবে)।</li>' +
       '</ol>' +
       '<button id="cmsdb-retry" style="background:#006CFF;color:#fff;border:0;border-radius:10px;padding:12px 22px;font-size:15px;font-weight:700;cursor:pointer">🔄 আবার চেষ্টা করুন / Retry</button>' +
+      ' <button id="cmsdb-copy" style="background:transparent;border:1px solid #5b7bb8;color:#dbe4ff;border-radius:10px;padding:12px 22px;font-size:15px;font-weight:700;cursor:pointer">📋 তথ্য কপি করুন</button>' +
       '<h2 style="font-size:14px;margin:18px 0 6px;color:#9fb4ff">ডায়াগনস্টিক তথ্য (সাপোর্টকে পাঠালে সাহায্য হবে)</h2>' +
-      '<pre style="background:rgba(0,0,0,.35);border-radius:10px;padding:12px;font-size:11.5px;white-space:pre-wrap;word-break:break-word">URL: ' + d.href.replace(/</g, '&lt;') + '\nOnline: ' + (d.online ? 'yes' : 'no') + '\nWaited: ' + d.ms + ' ms\nUA: ' + d.ua.replace(/</g, '&lt;') + '</pre>' +
+      '<pre id="cmsdb-diagtext" style="background:rgba(0,0,0,.35);border-radius:10px;padding:12px;font-size:11.5px;white-space:pre-wrap;word-break:break-word">' + diagText(d).replace(/</g, '&lt;') + '</pre>' +
       errHtml;
     document.body.appendChild(ov);
     var btn = document.getElementById('cmsdb-retry');
     if (btn) btn.addEventListener('click', function () { location.reload(); });
+    var copyBtn = document.getElementById('cmsdb-copy');
+    if (copyBtn) copyBtn.addEventListener('click', function () {
+      var t = document.getElementById('cmsdb-diagtext').textContent;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(t).then(function () { alert('কপি হয়েছে'); }, function () { alert(t); });
+      } else { alert(t); }
+    });
   }
 
   function check() {

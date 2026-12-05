@@ -8,18 +8,20 @@ import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.WebViewListener;
 
 /**
- * CM Software — MainActivity (v2.1.2)
+ * CM Software — MainActivity (v2.1.3)
  *
- * Fallback for the "app won't open" failure (v2.1.1): if the Capacitor local
- * server page (http://localhost/) never finishes loading — dead/outdated
- * System WebView, corrupted WebView data — the user used to get a dead
- * error screen. Now, a few seconds after a load error, we load the bundled
- * diagnostics page straight from the APK assets
+ * Fallback for the "app won't open" failure: if the Capacitor page
+ * (https://localhost/) never finishes loading — dead/outdated System
+ * WebView, corrupted WebView data — the user used to get a dead screen.
+ * Now, a few seconds after a load error, we load the bundled diagnostics
+ * page straight from the APK assets
  * (file:///android_asset/public/error.html), which does NOT need the local
  * server at all. The page shows the real error info and Bangla recovery
  * steps (clear app storage, update Android System WebView, restart).
  * The delayed progress check avoids false positives from sub-resource
  * errors (a failed font/image must never nuke a healthy page).
+ * v2.1.3: pass the app version + the failing URL to error.html (?v&url)
+ * so the diagnostics page can show them.
  */
 public class MainActivity extends BridgeActivity {
 
@@ -58,7 +60,9 @@ public class MainActivity extends BridgeActivity {
                             String url = wv.getUrl();
                             if (url == null) return;
                             if (url.startsWith("http://localhost") || url.startsWith("https://localhost")) {
-                                wv.loadUrl("file:///android_asset/public/error.html");
+                                String fallback = "file:///android_asset/public/error.html?v=2.1.3&url="
+                                        + java.net.URLEncoder.encode(url, "UTF-8");
+                                wv.loadUrl(fallback);
                             }
                         } catch (Exception ignored) {
                             // Diagnostics must never crash the app.

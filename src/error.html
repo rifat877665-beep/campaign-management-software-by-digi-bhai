@@ -43,7 +43,17 @@
     if (el) { el.className = 'err'; el.textContent = errs.slice(-3).join('\n'); }
   });
   var params = new URLSearchParams(location.search);
-  var info = 'URL: ' + location.href + '\nOnline: ' + (navigator.onLine ? 'yes' : 'no') +
+  function parseUA(ua) {
+    var android = (ua.match(/Android ([\d.]+)/) || [])[1] || 'unknown';
+    var chrome = (ua.match(/Chrome\/([\d.]+)/) || [])[1] || '';
+    var ver = (ua.match(/Version\/([\d.]+)/) || [])[1] || chrome;
+    return { android: android, webview: ver || 'unknown' };
+  }
+  var p = parseUA(navigator.userAgent || '');
+  var info = 'App version: ' + (params.get('v') || 'unknown') +
+    '\nAndroid: ' + p.android + '\nWebView: ' + p.webview +
+    '\nFailed URL: ' + (params.get('url') || location.href) +
+    '\nURL: ' + location.href + '\nOnline: ' + (navigator.onLine ? 'yes' : 'no') +
     '\nTime: ' + new Date().toISOString() +
     '\nUA: ' + (navigator.userAgent || '') +
     (params.get('code') ? '\nError code: ' + params.get('code') : '') +

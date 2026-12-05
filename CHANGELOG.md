@@ -4,7 +4,88 @@
 
 ---
 
-## v2.1.2 — বর্তমান সংস্করণ (5 Dec 2026)
+## v2.1.3 — বর্তমান সংস্করণ (5 Dec 2026)
+
+**আগের সংস্করণ:** v2.1.2। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **নাম:** CM Software (আগের মতোই)।
+
+### আসল কারণ (Root cause) — কেন v2.1.1 / v2.1.2 APK খুলত না
+
+v2.1.1 ও v2.1.2-এর APK হাতে `aapt2` দিয়ে বানানো হয়েছিল (Gradle
+চলছিল না বলে) — পুরনো Gradle-বিল্ডের dex-এর সঙ্গে নতুন করে কম্পাইল করা
+রিসোর্স জোড়া দেওয়া হয়েছিল। তাতে **রিসোর্স আইডি মিলছিল না**: dex-এ
+`id/webview = 0x7F0800BF` লেখা, কিন্তু নতুন `resources.arsc`-তে
+`0x7F0800BF` হলো অন্য রিসোর্স (`wrap_content`); `layout/no_webview`
+dex-এ `0x7F0B0022`, arsc-তে `0x7F0B0020`; `string/no_webview_text`
+dex-এ `0x7F0D0025`, arsc-তে `0x7F0D001E`। ফলে Capacitor-এর Bridge
+`findViewById(R.id.webview)`-এ কোনো ভিউ পেত না (null) → চালুর আগেই
+ক্র্যাশ। v2.1.0-এর Gradle-বিল্ড APK-তে dex ও arsc হুবহু মিলত — সেটাই
+ফোনে চলত। একই হাতে-বানানো APK-তে আরও দুটি ত্রুটি ছিল: ম্যানিফেস্টে
+Gradle-এর মার্জ করা এন্ট্রি ছিল না (`InitializationProvider`,
+`appComponentFactory`, ProfileInstallReceiver), আর সোর্সে
+`usesCleartextTraffic` থাকলেও প্যাকেজ করা ম্যানিফেস্টে তা ছিল না —
+তাই v2.1.2-এর http স্কিম বদল কখনো কাজই করেনি।
+
+### v2.1.3-এ যা ঠিক করা হয়েছে
+
+- **APK সঠিক পদ্ধতিতে আবার বানানো হয়েছে** — Gradle-এর নিজের
+  ইন্টারমিডিয়েট ব্যবহার করে: Dec 4-এর Gradle বিল্ডের `stableIds.txt`
+  (রিসোর্স আইডি হুবহু আগের মতোই থাকে), মার্জ করা ম্যানিফেস্ট
+  (সব মার্জ এন্ট্রিসহ), মার্জ করা রিসোর্স, আর MainActivity
+  `javac` + `d8` দিয়ে নতুন করে কম্পাইল। যাচাই: dex-এর ২৪০২টি রিসোর্স
+  রেফারেন্সের একটিও মিলছে না — এমন নেই (০ mismatch); নতুন
+  `resources.arsc` v2.1.0-এর সঙ্গে হুবহু এক (১৩৩৮টি রিসোর্স, ০ পার্থক্য)।
+- **সার্ভার স্কিম আবার `https`-এ ফেরানো হয়েছে** — `http` + cleartext
+  বদল বাতিল (সেটি আসল কারণ ছিল না, আর কাজও করেনি)।
+- **সাইনিং একই keystore** (`~/workspace/.build-tools/debug.keystore`,
+  সার্টিফিকেট SHA-256 `a007c3e0…c9d0`) — **v2.1.2-এর উপরে সরাসরি
+  ইনস্টল হবে, আনইনস্টল করতে হবে না**। ডেটা Firebase লগইনেই ফিরে আসবে।
+- **ডায়াগনস্টিক পাতা আরও ভালো** — `error.html` এখন দেখায় অ্যাপের
+  সংস্করণ, Android ও WebView সংস্করণ, ব্যর্থ URL, আসল ভুলের বার্তা,
+  আর "কপি করুন" বোতাম; `boot-diag.js` ওয়াচডগেও সংস্করণ + "Copy
+  diagnostics" বোতাম আছে। MainActivity-র ফলব্যাক এখন
+  `error.html?v=2.1.3&url=<ব্যর্থ URL>` খোলে।
+
+### বদলানো হয়েছে (Changed)
+
+- `capacitor.config.json` — `server` আবার
+  `{"androidScheme":"https","errorPath":"error.html"}` (cleartext নেই)।
+- `android/app/src/main/AndroidManifest.xml` —
+  `android:usesCleartextTraffic="true"` সরানো হয়েছে।
+- `android/.../MainActivity.java` — ফলব্যাকে সংস্করণ + ব্যর্থ URL পাঠানো হয়।
+- `src/error.html`, `src/boot-diag.js` — ডায়াগনস্টিকে সংস্করণ,
+  Android/WebView সংস্করণ, ব্যর্থ URL, আসল ভুল, কপি বোতাম।
+- সংস্করণ 2.1.3 সর্বত্র (package.json, Android versionCode 6 /
+  versionName 2.1.3, `src/app.js` About কার্ড, `src/index.html`,
+  `installer/installer.nsi`)।
+- **বিল্ড নোট (ভবিষ্যতের জন্য):** এই VM-এ Gradle-এর daemon সকেট
+  স্যান্ডবক্সে আটকে যায় (Java → loopback TCP বন্ধ), আর Gradle wrapper
+  ও sdkmanager-এর ডাউনলোড প্রক্সিতে ব্যর্থ হয় — তাই Gradle দিয়ে APK
+  বানানো যায়নি। APK বানানো হয়েছে Android build-tools দিয়ে
+  (`aapt2 link` + `javac` + `d8` + `zipalign` + `apksigner`), Gradle
+  বিল্ডের নিজের ইন্টারমিডিয়েট (stable-ids, মার্জ ম্যানিফেস্ট, মার্জ
+  রিসোর্স, কম্পাইল করা ক্লাস) ব্যবহার করে। **আর কখনো পুরনো dex-এর
+  সঙ্গে নতুন রিসোর্স aapt2 দিয়ে জোড়া দেওয়া যাবে না — সেটাই এই
+  বাগের কারণ।** Gradle চললে Gradle-ই ব্যবহার করতে হবে; না চললে এই
+  পদ্ধতিই ফলব্যাক। Emulator-ও এই VM-এ চলে না (KVM নেই, CPU-তে VT-x
+  নেই, ফ্রি RAM ~২৫৭ MB, সিস্টেম ইমেজ ডাউনলোড হয় না) — ফোনে চালিয়ে
+  যাচাই করতে হবে।
+
+### যাচাই (Verification)
+
+- `npm test` ৪/৪ পাস (core, i18n ৩৪০ key, sync, firebase-auth)।
+- `aapt2 dump badging` — package `com.digibhai.campaignmanager`,
+  versionCode 6, versionName 2.1.3, sdkVersion 29, targetSdk 34,
+  label "CM Software"।
+- ম্যানিফেস্টে `InitializationProvider` + `appComponentFactory` আছে;
+  `usesCleartextTraffic` নেই।
+- R-ID যাচাই — dex বনাম নতুন arsc: ২৪০২টি রেফারেন্স মিলেছে, ০ mismatch;
+  arsc v2.1.0-এর সঙ্গে হুবহু এক।
+- `apksigner verify` পাস; সার্টিফিকেট SHA-256 v2.1.2-এর সঙ্গে মিলেছে
+  (`a007c3e0…c9d0`)।
+- লাইভ যাচাই হয়নি: ফোনে APK খুলে দেখা + PC-তে Register ও ফোনে Login
+  করে সিঙ্ক যাচাই — ব্যবহারকারীকে করতে হবে।
+
+## v2.1.2 — (5 Dec 2026)
 
 **আগের সংস্করণ:** v2.1.1। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **নতুন ডিসপ্লে নাম:** CM Software (আগে পুরো নাম দেখাত)।
 
