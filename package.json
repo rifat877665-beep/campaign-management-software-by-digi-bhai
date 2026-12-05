@@ -56,6 +56,7 @@
     }
   },
   "dependencies": {
+    "@codetrix-studio/capacitor-google-auth": "^3.4.0-rc.4",
     "xlsx": "^0.18.5"
   },
   "description": "Campaign Management Software by Digi Bhai — campaign & ad fund management, Windows (Electron) + Android (Capacitor), offline-first with cloud sync, English + Bangla",
