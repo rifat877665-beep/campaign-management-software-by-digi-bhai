@@ -45,7 +45,7 @@ const Core = require('./src/core.js');
 
 const APP_NAME = 'Campaign Management Software by Digi Bhai';
 const SERVER_NAME = 'cm-software-mcp';
-const SERVER_VERSION = '2.2.2';
+const SERVER_VERSION = '2.3.0';
 const PROTOCOL_VERSION = '2024-11-05';
 const SECRET_KEY_RE = /apiKey|api_key|authToken|idToken|refreshToken|accessToken|password|passwd|secret|privateKey|firebase|firestore|metaSecret/i;
 const WRITE_TIMEOUT_MS = 10000;

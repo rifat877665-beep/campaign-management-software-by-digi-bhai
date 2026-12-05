@@ -42,6 +42,12 @@ let marginVisible = false, lastView = 'dashboard';
 let syncAdapter = null, syncing = false, lastSyncError = null;
 let syncKind = null, lastSave = null;
 let authUser = null;
+/* v2.3.0 (Google লগইন ঠিক করা) — ধরে রাখা Google credential:
+   Google চাপার পর account-exists এরর এলে Firebase-এর এররের .credential
+   এখানে (শুধু মেমরিতে — কখনো ডিস্কে/localStorage-এ নয়) রাখা হয়; ব্যবহারকারী
+   ইমেইল+পাসওয়ার্ডে লগইন করলেই tryLinkPendingGoogle() সেটা দিয়ে Google-কে
+   একই uid-এর সঙ্গে লিঙ্ক করে দেয়। */
+let pendingGoogleCredential = null, pendingGoogleEmail = '';
 /* v2.2.0 Phase C — লগইন গেট + ডিভাইস:
    gateShown: true থাকলে মূল ইন্টারফেস লুকানো (body.gated) আর গেট দেখায়।
    hadFirebaseUser: Firebase সেশন ছিল কি না — onAuthChanged-এ null এলে
@@ -1488,7 +1494,7 @@ async function viewSettings(v, top) {
   v.innerHTML = `<div class="set-stack">
   <section class="card span2"><h3>${esc(t('set.aboutTitle'))}</h3>
     <div class="about-logo"><img src="assets/cas/CAS-Primary-Horizontal-1200x617.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
-    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))} · ${esc(t('app.version'))} 2.2.2</p>
+    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))} · ${esc(t('app.version'))} 2.3.0</p>
     <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
     <details><summary>${esc(t('set.aboutMore'))}</summary><p class="muted" style="line-height:1.8">${esc(t('set.dataDesc'))}<br><span class="data-path-line" style="font-size:12.5px;word-break:break-all">${esc(t('set.dataPath'))} ${esc(meta.dataPath || '')}</span><span class="phone-only">${esc(t('set.dataLocalOnly'))}</span></p></details>
   </section>
@@ -1499,7 +1505,8 @@ async function viewSettings(v, top) {
   <section class="card"><h3>${esc(t('auth.title'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('auth.desc'))}</p>
     ${authUser ? `<div class="list"><div class="it"><span>${esc(t('auth.loggedInAs'))}</span><b>${esc(authUser.email)}</b></div></div>
-    <div class="row" style="margin-top:10px"><button class="btn danger sm" data-act="authLogout">${esc(t('auth.logout'))}</button></div>`
+    <div class="row" style="margin-top:10px"><button class="btn danger sm" data-act="authLogout">${esc(t('auth.logout'))}</button></div>
+    ${!wasGoogleLogin() ? `<p class="hint" style="margin-top:10px">${esc(t('auth.linkGoogleDesc'))}</p><div class="row" style="margin-top:10px"><button class="btn sm" data-act="authLinkGoogle">${esc(t('auth.linkGoogle'))}</button></div><p class="hint" style="margin-top:10px">${esc(t('auth.googleTestUserHint'))}</p>` : ''}`
     : `<div class="form">
       <label>${esc(t('auth.email'))}<input type="email" id="authEmail" value="" autocomplete="off"></label>
       <label>${esc(t('auth.password'))}<input type="password" id="authPass" value="" autocomplete="off"></label>
@@ -1580,7 +1587,7 @@ async function viewSettings(v, top) {
   <section class="card" id="updaterSection"><h3>${esc(t('upd.title'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('upd.desc'))}</p>
     <div class="list">
-      <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.2.2')}</b></div>
+      <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.3.0')}</b></div>
     </div>
     <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
     <div class="row" style="margin-top:12px"><button class="btn pri sm" data-act="updCheck">${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.downloadedPath && isElectron() ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>
@@ -1815,6 +1822,29 @@ function showReceipt(txId) {
 }
 
 /* ---------- অ্যাকশন হ্যান্ডলার ---------- */
+
+/* v2.3.0 (Google লগইন ঠিক করা): ধরে রাখা Google credential দিয়ে লিঙ্ক।
+   শুধু তখনই চলে যখন pendingGoogleCredential আছে (Google চাপার পর
+   account-exists এরর এসেছিল) আর ব্যবহারকারী এইমাত্র ইমেইল+পাসওয়ার্ডে
+   লগইন করেছে। সফল হলে Drive টোকেনও মেমরিতে আসে (markGoogleLogin) —
+   পরেরবার Google দিয়েই সাইন-ইন করা যাবে, একই uid, একই ডাটা। */
+async function tryLinkPendingGoogle() {
+  if (!pendingGoogleCredential || !FirebaseSync || !FirebaseSync.linkGoogleWithPendingCredential) return false;
+  const cred = pendingGoogleCredential;
+  pendingGoogleCredential = null; pendingGoogleEmail = '';
+  try {
+    const u = await FirebaseSync.linkGoogleWithPendingCredential(cred);
+    if (u) authUser = u;
+    markGoogleLogin(true);
+    toast(t('auth.linked'));
+    return true;
+  } catch (e) {
+    const key = FirebaseSync.authErrorKey(e.code || '');
+    toast(t('auth.linkFailed') + ' ' + t(key), true);
+    return false;
+  }
+}
+
 const actions = {
   goTx: () => { view = 'tx'; render(); },
   toggleMargin: () => { marginVisible = !marginVisible; render(); },
@@ -2009,6 +2039,7 @@ const actions = {
       markGoogleLogin(false); // ইমেইল+পাসওয়ার্ড লগইনে Drive নেই
       if (line) line.textContent = t('auth.loggedIn');
       toast(t('auth.loggedIn'));
+      await tryLinkPendingGoogle(); // v2.3.0: Google চাপার পর account-exists হলে এখানেই লিঙ্ক হয়
       if (gateShown) openGate(); else render();
     } catch (e) {
       const key = e.code === 'auth/validation' ? e.message : FirebaseSync.authErrorKey(e.code || '');
@@ -2032,8 +2063,40 @@ const actions = {
       toast(t('auth.loggedIn'));
       if (gateShown) openGate(); else render();
     } catch (e) {
+      if (e.code === 'auth/account-exists-with-different-credential') {
+        // v2.3.0: credential ধরে রাখা হলো — ইমেইল+পাসওয়ার্ডে লগইন করলেই
+        // tryLinkPendingGoogle() Google-কে একই অ্যাকাউন্টে লিঙ্ক করবে।
+        pendingGoogleCredential = e.credential || null;
+        pendingGoogleEmail = e.email || '';
+        const em = $('#gateEmail') || $('#authEmail');
+        if (em && e.email) em.value = e.email;
+        const msg = t('auth.linkAfterLogin');
+        if (line) line.textContent = msg;
+        toast(msg, true);
+        return;
+      }
       const key = FirebaseSync.authErrorKey(e.code || '');
       const msg = t(key);
+      if (line) line.textContent = msg;
+      toast(msg, true);
+    }
+  },
+  /* v2.3.0 (Google লগইন ঠিক করা): লগইন করা অ্যাকাউন্টের সঙ্গে Google লিঙ্ক
+     করুন — Settings → অ্যাকাউন্ট থেকে। একই uid থাকে, ডাটা একই থাকে। */
+  authLinkGoogle: async () => {
+    if (!FirebaseSync || !FirebaseSync.isConfigured()) return toast(t('auth.notConfigured'), true);
+    if (!authUser) return toast(t('auth.errNotLoggedIn'), true);
+    const line = $('#authStatus');
+    try {
+      const u = await FirebaseSync.linkWithGoogle();
+      if (u && u.pendingRedirect) { toast(t('auth.googleRedirecting')); return; }
+      markGoogleLogin(true);
+      if (line) line.textContent = t('auth.linked');
+      toast(t('auth.linked'));
+      render();
+    } catch (e) {
+      const key = FirebaseSync.authErrorKey(e.code || '');
+      const msg = t('auth.linkFailed') + ' ' + t(key);
       if (line) line.textContent = msg;
       toast(msg, true);
     }
@@ -2227,7 +2290,10 @@ window.addEventListener('offline', () => updateSyncPill());
     let fbUser = null, sdkFailed = false;
     try {
       const ru = await FirebaseSync.handleGoogleRedirectResult();
-      if (ru) { fbUser = ru; markGoogleLogin(true); /* redirect-এ Google দিয়েই ফেরা হয়েছে */ }
+      if (ru && ru.error) { // redirect-এ account-exists — credential ধরে রাখা হলো, ইমেইল+পাসওয়ার্ডে লগইন করলে লিঙ্ক হবে
+        pendingGoogleCredential = ru.error.credential || null;
+        pendingGoogleEmail = ru.error.email || '';
+      } else if (ru) { fbUser = ru; markGoogleLogin(true); /* redirect-এ Google দিয়েই ফেরা হয়েছে */ }
     } catch (e) { /* redirect নেই / SDK লোড হয়নি — নিচে waitForAuthUser দেখবে */ }
     if (!fbUser) {
       try {

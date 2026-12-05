@@ -475,8 +475,28 @@ function createWindow() {
   Menu.setApplicationMenu(null);
   win.loadFile(path.join(__dirname, 'src', 'index.html'));
   win.once('ready-to-show', () => win.show());
-  // বাইরের কোনো লিংক অ্যাপের ভেতরে খুলবে না
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // বাইরের কোনো লিংক অ্যাপের ভেতরে খুলবে না — ব্যতিক্রম শুধু Firebase
+  // Google সাইন-ইনের পপ-আপ (v2.3.0 Google লগইন ঠিক করা): signInWithPopup
+  // window.open দিয়ে auth handler খোলে; আগের deny-all-এ সেই উইন্ডোই
+  // খুলত না বলে Google বোতাম চাপলেই এরর আসত। শুধু
+  // https://*.firebaseapp.com/__/auth/handler খুলতে দেওয়া হয় — অন্য
+  // কোনো সাইটের পপ-আপ আগের মতোই বন্ধ। পপ-আপ উইন্ডোতে Node/preload
+  // নেই (Google-এর পেজে অ্যাপের ব্রিজ যাবে না), শুধু ওয়েব কনটেন্ট।
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      const u = new URL(url);
+      if (u.protocol === 'https:' && u.hostname.endsWith('.firebaseapp.com') && u.pathname.startsWith('/__/auth/handler')) {
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            width: 500, height: 640, autoHideMenuBar: true, show: true,
+            webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: false, spellcheck: false }
+          }
+        };
+      }
+    } catch (e) { /* ভুল URL — নিচে deny */ }
+    return { action: 'deny' };
+  });
   win.webContents.on('will-navigate', e => e.preventDefault());
 }
 

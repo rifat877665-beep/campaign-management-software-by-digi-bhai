@@ -1,9 +1,11 @@
 'use strict';
 /* Campaign Management Software by Digi Bhai — v2.2.0 Phase C tests
+   (+ v2.3.0 Google-linking fix)
    Login gate (pure decision + local flag), device records (write/list/
    get/remove, throttle, removed-detection, sorting) and Google login
-   (popup/redirect paths, error mapping). No real network: a mocked
-   Firebase SDK (Auth + Firestore devices collection, in-memory).
+   (popup/redirect paths, error mapping, credential linking).
+   No real network: a mocked Firebase SDK (Auth + Firestore devices
+   collection, in-memory).
    Also verifies the Firestore-rules claim: the rule in SYNC-SETUP.md is
    match /users/{userId}/{document=**} — a recursive wildcard, so
    users/{uid}/meta/devices/{deviceId} needs NO rules change. */
@@ -44,9 +46,15 @@ function makeMockFirebase(opts) {
   let popupCalls = 0;
   function notify(user) { listeners.forEach(cb => { try { cb(user); } catch (e) {} }); }
 
+  const providers = []; // every GoogleAuthProvider instance, to check scopes
+  class MockGoogleProvider {
+    constructor() { this.scopes = []; providers.push(this); }
+    addScope(scope) { this.scopes.push(scope); }
+  }
+  MockGoogleProvider.credentialFromResult = () => ({ accessToken: 'mock-google-token' });
   const authMod = {
     getAuth: () => auth,
-    GoogleAuthProvider: class GoogleAuthProvider {},
+    GoogleAuthProvider: MockGoogleProvider,
     onAuthStateChanged: (a, cb) => {
       listeners.push(cb);
       if (!opts.neverFireAuth) cb(a.currentUser);
@@ -73,7 +81,7 @@ function makeMockFirebase(opts) {
       popupCalls++;
       if (!(provider instanceof authMod.GoogleAuthProvider)) throw new Error('not a Google provider');
       if (opts.googleNotEnabled) { const e = new Error('not enabled'); e.code = 'auth/operation-not-supported'; throw e; }
-      if (opts.googleConflictEmail) { const e = new Error('exists'); e.code = 'auth/account-exists-with-different-credential'; throw e; }
+      if (opts.googleConflictEmail) { const e = new Error('exists'); e.code = 'auth/account-exists-with-different-credential'; e.email = opts.googleConflictEmail; e.credential = { providerId: 'google.com', token: 'pending-google-token' }; throw e; }
       if (opts.googlePopupBlocked) { const e = new Error('blocked'); e.code = 'auth/popup-blocked'; throw e; }
       const user = { uid: 'uid-google-1', email: opts.googleEmail || 'google-user@example.com' };
       a.currentUser = user;
@@ -87,9 +95,31 @@ function makeMockFirebase(opts) {
       pendingRedirectUser = { uid: 'uid-google-1', email: opts.googleEmail || 'google-user@example.com' };
     },
     getRedirectResult: async () => {
+      if (opts.redirectConflict) { const e = new Error('exists'); e.code = 'auth/account-exists-with-different-credential'; e.email = opts.redirectConflict; e.credential = { providerId: 'google.com', token: 'pending-google-token' }; throw e; }
       const u = pendingRedirectUser;
       pendingRedirectUser = null;
       return u ? { user: u } : null;
+    },
+    linkWithPopup: async (user, provider) => {
+      if (!user) { const e = new Error('no user'); e.code = 'auth/not-logged-in'; throw e; }
+      if (!(provider instanceof authMod.GoogleAuthProvider)) throw new Error('not a Google provider');
+      if (opts.linkAlreadyLinked) { const e = new Error('already linked'); e.code = 'auth/provider-already-linked'; throw e; }
+      if (opts.linkCredentialInUse) { const e = new Error('in use'); e.code = 'auth/credential-already-in-use'; throw e; }
+      return { user };
+    },
+    linkWithRedirect: async (user, provider) => {
+      if (!user) { const e = new Error('no user'); e.code = 'auth/not-logged-in'; throw e; }
+      if (!(provider instanceof authMod.GoogleAuthProvider)) throw new Error('not a Google provider');
+      pendingRedirectUser = user;
+    },
+    linkWithCredential: async (user, cred) => {
+      if (!user) { const e = new Error('no user'); e.code = 'auth/not-logged-in'; throw e; }
+      if (!cred) { const e = new Error('no credential'); e.code = 'auth/no-pending-credential'; throw e; }
+      return { user };
+    },
+    fetchSignInMethodsForEmail: async (a, email) => {
+      if (opts.googleOnlyEmails && opts.googleOnlyEmails.includes(email)) return ['google.com'];
+      return users.has(email) ? ['password'] : [];
     }
   };
   const appMod = { initializeApp: () => ({}) };
@@ -128,7 +158,7 @@ function makeMockFirebase(opts) {
   };
   return {
     modules: { appMod, authMod, fsMod },
-    users, auth, devicesStore,
+    users, auth, devicesStore, providers,
     get redirectCalls() { return redirectCalls; },
     get popupCalls() { return popupCalls; }
   };
@@ -262,7 +292,7 @@ function makeMockFirebase(opts) {
 
   // --- Google login: graceful failures ----------------------------------------
   FB = freshFirebase();
-  const mockConflict = makeMockFirebase({ googleConflictEmail: true });
+  const mockConflict = makeMockFirebase({ googleConflictEmail: 'taken@example.com' });
   await FB.register('taken@example.com', 'secret1', mockConflict.modules);
   await assert.rejects(FB.loginWithGoogle(mockConflict.modules, { method: 'popup' }),
     e => e.code === 'auth/account-exists-with-different-credential');
@@ -277,6 +307,105 @@ function makeMockFirebase(opts) {
   const mockBlocked = makeMockFirebase({ googlePopupBlocked: true });
   await assert.rejects(FB.loginWithGoogle(mockBlocked.modules, { method: 'popup' }),
     e => e.code === 'auth/popup-blocked');
+
+  // --- Google login: new error mapping (v2.3.0 linking fix) ------------------
+  FB = freshFirebase();
+  assert.strictEqual(FB.authErrorKey('auth/operation-not-allowed'), 'auth.errGoogleNotEnabled');
+  assert.strictEqual(FB.authErrorKey('auth/credential-already-in-use'), 'auth.errCredentialInUse');
+  assert.strictEqual(FB.authErrorKey('auth/provider-already-linked'), 'auth.errAlreadyLinked');
+  assert.strictEqual(FB.authErrorKey('auth/requires-recent-login'), 'auth.errRecentLogin');
+  assert.strictEqual(FB.authErrorKey('auth/unauthorized-domain'), 'auth.errUnauthorizedDomain');
+  assert.strictEqual(FB.authErrorKey('auth/not-logged-in'), 'auth.errNotLoggedIn');
+  assert.strictEqual(FB.authErrorKey('auth/no-pending-credential'), 'auth.errLinkNoPending');
+
+  // --- Google login: Drive scopes are requested on the provider --------------
+  FB = freshFirebase();
+  const mockScopes = makeMockFirebase();
+  await FB.loginWithGoogle(mockScopes.modules, { method: 'popup' });
+  const scopes = mockScopes.providers[mockScopes.providers.length - 1].scopes;
+  assert.ok(scopes.includes('https://www.googleapis.com/auth/drive.appdata'), 'drive.appdata scope requested, got ' + scopes);
+  assert.ok(scopes.includes('https://www.googleapis.com/auth/drive.file'), 'drive.file scope requested, got ' + scopes);
+  assert.strictEqual(FB.getGoogleAccessToken(), 'mock-google-token');
+
+  // --- Google linking: linkWithGoogle (signed in, popup) ---------------------
+  FB = freshFirebase();
+  const mockLink = makeMockFirebase();
+  const uPw2 = await FB.register('linkme@example.com', 'secret1', mockLink.modules);
+  assert.strictEqual(FB.getGoogleAccessToken(), null, 'email/password login has no Google token');
+  const linked = await FB.linkWithGoogle(mockLink.modules, { method: 'popup' });
+  assert.strictEqual(linked.uid, uPw2.uid, 'linking keeps the SAME uid — no new account, same data');
+  assert.strictEqual(linked.email, 'linkme@example.com');
+  assert.strictEqual(FB.getGoogleAccessToken(), 'mock-google-token', 'linking captures the Drive token');
+  assert.strictEqual(FB.getCurrentUser().uid, uPw2.uid);
+  // Linking when NOT signed in fails cleanly.
+  FB = freshFirebase();
+  const mockLinkOut = makeMockFirebase();
+  await assert.rejects(FB.linkWithGoogle(mockLinkOut.modules, { method: 'popup' }),
+    e => e.code === 'auth/not-logged-in');
+  // Already-linked provider is a clear, mapped error (no data change).
+  FB = freshFirebase();
+  const mockLinked = makeMockFirebase({ linkAlreadyLinked: true });
+  await FB.register('linked@example.com', 'secret1', mockLinked.modules);
+  await assert.rejects(FB.linkWithGoogle(mockLinked.modules, { method: 'popup' }),
+    e => e.code === 'auth/provider-already-linked');
+  // Google account already used by another login.
+  FB = freshFirebase();
+  const mockInUse = makeMockFirebase({ linkCredentialInUse: true });
+  await FB.register('inuse@example.com', 'secret1', mockInUse.modules);
+  await assert.rejects(FB.linkWithGoogle(mockInUse.modules, { method: 'popup' }),
+    e => e.code === 'auth/credential-already-in-use');
+  // Link via redirect (Capacitor path) returns pendingRedirect.
+  FB = freshFirebase();
+  const mockLinkR = makeMockFirebase();
+  await FB.register('linkr@example.com', 'secret1', mockLinkR.modules);
+  const linkRed = await FB.linkWithGoogle(mockLinkR.modules, { method: 'redirect' });
+  assert.deepStrictEqual(linkRed, { pendingRedirect: true });
+  const linkBack = await FB.handleGoogleRedirectResult(mockLinkR.modules);
+  assert.strictEqual(linkBack.email, 'linkr@example.com');
+
+  // --- Google linking: pending credential after account-exists ---------------
+  FB = freshFirebase();
+  const mockPend = makeMockFirebase({ googleConflictEmail: 'taken@example.com' });
+  await FB.register('taken@example.com', 'secret1', mockPend.modules);
+  await FB.logout(mockPend.modules);
+  // The Google attempt fails AND hands back the email + pending credential.
+  let pendErr = null;
+  try { await FB.loginWithGoogle(mockPend.modules, { method: 'popup' }); } catch (e) { pendErr = e; }
+  assert.ok(pendErr, 'account-exists must throw');
+  assert.strictEqual(pendErr.code, 'auth/account-exists-with-different-credential');
+  assert.strictEqual(pendErr.email, 'taken@example.com');
+  assert.deepStrictEqual(pendErr.credential, { providerId: 'google.com', token: 'pending-google-token' });
+  // Log in with email/password, then link with the kept credential.
+  const uTaken = await FB.login('taken@example.com', 'secret1', mockPend.modules);
+  const linkedPend = await FB.linkGoogleWithPendingCredential(pendErr.credential, mockPend.modules);
+  assert.strictEqual(linkedPend.uid, uTaken.uid, 'pending-credential link keeps the same uid');
+  assert.strictEqual(FB.getGoogleAccessToken(), 'mock-google-token');
+  // No pending credential / not logged in: clear errors, no crash.
+  FB = freshFirebase();
+  const mockPend2 = makeMockFirebase();
+  await FB.register('pend2@example.com', 'secret1', mockPend2.modules);
+  await assert.rejects(FB.linkGoogleWithPendingCredential(null, mockPend2.modules),
+    e => e.code === 'auth/no-pending-credential');
+  await FB.logout(mockPend2.modules);
+  await assert.rejects(FB.linkGoogleWithPendingCredential({ providerId: 'google.com' }, mockPend2.modules),
+    e => e.code === 'auth/not-logged-in');
+
+  // --- fetchSignInMethods (guidance only, never throws) ----------------------
+  FB = freshFirebase();
+  const mockMethods = makeMockFirebase({ googleOnlyEmails: ['gonly@example.com'] });
+  await FB.register('pwuser@example.com', 'secret1', mockMethods.modules);
+  assert.deepStrictEqual(await FB.fetchSignInMethods('pwuser@example.com', mockMethods.modules), ['password']);
+  assert.deepStrictEqual(await FB.fetchSignInMethods('gonly@example.com', mockMethods.modules), ['google.com']);
+  assert.deepStrictEqual(await FB.fetchSignInMethods('nobody@example.com', mockMethods.modules), []);
+  assert.deepStrictEqual(await FB.fetchSignInMethods('', mockMethods.modules), []);
+
+  // --- Redirect account-exists surfaces as { error } for the app -------------
+  FB = freshFirebase();
+  const mockRedConflict = makeMockFirebase({ redirectConflict: 'taken@example.com' });
+  const redErr = await FB.handleGoogleRedirectResult(mockRedConflict.modules);
+  assert.strictEqual(redErr.error.code, 'auth/account-exists-with-different-credential');
+  assert.strictEqual(redErr.error.email, 'taken@example.com');
+  assert.deepStrictEqual(redErr.error.credential, { providerId: 'google.com', token: 'pending-google-token' });
 
   // --- device adapter: register / list / get / remove -------------------------
   FB = freshFirebase();
@@ -331,5 +460,5 @@ function makeMockFirebase(opts) {
   assert.ok(setupMd.includes('meta/devices'),
     'SYNC-SETUP.md must document that meta/devices is covered by that rule');
 
-  console.log('auth-gate tests: OK (gate, devices, Google login)');
+  console.log('auth-gate tests: OK (gate, devices, Google login + linking)');
 })().catch(e => { console.error('auth-gate tests FAILED:', e); process.exit(1); });

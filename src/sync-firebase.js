@@ -56,11 +56,19 @@
       case 'auth/too-many-requests': return 'auth.errTooMany';
       case 'auth/network-request-failed': return 'auth.errNetwork';
       // v2.2.0 Phase C — Google লগইন।
-      case 'auth/operation-not-supported': return 'auth.errGoogleNotEnabled';
+      case 'auth/operation-not-supported':
+      case 'auth/operation-not-allowed': return 'auth.errGoogleNotEnabled';
       case 'auth/account-exists-with-different-credential': return 'auth.errAccountExistsDifferent';
       case 'auth/popup-blocked': return 'auth.errPopupBlocked';
       case 'auth/popup-closed-by-user':
       case 'auth/cancelled-popup-request': return 'auth.errPopupClosed';
+      // v2.3.0 (Google লগইন ঠিক করা) — লিঙ্কিং ও ডোমেইন এরর।
+      case 'auth/credential-already-in-use': return 'auth.errCredentialInUse';
+      case 'auth/provider-already-linked': return 'auth.errAlreadyLinked';
+      case 'auth/requires-recent-login': return 'auth.errRecentLogin';
+      case 'auth/unauthorized-domain': return 'auth.errUnauthorizedDomain';
+      case 'auth/not-logged-in': return 'auth.errNotLoggedIn';
+      case 'auth/no-pending-credential': return 'auth.errLinkNoPending';
       default: return 'auth.errUnknown';
     }
   }
@@ -389,6 +397,20 @@
        auth/account-exists-with-different-credential দেয় — তখন নতুন
        অ্যাকাউন্ট বানানো হয় না; app.js বাংলায় বলে ইমেইল+পাসওয়ার্ডে
        লগইন করতে (authErrorKey ম্যাপিং দেখুন)।
+    - v2.3.0 (Google লগইন ঠিক করা) — দুটো আসল বাগ ছিল:
+      (১) main.js সব পপ-আপ বন্ধ করে দিত (setWindowOpenHandler deny),
+      তাই signInWithPopup-এর Google উইন্ডোই খুলত না — এখন শুধু
+      Firebase-এর auth handler (https://*.firebaseapp.com/__/auth/handler)
+      পপ-আপ হিসেবে খুলতে দেওয়া হয়, বাকি সব আগের মতো বন্ধ।
+      (২) account-exists এররে শুধু বার্তা দেখানো হতো, লিঙ্ক করা যেত
+      না — এখন linkWithGoogle (লগইন করা থাকলে) ও
+      linkGoogleWithPendingCredential (Google চাপার পর ইমেইল+পাসওয়ার্ডে
+      লগইন করলে, ধরে রাখা credential দিয়ে) Google-কে একই uid-এর
+      সঙ্গে লিঙ্ক করে — লিঙ্কের পর Google সাইন-ইন একই অ্যাকাউন্টেই
+      ফেরে, ডাটা একই থাকে। লিঙ্ক না হওয়া পর্যন্ত কোনো ডাটা বদলায় না।
+    - OAuth consent screen Testing মোডে থাকলে শুধু Test users-রাই
+      Google দিয়ে সাইন-ইন করতে পারে — SYNC-SETUP.md-এর সমস্যা
+      সমাধান অংশে বাংলায় লেখা আছে (app.js-এও হিন্ট আছে)।
      - Google provider Firebase Console-এ চালু না থাকলে
        auth/operation-not-supported আসে — app.js বাংলায় জানায়;
        চালু করা VM থেকে সম্ভব নয়, ব্যবহারকারীকে Console-এ করতে হয়
@@ -430,14 +452,19 @@
       return token;
     } catch (e) { return null; }
   }
+  // Google provider + Drive স্কোপ (লগইন ও লিঙ্ক — দুই জায়গাতেই একই)।
+  function googleProvider() {
+    const provider = new _authMod.GoogleAuthProvider();
+    if (typeof provider.addScope === 'function') {
+      provider.addScope(DRIVE_SCOPE);
+      provider.addScope(DRIVE_FILE_SCOPE); // v2.3.0 Phase 3b (D1): দৃশ্যমান "CM Software" ফোল্ডারে screen.png + state.json লেখার জন্য
+    }
+    return provider;
+  }
   function loginWithGoogle(modules, opts) {
     opts = opts || {};
     return ensureAuth(modules).then(async a => {
-      const provider = new _authMod.GoogleAuthProvider();
-      if (typeof provider.addScope === 'function') {
-        provider.addScope(DRIVE_SCOPE);
-        provider.addScope(DRIVE_FILE_SCOPE); // v2.3.0 Phase 3b (D1): দৃশ্যমান "CM Software" ফোল্ডারে screen.png + state.json লেখার জন্য
-      }
+      const provider = googleProvider();
       const useRedirect = opts.method ? opts.method === 'redirect' : isCapacitorEnv();
       if (useRedirect) {
         await _authMod.signInWithRedirect(a, provider);
@@ -449,8 +476,59 @@
     });
   }
 
+  // লগইন করা ব্যবহারকারীর সঙ্গে Google অ্যাকাউন্ট লিঙ্ক করুন (v2.3.0)।
+  // Electron: linkWithPopup; Capacitor: linkWithRedirect (ফিরে এলে
+  // handleGoogleRedirectResult ব্যবহারকারী দেয়)। সফল হলে একই uid-ই
+  // থাকে — Google সাইন-ইন এখন থেকে ওই অ্যাকাউন্টেই ফেরে, ডাটা একই।
+  // লগইন করা না থাকলে auth/not-logged-in দিয়ে ব্যর্থ হয়।
+  function linkWithGoogle(modules, opts) {
+    opts = opts || {};
+    return ensureAuth(modules).then(async a => {
+      const user = a.currentUser;
+      if (!user) { const e = new Error('not-logged-in'); e.code = 'auth/not-logged-in'; throw e; }
+      const provider = googleProvider();
+      const useRedirect = opts.method ? opts.method === 'redirect' : isCapacitorEnv();
+      if (useRedirect) {
+        await _authMod.linkWithRedirect(user, provider);
+        return { pendingRedirect: true };
+      }
+      const res = await _authMod.linkWithPopup(user, provider);
+      captureGoogleToken(res);
+      return { uid: res.user.uid, email: res.user.email || '' };
+    });
+  }
+
+  // Google চাপার পর account-exists এরর এলে ধরে রাখা credential দিয়ে
+  // লিঙ্ক করুন (v2.3.0): ব্যবহারকারী প্রথমে ইমেইল+পাসওয়ার্ডে লগইন
+  // করে, তারপর এই ফাংশন Google-কে একই uid-এর সঙ্গে লিঙ্ক করে দেয়।
+  // pendingCred হলো signInWithPopup/getRedirectResult-এর এরর অবজেক্টের
+  // .credential (মেমরিতেই থাকে, কখনো ডিস্কে লেখা হয় না)।
+  function linkGoogleWithPendingCredential(pendingCred, modules) {
+    return ensureAuth(modules).then(async a => {
+      const user = a.currentUser;
+      if (!user) { const e = new Error('not-logged-in'); e.code = 'auth/not-logged-in'; throw e; }
+      if (!pendingCred) { const e = new Error('no-pending-credential'); e.code = 'auth/no-pending-credential'; throw e; }
+      const res = await _authMod.linkWithCredential(user, pendingCred);
+      captureGoogleToken(res);
+      return { uid: res.user.uid, email: res.user.email || '' };
+    });
+  }
+
+  // এই ইমেইলে কোন কোন লগইন পদ্ধতি আছে ('password' / 'google.com' / …)।
+  // শুধু নির্দেশনার জন্য — ব্যর্থ হলে খালি তালিকা ফেরে, কখনো throw নয়।
+  function fetchSignInMethods(email, modules) {
+    const em = String(email || '').trim();
+    if (!em) return Promise.resolve([]);
+    return ensureAuth(modules)
+      .then(a => _authMod.fetchSignInMethodsForEmail(a, em))
+      .then(list => (Array.isArray(list) ? list.slice() : []))
+      .catch(() => []);
+  }
+
   // Redirect-লগইনের পর অ্যাপে ফিরে এলে ডাকা হয়; redirect না থাকলে null।
-  // নেটওয়ার্ক/অন্য এররে null ফেরে — কখনো throw করে না।
+  // account-exists এরর হলে { error: { code, email, credential } } ফেরে,
+  // যাতে app.js ইমেইল+পাসওয়ার্ডে লগইন করিয়ে লিঙ্ক করতে পারে;
+  // অন্য নেটওয়ার্ক/এররে আগের মতোই null — কখনো throw করে না।
   function handleGoogleRedirectResult(modules) {
     return ensureAuth(modules)
       .then(a => _authMod.getRedirectResult(a))
@@ -458,7 +536,12 @@
         if (res && res.user) { captureGoogleToken(res); return { uid: res.user.uid, email: res.user.email || '' }; }
         return null;
       })
-      .catch(() => null);
+      .catch(e => {
+        if (e && e.code === 'auth/account-exists-with-different-credential') {
+          return { error: { code: e.code, email: e.email || '', credential: e.credential || null } };
+        }
+        return null;
+      });
   }
 
   /* --- লগইন গেটের জন্য অপেক্ষা (v2.2.0 Phase C) ---
@@ -496,7 +579,8 @@
     SDK_VERSION, isConfigured, createAdapter,
     validateCredentials, authErrorKey, getCurrentUser, onAuthChanged,
     register, login, logout, sendPasswordReset,
-    loginWithGoogle, handleGoogleRedirectResult, waitForAuthUser,
+    loginWithGoogle, linkWithGoogle, linkGoogleWithPendingCredential,
+    fetchSignInMethods, handleGoogleRedirectResult, waitForAuthUser,
     getGoogleAccessToken, hasGoogleAccessToken, clearGoogleAccessToken,
     _setGoogleAccessTokenForTest, DRIVE_SCOPE, DRIVE_FILE_SCOPE,
     decideGate, readLocalAuthFlag, writeLocalAuthFlag, clearLocalAuthFlag,
