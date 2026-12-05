@@ -60,7 +60,7 @@ Get the latest release (Windows installer, portable EXE, Windows zip, Android AP
 
 ## License
 
-This project is open source. The license file will be added when the repository goes public. Until then, the source is shared for review and contribution; the software is provided as-is, without warranty.
+This project is licensed under the MIT License — see the [LICENSE](LICENSE) file. The software is provided as-is, without warranty.
 
 ---
 
