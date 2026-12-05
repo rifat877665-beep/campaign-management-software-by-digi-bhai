@@ -461,6 +461,46 @@ ipcMain.handle('screen:report', (_e, state) => {
   return true;
 });
 
+/* ---------- লোকাল স্ট্যাটিক সার্ভার (v2.4.0, PC Google লগইন) ----------
+   Firebase-এর signInWithPopup শুধু http/https (বা chrome-extension)
+   origin থেকে চলে — file:// থেকে নয়। PC Google লগইন দুটো কারণে
+   ব্যর্থ হতো:
+   (১) CSP-তে apis.google.com ছিল না বলে SDK-র gapi স্ক্রিপ্ট লোড
+       হতো না → auth/internal-error, পপ-আপ খোলার আগেই;
+   (২) file:// origin Firebase-এর authorized-domains যাচাইয়ে পড়ে →
+       auth/unauthorized-domain।
+   তাই PC-তে অ্যাপটি এখন loopback-এ (http://localhost:<port>/)
+   পরিবেশন করা হয় — localhost Firebase-এর ডিফল্ট authorized
+   domain-এ আছে, তাই Google পপ-আপ চলে। সার্ভার শুধু 127.0.0.1-এ
+   বাঁধা, শুধু src/ ফোল্ডারের ফাইল দেয় (path traversal বন্ধ), আর
+   চালু না হলে আগের loadFile-এ ফেরা হয় (Google লগইন ছাড়া অ্যাপ
+   তখনো চলে)। */
+const SRC_DIR = path.join(__dirname, 'src');
+const LOCAL_MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf' };
+function startLocalServer() {
+  return new Promise(resolve => {
+    try {
+      const http = require('http');
+      const server = http.createServer((req, res) => {
+        try {
+          if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return; }
+          const urlPath = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+          const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+          const file = path.normalize(path.join(SRC_DIR, rel));
+          if (!file.startsWith(SRC_DIR + path.sep)) { res.writeHead(403); res.end(); return; }
+          fs.readFile(file, (err, data) => {
+            if (err) { res.writeHead(404); res.end(); return; }
+            res.writeHead(200, { 'Content-Type': LOCAL_MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+            res.end(req.method === 'HEAD' ? undefined : data);
+          });
+        } catch (e) { try { res.writeHead(500); res.end(); } catch (_) { /* ignore */ } }
+      });
+      server.on('error', () => resolve(null));
+      server.listen(0, '127.0.0.1', () => resolve(server.address().port));
+    } catch (e) { resolve(null); }
+  });
+}
+
 /* ---------- উইন্ডো ---------- */
 function createWindow() {
   win = new BrowserWindow({
@@ -496,7 +536,13 @@ function createWindow() {
     if (!items.length) return;
     Menu.buildFromTemplate(items).popup({ window: win });
   });
-  win.loadFile(path.join(__dirname, 'src', 'index.html'));
+  /* v2.4.0: localhost-এ পরিবেশন — file:// থেকে Firebase পপ-আপ চলে
+     না (উপরে দেখুন)। সার্ভার না চললে loadFile ফলব্যাক (অ্যাপ খোলে,
+     শুধু PC Google লগইন কাজ করবে না)। */
+  startLocalServer().then(port => {
+    if (port) win.loadURL('http://localhost:' + port + '/index.html');
+    else win.loadFile(path.join(__dirname, 'src', 'index.html'));
+  });
   win.once('ready-to-show', () => win.show());
   // বাইরের কোনো লিংক অ্যাপের ভেতরে খুলবে না — ব্যতিক্রম শুধু Firebase
   // Google সাইন-ইনের পপ-আপ (v2.3.0 Google লগইন ঠিক করা): signInWithPopup

@@ -69,6 +69,11 @@
       case 'auth/unauthorized-domain': return 'auth.errUnauthorizedDomain';
       case 'auth/not-logged-in': return 'auth.errNotLoggedIn';
       case 'auth/no-pending-credential': return 'auth.errLinkNoPending';
+      // v2.4.0 — পপ-আপ/রিডাইরেক্ট এই পরিবেশে সমর্থিত নয় (SDK বলে
+      // location.protocol http/https/chrome-extension হতে হবে — file://
+      // থেকে এই এরর আসে; v2.4.0 থেকে PC localhost-এ চলে, তাই আর
+      // আসার কথা নয়, তবে এলে আসল কারণসহ বার্তা দেখানো হয়)।
+      case 'auth/operation-not-supported-in-this-environment': return 'auth.errOpNotSupportedEnv';
       // v2.3.3 (A) — native Google login.
       case 'auth/native-unavailable': return 'auth.errNativeUnavailable';
       // v2.3.4 — নেটিভ সাইন-ইন/টোকেন এরর (normalizeNativeGoogleError বসায়)।
@@ -464,6 +469,11 @@
 
   /* --- Google লগইন (v2.2.0 Phase C) ---
      - Electron (PC): signInWithPopup — ডেস্কটপ উইন্ডোতে পপ-আপ চলে।
+       v2.4.0: PC অ্যাপ localhost-এ পরিবেশন করা হয় (main.js-এর
+       লোকাল সার্ভার) — Firebase পপ-আপ file:// থেকে চলে না বলে।
+       সার্ভার না চললে loadFile ফলব্যাক হয়, তখন পপ-আপ
+       operation-not-supported-in-this-environment / unauthorized-
+       domain দিতে পারে (দুটোই ম্যাপ করা আছে)।
      - Capacitor/Android (ফোন): signInWithRedirect — WebView-এ পপ-আপ
        চলে না, তাই Google-এ গিয়ে আবার অ্যাপে ফেরা হয়; ফেরার পর
        handleGoogleRedirectResult() ব্যবহারকারীকে দেয়। Redirect-এর

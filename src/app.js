@@ -2200,13 +2200,16 @@ async function tryLinkPendingGoogle() {
   }
 }
 
-/* ---------- Google সাইন-ইন এরর দেখানো (v2.3.4) ----------
+/* ---------- Google সাইন-ইন এরর দেখানো (v2.3.4, v2.4.0) ----------
    v2.3.3-এ নেটিভ এরর শুধু authErrorKey → জেনেরিক "Something went wrong"
    হয়ে যেত — আসল status code (যেমন 10) ব্যবহারকারী কখনো দেখত না।
    এখন: FirebaseSync.describeNativeGoogleError(e) নেটিভ এরর হলে
    { key, nativeCode, hintKey } দেয় — দেখানো হয় "বার্তা [কোড] + ইঙ্গিত",
    যাতে ব্যবহারকারী আসল কোডটা পড়ে জানাতে পারে। Firebase এরর
-   (auth/... কোড) আগের মতোই authErrorKey পথে যায় — অপরিবর্তিত। */
+   (auth/... কোড) আগের মতোই authErrorKey পথে যায় — তবে v2.4.0 থেকে
+   ম্যাপ করা হয়নি এমন কোড আর জেনেরিক বার্তার আড়ালে হারায় না (PC
+   পপ-আপের auth/internal-error এভাবেই হারিয়ে গিয়েছিল): তখন
+   "জেনেরিক বার্তা [আসল কোড]" + SDK-র বার্তা দেখানো হয়। */
 function authErrorDisplay(e) {
   const info = (FirebaseSync && FirebaseSync.describeNativeGoogleError) ? FirebaseSync.describeNativeGoogleError(e) : null;
   if (info) {
@@ -2215,14 +2218,24 @@ function authErrorDisplay(e) {
     if (info.hintKey) msg += ' ' + t(info.hintKey);
     return msg;
   }
-  return t(FirebaseSync.authErrorKey(e.code || ''));
+  const code = (e && e.code) || '';
+  const key = FirebaseSync.authErrorKey(code);
+  if (key !== 'auth.errUnknown') return t(key);
+  let msg = t('auth.errUnknown');
+  if (code) msg += ' [' + code + ']';
+  const raw = (e && e.message) || '';
+  const generic = code ? 'Firebase: Error (' + code + ').' : '';
+  if (raw && raw !== generic) msg += ' — ' + raw;
+  return msg;
 }
 // একই কম্পোজিশন + স্ট্যাটাস লাইন + টোস্ট + অডিট লগ — authGoogle ও
 // authLinkGoogle-এর catch দুটোতেই এটাই ডাকা হয়।
+let lastAuthErrorForTest = null; // শুধু টেস্ট — শেষ auth এররের আসল কোড/বার্তা
 function showAuthError(e, line, prefix) {
   const msg = (prefix ? prefix + ' ' : '') + authErrorDisplay(e);
   if (line) line.textContent = msg;
   toast(msg, true);
+  lastAuthErrorForTest = { code: (e && e.code) || '', nativeCode: (e && e.nativeCode) || '', message: (e && e.message) || '' };
   // অডিটে আসল কোড/বার্তা (টোকেন কখনো নয় — nativeMessage-এ টোকেন থাকে না)।
   const detail = (e && (e.nativeCode || e.code || '')) + (e && e.nativeMessage ? ' — ' + e.nativeMessage : (e && e.message ? ' — ' + e.message : ''));
   audit('auth.googleFailed', detail);
@@ -2719,7 +2732,8 @@ window.__CMSDB_TEST__ = {
   showAuthErrorForTest: (e) => {
     const line = gateShown ? $('#gateStatus') : $('#authStatus');
     return showAuthError(e, line);
-  }
+  },
+  getLastAuthError: () => lastAuthErrorForTest
 };
 window.addEventListener('online', () => { updateSyncPill(); scheduleSync(); });
 window.addEventListener('offline', () => updateSyncPill());

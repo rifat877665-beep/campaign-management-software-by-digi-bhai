@@ -8,8 +8,13 @@
   - Firebase (gstatic + googleapis) is only used when src/firebase-config.js exists.
     Without config the app connects to no outside server.
   - SheetJS CDN is loaded once, only for Excel import on phone/web (when online).
+  - v2.4.0: https://apis.google.com MUST stay in script-src — the Firebase
+    Auth SDK's popup flow loads gapi (https://apis.google.com/js/api.js) from
+    there; without it signInWithPopup dies with auth/internal-error before
+    any popup opens. frame-src allows the Firebase auth iframe
+    (https://<project>.firebaseapp.com/__/auth/iframe) the same flow needs.
 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.googleapis.com https://www.googleapis.com https://drive.googleapis.com https://api.github.com https://*.firebaseio.com https://firestore.googleapis.com wss://*.firebaseio.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://cdn.jsdelivr.net https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self' https://*.firebaseapp.com; connect-src 'self' https://*.googleapis.com https://www.googleapis.com https://drive.googleapis.com https://api.github.com https://*.firebaseio.com https://firestore.googleapis.com wss://*.firebaseio.com; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>CM Software</title>
 <link rel="icon" href="assets/cas/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" sizes="32x32" href="assets/cas/favicon-32x32.png">

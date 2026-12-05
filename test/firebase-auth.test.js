@@ -156,6 +156,9 @@ function emptyDb(deviceId) {
   assert.strictEqual(FB.authErrorKey('auth/invalid-email'), 'auth.errInvalidEmail');
   assert.strictEqual(FB.authErrorKey('auth/something-new'), 'auth.errUnknown');
   assert.strictEqual(FB.authErrorKey(''), 'auth.errUnknown');
+  // v2.4.0 — PC popup from a file:// page: the SDK reports the environment
+  // as unsupported (mapped, so the user sees the cause, not a generic toast).
+  assert.strictEqual(FB.authErrorKey('auth/operation-not-supported-in-this-environment'), 'auth.errOpNotSupportedEnv');
 
   // --- isConfigured / init without config -----------------------------------
   delete global.window.__FIREBASE_CONFIG__;
