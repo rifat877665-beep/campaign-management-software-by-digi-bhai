@@ -4,6 +4,49 @@
 
 ---
 
+## v2.2.0 Phase D — লোকাল MCP সার্ভার (Muse-only, opt-in) (5 Dec 2026, Phase C-এর পর)
+
+**আগের সংস্করণ:** v2.2.0 Phase C। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **নাম:** CM Software (আগের মতোই)। **এই ফেজে কোনো নতুন বাইনারি (APK/EXE) বানানো হয়নি** — শুধু কোড + যাচাই।
+
+### লোকাল MCP সার্ভার — শুধু আপনার নিজের Muse, শুধু এই PC-তে
+
+- Transport **stdio ONLY** (newline-delimited JSON-RPC 2.0, MCP-style) — কোনো TCP পোর্ট নেই, কোনো HTTP সার্ভার নেই, কোনো সকেটে listen করা হয় না। **OPT-IN, ডিফল্ট OFF** — চালু না করলে অ্যাপ আগের মতোই চলে, কিছুই বদলায় না।
+- Entry point: রিপোর মূল `mcp-server.js` — `node mcp-server.js` দিয়ে সরাসরি চলে। Electron `main.js` শুধু Settings-এ চালু করলে এটাকে fork করে (managed ইনস্ট্যান্স); Settings-এ দেখানো কমান্ড দিয়ে ব্যবহারকারীর নিজের Muse আলাদা করে চালাতে পারে (standalone ইনস্ট্যান্স)। দুই ইনস্ট্যান্সই একই `data.json` পড়ে/লেখে — প্রতিটি টুল কল `data.json` নতুন করে পড়ে, লেখা atomic (tmp → rename + `.bak`, main.js-এর মতোই)।
+- **ঠিক ৪টি টুল, আর কিছু নয়:** `get_client_spend` (read — কাস্টমারপ্রতি খরচ + অবশিষ্ট ব্যালেন্স; id/code/নাম দিয়ে একজন, বা `all:true` দিয়ে সবাই), `add_daily_spend` (write — লেনদেনের `used`-এ দৈনিক খরচ $ যোগ করে; ডিফল্টে কাস্টমারের সর্বশেষ Running লেনদেন; amount > 0 হতে হবে আর অবশিষ্ট ব্যালেন্স + সামান্য tolerance-এর বেশি হলে স্পষ্ট `allowOverspend: true` ছাড়া এরর হয়), `add_customer` (write — নাম/পেইজ/ফোন দিয়ে নতুন কাস্টমার; কোড `Core.nextCustId` দিয়ে বসে — গণিত আবার লেখা হয়নি; একই নাম থাকলে ডুপ্লিকেট না বানিয়ে এরর দেয়), `get_screen_state` (READ-ONLY — বর্তমান view/route + কী দেখা যাচ্ছে তার সারাংশ: counts, নির্বাচিত কাস্টমার, ব্যালেন্স; কখনো স্ক্রিনশট নয়, কখনো গোপন কিছু নয়)।
+- **ফান্ড সবসময় ম্যানুয়াল:** কোনো ফান্ড টুল নেই, ফান্ড লেখা/পড়া নেই — শুধু টুল ১-এর কাস্টমারপ্রতি ব্যালেন্স সারাংশ।
+- **কোনো গোপন কিছু কোনো টুল আউটপুটে নেই:** Firebase কনফিগ, টোকেন, Meta সিক্রেট, পাসওয়ার্ড — কিছুই ফেরত যায় না (আউটপুট `sanitizeOutput()` দিয়ে ছাঁকা হয়; `test/mcp.test.js` এটা assert করে, এমনকি screen-state-এ গোপন ফিল্ড ঢুকিয়ে দিলেও)।
+- Protocol: ন্যূনতম MCP surface — `initialize` handshake (protocol version + capabilities + server info), `notifications/initialized`, `tools/list`, `tools/call`, `ping`; সঠিক JSON-RPC 2.0 এরর অবজেক্ট; ভুল লাইন এলে parse error দিয়ে চলতে থাকে, ক্র্যাশ করে না।
+
+### লেখার হাতবদল — renderer যেন MCP-র লেখা চুপচাপ মুছে না ফেলে
+
+- Managed ইনস্ট্যান্স (Electron fork): লেখা IPC-তে (`{type:'mcp-write'}`) main প্রসেসে যায়; main নিজের সারিতে (একটার পর একটা) `data.json`-এ লেখে + `audit.log`-এ যোগ করে → `{type:'mcp-write-result'}` ফেরত দেয় → renderer-কে reload জানায়। IPC জবাব না এলে (১০ সেকেন্ড) সরাসরি atomic লেখায় ফিরে যায় — খরচ হারায় না।
+- Standalone ইনস্ট্যান্স (ব্যবহারকারীর Muse চালায়): নিজে atomic লেখে; main `data.json` watch করে (polling — `fs.watchFile`, ১ সেকেন্ড) বদল ধরে renderer-কে `'db:external-change'` পাঠায়; renderer আবার লোড করে (মোডাল খোলা থাকলে বন্ধ হওয়ার পর)। main-এর নিজের লেখায় watcher দমন করা হয়।
+- MCP-র লেখা সিঙ্কের আওতায় আসে: বদলানো রেকর্ডে `updatedAt` বসে ও `syncMeta.outbox`-এ চিহ্নিত হয় — renderer-এর সাধারণ সিঙ্ক সেটা পরে ক্লাউডে পাঠায়। MCP কখনো Firestore/Firebase-এ সরাসরি কথা বলে না।
+
+### অডিট লগ + Settings-এ MCP বাক্স
+
+- প্রতিটি সফল MCP লেখা `audit.log`-এ (app data dir, append-only JSONL — timestamp, tool, args সারাংশ, result) যায়; শুধু পড়া (read টুল) বা ব্যর্থ ভ্যালিডেশন লগে আসে না। অ্যাপের ভেতরের লেখা এই লগে আসে না।
+- Settings-এ MCP বাক্স (Electron/PC-তেই; ফোনে "ফোনে MCP পাওয়া যায় না" লেখা দেখায়, টগল লুকানো থাকে): চালু/বন্ধ টগল (ডিফল্ট OFF), স্ট্যাটাস (চলছে/বন্ধ আছে), **সংযোগের বিবরণ** — আসল installed path দিয়ে হিসাব করা ঠিক JSON ব্লক (dev-এ রিপো path; ইনস্টল করা অ্যাপে `resources/app.asar.unpacked/mcp-server.js` — `asarUnpack`-এ `mcp-server.js` + `src/core.js` রাখা হয়েছে, নইলে plain node asar-এর ভেতরের ফাইল চালাতে পারত না), কপি বোতাম, আর সর্বশেষ ~৫০টি এন্ট্রির read-only অডিট ভিউয়ার।
+- `get_screen_state`-এর জন্য renderer প্রতিটি render-এর পর (debounce) `screen-state.json` লেখে (view, counts, নির্বাচিত কাস্টমার, ব্যালেন্স সারাংশ — কোনো গোপন কিছু নয়)।
+
+### বদলানো হয়েছে (Changed)
+
+- `mcp-server.js` (নতুন) — stdio সার্ভার, ৪টি টুল, atomic লেখা, audit, secrets guard, managed/standalone দুই মোড; `require.main === module` হলে চলে, require করলে ফাংশন export করে (টেস্টের জন্য)।
+- `main.js` — MCP ম্যানেজার (`startMcp`/`stopMcp`, fork + IPC লেখার সারি, `mcp:status`/`mcp:setEnabled`/`mcp:connection`/`mcp:audit`, `screen:report`, `audit.log` পড়া/লেখা), `data.json` watcher + renderer-কে `db:external-change`, চালুতে `mcpEnabled` থাকলে auto-start, বন্ধে child থামানো; `writeDb`-তে নিজের লেখার watcher-দমন।
+- `preload.js` — `window.api.mcp` (status/setEnabled/connection/audit), `window.api.screen.report`, `window.api.onExternalChange`।
+- `src/app.js` — Settings-এ MCP বাক্স + `mcpToggle`/`mcpCopyConn`/`mcpRefreshAudit` অ্যাকশন + `refreshMcpSection()`; `reportScreenState()` (প্রতি render-এ), `handleExternalDbChange()` (মোডাল খোলা থাকলে reload পিছিয়ে যায়), `profileOpenId` ট্র্যাকিং; `src/styles.css` — `.mcp-conn` (থিম-সচেতন)।
+- `src/i18n.js` — ২৪টি নতুন key (EN + BN, মোট ৪৫৩টি); `test/i18n.test.js`-এ count assert নেই, তাই বদল লাগেনি।
+- `test/mcp.test.js` (নতুন) + `package.json` test স্ক্রিপ্ট — handshake, ঠিক ৪টি টুল, প্রতিটি টুল TEMP data dir-এ, spend ভ্যালিডেশন + overspend ফ্ল্যাগ, CUST-xxx কোড, screen-state-এ গোপন কিছু নেই, শুধু লেখাতেই audit লাইন, ভুল ইনপুটে সার্ভার বাঁচে; live stdio ড্রাইভ + managed-mode IPC ড্রাইভ।
+- `package.json` — build `files`-এ `mcp-server.js`, `asarUnpack: ["mcp-server.js", "src/core.js"]` (ইনস্টল করা অ্যাপে plain node-এ চালানোর জন্য)।
+- `README.md` — Roadmap: MCP এখন v2.2.0 Phase D-তে হয়েছে; v2.3 এখন Meta খরচ সিঙ্ক + ব্যালেন্স সতর্কতা।
+
+### যাচাই (Verification)
+
+- `npm test` পাস (core, i18n ৪৫৩ keys, sync, firebase-auth, auth-gate, proof, mcp) — আউটপুট `~/workspace/.build-tools/scratch/apk220/npm-test-d.log`।
+- Live stdio টেস্ট (`test/mcp.test.js`-এর ভেতরে, ট্রান্সক্রিপ্ট `~/workspace/.build-tools/scratch/apk220/mcp-test-output.log`): initialize → tools/list (ঠিক ৪টি) → get_client_spend (২ কাস্টমার) → ভুল লাইন (`this is not json {`) → `-32700` parse error → ping-এ `{}` (সার্ভার বেঁচে আছে) → add_daily_spend $5 (used 10 → 15, remaining $41.41) → data.json-এ যাচাই + audit.log-এ এন্ট্রি → add_customer (CUST-003) → যাচাই। Managed-mode IPC ড্রাইভও পাস (parent-এর মাধ্যমে লেখা, data.json + audit.log যাচাই)।
+- Headless Electron smoke (`~/workspace/.build-tools/scratch/apk220/smoke220d.js`, লগ `smoke220d.log`, ছবি `phase-d-shots/`): desktop 1280×800, **0 console errors**; MCP ডিফল্ট OFF (enabled false, running false); Settings MCP বাক্স রেন্ডার (টগল "MCP চালু করুন", স্ট্যাটাস "বন্ধ আছে", সংযোগের JSON-এ আসল path, অডিটে "এখনো MCP দিয়ে কোনো পরিবর্তন হয়নি।"); টগলে চালু করলে managed সার্ভার running (স্ট্যাটাস "চলছে") + `screen-state.json` ডিস্কে (view settings, counts, ব্যালেন্স — গোপন কিছু নেই); বাইরে থেকে data.json-এ কাস্টমার যোগ করলে অ্যাপ reload করে দেখায়; আসল standalone `node mcp-server.js` দিয়ে $3 খরচ লিখলে data.json (used 13) + audit.log + Settings অডিট ভিউয়ার — তিন জায়গাতেই আসে। রিলঞ্চে MCP auto-start হয় (smoke220d2.js, 0 console errors)।
+- **লাইভ যাচাই হয়নি:** ব্যবহারকারীর নিজের Muse দিয়ে আসল সংযোগ (Settings-এর JSON ব্লক পেস্ট করে) — সেটা ব্যবহারকারীর PC-তে তাঁর Muse দিয়েই করতে হবে; VM-এ যাচাই করা যায় না।
+
 ## v2.2.0 Phase C — লগইন গেট + Google লগইন + ডিভাইস তালিকা (5 Dec 2026, Phase B-এর পর)
 
 **আগের সংস্করণ:** v2.2.0 Phase B। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **নাম:** CM Software (আগের মতোই)। **এই ফেজে কোনো নতুন বাইনারি (APK/EXE) বানানো হয়নি** — শুধু কোড + যাচাই।

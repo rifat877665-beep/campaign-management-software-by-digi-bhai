@@ -15,6 +15,11 @@ const FirebaseSync = window.FirebaseSync;
 const t = (...a) => I18n.t(...a);
 const $ = (s, r = document) => r.querySelector(s);
 let db = null, meta = {}, view = 'dashboard';
+/* v2.2.0 Phase D — MCP: profileOpenId = প্রোফাইল মোডাল খোলা থাকলে সেই
+   কাস্টমারের id (get_screen_state-এর selectedCustomer); 
+   pendingExternalReload = বাইরে থেকে (MCP) ডাটা বদলেছে কিন্তু মোডাল
+   খোলা থাকায় এখনো reload হয়নি। */
+let profileOpenId = null, pendingExternalReload = false;
 /* Margin privacy: profit figure is hidden by default on every load.
    marginVisible is never persisted; it resets whenever the view changes. */
 let marginVisible = false, lastView = 'dashboard';
@@ -426,7 +431,12 @@ async function exportCsv(name, rows) {
 }
 
 /* ---------- মডাল ---------- */
-function closeModal() { $('#overlay').classList.add('hidden'); $('#overlay').innerHTML = ''; document.body.classList.remove('has-modal'); }
+function closeModal() {
+  $('#overlay').classList.add('hidden'); $('#overlay').innerHTML = ''; document.body.classList.remove('has-modal');
+  profileOpenId = null;
+  /* বাইরের বদল মোডাল খোলা থাকায় আটকে ছিল — এখন reload করা যায়। */
+  if (pendingExternalReload) { pendingExternalReload = false; handleExternalDbChange(); }
+}
 function modal({ title, body, saveLabel, onSave, wide, noFooter, onOpen, extraFooter = '', sheet, confirm }) {
   const ov = $('#overlay'); ov.oninput = null;
   ov.innerHTML = `<div class="modal ${wide ? 'wide' : ''} ${sheet ? 'sheet' : ''} ${confirm ? 'confirm' : ''}" role="dialog"><header><h2>${esc(title)}</h2><button class="x no-print" data-m="close" aria-label="${esc(t('common.close'))}">×</button></header><div class="body">${body}</div>${noFooter ? '' : `<footer class="no-print">${extraFooter ? extraFooter + '<span class="sp"></span>' : ''}<button class="btn" data-m="close">${esc(t('common.cancel'))}</button><button class="btn pri" data-m="save">${esc(saveLabel || t('common.save'))}</button></footer>`}</div>`;
@@ -511,6 +521,72 @@ function render() {
   v.scrollTop = scroll;
   updateSyncPill();
   refreshProofBadges();
+  reportScreenState();
+}
+
+/* ---------- স্ক্রিনের অবস্থা (v2.2.0 Phase D — get_screen_state) ----------
+   প্রতিটি render()-এর পর (debounce) main-কে জানানো হয় এখন কোন পর্দা
+   খোলা, কী দেখা যাচ্ছে — main সেটা screen-state.json-এ লেখে, MCP
+   সার্ভার সেখান থেকে পড়ে। এতে কোনো গোপন কিছু নেই: শুধু view, counts,
+   নির্বাচিত কাস্টমার (প্রোফাইল খোলা থাকলে) ও ব্যালেন্স সারাংশ। */
+let screenReportTimer = null;
+function reportScreenState() {
+  if (!db || !isElectron() || !window.api.screen) return;
+  clearTimeout(screenReportTimer);
+  screenReportTimer = setTimeout(() => {
+    try {
+      let totalRemaining = 0, totalDue = 0, totalDueBdt = 0;
+      for (const c of db.customers) {
+        const s = C.customerSummary(db, c);
+        totalRemaining += s.remaining;
+        if (s.remaining < -C.EPS) { totalDue += -s.remaining; totalDueBdt += s.dueBdt; }
+      }
+      const sel = profileOpenId ? custById(profileOpenId) : null;
+      const selSummary = sel ? C.customerSummary(db, sel) : null;
+      window.api.screen.report({
+        view, viewLabel: t(NAV.find(n => n[0] === view)[2]),
+        selectedCustomer: sel ? { code: sel.code, name: sel.name, page: sel.page || '', remainingUsd: Math.round(selSummary.remaining * 100) / 100, status: selSummary.status } : null,
+        counts: { customers: db.customers.length, transactions: db.tx.length, runningTransactions: db.tx.filter(x => x.status === 'Running').length },
+        balances: { totalRemainingUsd: Math.round(totalRemaining * 100) / 100, totalDueUsd: Math.round(totalDue * 100) / 100, totalDueBdt: Math.round(totalDueBdt * 100) / 100 },
+        updatedAt: new Date().toISOString()
+      });
+    } catch (e) { /* উপেক্ষা */ }
+  }, 500);
+}
+
+/* ---------- বাইরের বদল (v2.2.0 Phase D — standalone MCP লিখেছে) ----------
+   main.js data.json-এর বদল ধরে 'db:external-change' পাঠায়। মোডাল খোলা
+   থাকলে (ফর্মে লেখা চলছে) এখনই reload নয় — মোডাল বন্ধ হলে হবে
+   (closeModal-এ pendingExternalReload দেখা হয়)। */
+async function handleExternalDbChange() {
+  if (!db) return;
+  const ov = $('#overlay');
+  if (ov && !ov.classList.contains('hidden')) { pendingExternalReload = true; toast(t('mcp.externalChangeDeferred')); return; }
+  try {
+    const r = await Store.load();
+    if (r.db) { db = C.ensure(r.db); Store.ensureSyncMeta(db); render(); toast(t('mcp.externalChange')); }
+  } catch (e) { /* উপেক্ষা */ }
+}
+
+/* ---------- Settings → MCP বাক্স (v2.2.0 Phase D) ---------- */
+async function refreshMcpSection() {
+  if (!isElectron() || !window.api.mcp) return;
+  const stEl = $('#mcpStatusLine'), btn = $('#mcpToggleBtn'), conn = $('#mcpConnDetails'), list = $('#mcpAuditList');
+  try {
+    const st = await window.api.mcp.status();
+    if (stEl) stEl.textContent = st.running ? t('mcp.running') : (st.status === 'error' ? t('mcp.error') + (st.error ? ': ' + st.error : '') : t('mcp.stopped'));
+    if (btn) { btn.textContent = (db.settings.mcpEnabled ? t('mcp.disable') : t('mcp.enable')); btn.classList.toggle('danger', !!db.settings.mcpEnabled); }
+    if (conn) {
+      if (!st.serverExists) conn.textContent = t('mcp.notFound') + ': ' + st.serverPath;
+      else { const det = await window.api.mcp.connection(); conn.textContent = JSON.stringify(det, null, 2); }
+    }
+  } catch (e) { if (stEl) stEl.textContent = t('mcp.error') + ': ' + e.message; }
+  try {
+    const entries = await window.api.mcp.audit();
+    if (list) {
+      list.innerHTML = entries.length ? entries.slice().reverse().map(en => `<div class="it"><span>${esc(new Date(en.ts).toLocaleString())} · <b>${esc(en.tool)}</b><br><small class="muted">${esc(en.args ? JSON.stringify(en.args) : '')}${en.result ? ' → ' + esc(JSON.stringify(en.result)) : ''}</small></span></div>`).join('') : '<span class="muted">' + esc(t('mcp.auditEmpty')) + '</span>';
+    }
+  } catch (e) { if (list) list.innerHTML = '<span class="muted">' + esc(e.message) + '</span>'; }
 }
 
 /* ---------- ড্যাশবোর্ড ---------- */
@@ -652,6 +728,7 @@ function custForm(c) {
 }
 function profile(id) {
   const c = custById(id); if (!c) return; const s = C.customerSummary(db, c);
+  profileOpenId = id;
   const txs = db.tx.filter(tx => tx.customerId === id).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   modal({
     title: c.name + ' ' + t('profile.titleSuffix'), wide: true, noFooter: true,
@@ -1024,6 +1101,20 @@ async function viewSettings(v, top) {
     <div class="form" style="margin-top:10px"><label class="full">${esc(t('set.deviceLabel'))}<input id="sDevice" value="${esc(s.deviceName || '')}" placeholder="e.g. My PC / আমার ফোন"></label></div>
     <div class="row" style="margin-top:10px"><span class="sp"></span><button class="btn sm" data-act="saveDeviceName">${esc(t('common.save'))}</button></div>
   </section>
+  ${isElectron() ? `<section class="card" id="mcpSection"><h3>${esc(t('mcp.title'))}</h3>
+    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('mcp.desc'))}</p>
+    <div class="list">
+      <div class="it"><span>${esc(t('mcp.status'))}</span><b id="mcpStatusLine">${esc(t('mcp.stopped'))}</b></div>
+    </div>
+    <div class="row" style="margin-top:12px"><button class="btn" id="mcpToggleBtn" data-act="mcpToggle">${esc(db.settings.mcpEnabled ? t('mcp.disable') : t('mcp.enable'))}</button><button class="btn sm" data-act="mcpCopyConn">${esc(t('mcp.copyConn'))}</button><button class="btn sm" data-act="mcpRefreshAudit">${esc(t('mcp.refreshAudit'))}</button></div>
+    <div class="sect">${esc(t('mcp.connectionTitle'))}</div>
+    <p class="hint" style="margin-top:0">${esc(t('mcp.connectionDesc'))}</p>
+    <pre id="mcpConnDetails" class="mcp-conn">${esc(t('common.loading'))}</pre>
+    <div class="sect">${esc(t('mcp.auditTitle'))}</div>
+    <p class="hint" style="margin-top:0">${esc(t('mcp.auditDesc'))}</p>
+    <div id="mcpAuditList" class="list"><span class="muted">${esc(t('common.loading'))}</span></div></section>`
+  : `<section class="card" id="mcpSection"><h3>${esc(t('mcp.title'))}</h3>
+    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('mcp.unavailable'))} — ${esc(t('mcp.unavailableDesc'))}</p></section>`}
   <section class="card"><h3>${esc(t('set.generalTitle'))}</h3>
     <div class="form"><label>${esc(t('dash.baseRate'))}<input type="number" step="any" id="sBase" value="${s.baseRate}"></label>
     <label>${esc(t('dash.baseMargin'))}<input type="number" step="any" id="sMargin" value="${s.marginPct}"></label>
@@ -1064,6 +1155,8 @@ async function viewSettings(v, top) {
   }
   /* v2.2.0 Phase C: ডিভাইস তালিকা লোড (লগইন থাকলে Firestore থেকে)। */
   refreshDeviceList();
+  /* v2.2.0 Phase D: MCP স্ট্যাটাস + সংযোগের বিবরণ + অডিট লগ। */
+  refreshMcpSection();
 }
 
 /* ---------- ব্যাকআপ এনভেলপ (.itcb) — ফোন/ওয়েবে main.js ছাড়া ---------- */
@@ -1277,6 +1370,21 @@ const actions = {
   },
   saveDeviceName: () => { db.settings.deviceName = $('#sDevice').value.trim(); commit(t('set.savedSettings')); maybeRegisterDevice(true); },
   refreshDevices: () => refreshDeviceList(),
+  /* v2.2.0 Phase D — MCP টগল / কপি / লগ আপডেট। */
+  mcpToggle: async () => {
+    if (!isElectron() || !window.api.mcp) return;
+    const on = !db.settings.mcpEnabled;
+    db.settings.mcpEnabled = on;
+    await commit(on ? t('mcp.enabledToast') : t('mcp.disabledToast'));
+    try { await window.api.mcp.setEnabled(on); } catch (e) { toast(t('mcp.error') + ': ' + e.message, true); }
+    refreshMcpSection();
+  },
+  mcpCopyConn: async () => {
+    const el = $('#mcpConnDetails'); if (!el) return;
+    try { await navigator.clipboard.writeText(el.textContent); toast(t('mcp.copied')); }
+    catch (e) { toast(t('mcp.copyFailed'), true); }
+  },
+  mcpRefreshAudit: () => refreshMcpSection(),
   removeDevice: async d => {
     if (!syncAdapter || !syncAdapter.removeDevice) return toast(t('devices.loadFailed'), true);
     if (!d.id || d.id === ownDeviceId()) return; // নিজের ডিভাইসে Remove বাটনই নেই
@@ -1522,6 +1630,10 @@ window.addEventListener('offline', () => updateSyncPill());
   } catch (e) { /* ignore */ }
   // v2.1.2: boot watchdog (boot-diag.js) — অ্যাপ চালু হয়েছে জানাও, আর দেরিতে
   // চালু হলে দেখানো ডায়াগনস্টিক ওভারলে থাকলে সরিয়ে দাও।
+  /* v2.2.0 Phase D: বাইরের বদল (standalone MCP সার্ভার data.json লিখেছে)
+     main.js জানালে renderer আবার লোড করে — handleExternalDbChange-এ
+     মোডাল খোলা থাকলে reload পিছিয়ে যায়। */
+  try { if (window.api && window.api.onExternalChange) window.api.onExternalChange(() => handleExternalDbChange()); } catch (e) { /* উপেক্ষা */ }
   window.__CMSDB_READY__ = true;
   var __ov = document.getElementById('cmsdb-bootdiag'); if (__ov) __ov.remove();
 })();

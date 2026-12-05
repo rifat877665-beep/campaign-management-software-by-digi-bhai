@@ -18,5 +18,16 @@ contextBridge.exposeInMainWorld('api', {
     get: (txId, proofId) => call('proof:get', txId, proofId),
     save: (txId, dataUrl) => call('proof:save', txId, dataUrl),
     del: (txId, proofId) => call('proof:delete', txId, proofId)
-  }
+  },
+  /* v2.2.0 Phase D — লোকাল MCP সার্ভার (Muse-only, opt-in, PC only) */
+  mcp: {
+    status: () => call('mcp:status'),
+    setEnabled: on => call('mcp:setEnabled', !!on),
+    connection: () => call('mcp:connection'),
+    audit: () => call('mcp:audit')
+  },
+  screen: {
+    report: state => call('screen:report', state)
+  },
+  onExternalChange: cb => ipcRenderer.on('db:external-change', () => { try { cb(); } catch (e) {} })
 });

@@ -9,6 +9,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron')
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const { fork } = require('child_process');
 const { readLegacy } = require('./src/xlsxReader');
 
 const APP_NAME = 'Campaign Management Software by Digi Bhai';
@@ -60,6 +61,8 @@ function writeDb(db) {
   fs.writeFileSync(tmp, JSON.stringify(db), 'utf8');
   if (fs.existsSync(dataFile())) fs.copyFileSync(dataFile(), dataFile() + '.bak');
   fs.renameSync(tmp, dataFile());
+  /* নিজের লেখা — watcher যেন এটাকে বাইরের বদল ভেবে reload না করে। */
+  suppressWatchUntil = Date.now() + 1500;
 }
 
 /* ---------- ব্যাকআপ ফাইল (.itcb = JSON + checksum) ---------- */
@@ -216,6 +219,128 @@ ipcMain.handle('proof:delete', (_e, txId, proofId) => {
   catch (e) { return { ok: false, error: e.message }; }
 });
 
+/* ---------- লোকাল MCP সার্ভার 🤖 (v2.2.0 Phase D) — Muse-only, opt-in ----------
+   stdio ONLY — কোনো TCP/HTTP নয়। দুইভাবে চলে:
+   (ক) ব্যবহারকারীর নিজের Muse সরাসরি চালায়: node mcp-server.js
+       (Settings → MCP-তে দেখানো কমান্ড + data dir)।
+   (খ) এই অ্যাপ fork() করে চালায় — শুধু Settings-এ চালু করলে। এই
+       ইনস্ট্যান্সের stdio-তে বাইরের কোনো ক্লায়েন্ট থাকে না; এর কাজ
+       স্ট্যাটাস দেখানো আর লেখা মূল প্রসেসের সারি (queue) দিয়ে নেওয়া।
+   লেখার হাতবদল (renderer যেন MCP-র লেখা চুপচাপ মুছে না ফেলে):
+   - Managed ইনস্ট্যান্স IPC-তে {type:'mcp-write'} পাঠায় → main
+     সারিবদ্ধভাবে (একটার পর একটা) data.json-এ লেখে + audit.log-এ যোগ
+     করে → {type:'mcp-write-result'} ফেরত দেয় → renderer-কে জানায়।
+   - Standalone ইনস্ট্যান্স নিজে atomic লেখে; নিচের file watcher
+     data.json-এর বদল ধরে renderer-কে 'db:external-change' পাঠায়।
+   main-এর নিজের লেখা (db:save) watcher-কে দমন করা হয়
+   (suppressWatchUntil) — নইলে নিজের লেখাতেই reload হতো। */
+const mcpServerFile = () => app.isPackaged
+  ? path.join(process.resourcesPath, 'app.asar.unpacked', 'mcp-server.js')
+  : path.join(app.getAppPath(), 'mcp-server.js');
+const auditLogFile = () => path.join(app.getPath('userData'), 'audit.log');
+const screenStateFile = () => path.join(app.getPath('userData'), 'screen-state.json');
+let mcpChild = null, mcpStatus = 'stopped', mcpLastError = '', mcpWriteChain = Promise.resolve();
+let suppressWatchUntil = 0;
+function mcpConnectionDetails() {
+  return {
+    mcpServers: {
+      'cm-software': {
+        command: 'node',
+        args: [mcpServerFile()],
+        env: { CMSDB_MCP_DATA_DIR: app.getPath('userData') }
+      }
+    }
+  };
+}
+function appendAuditLog(entry) {
+  try { fs.mkdirSync(path.dirname(auditLogFile()), { recursive: true }); fs.appendFileSync(auditLogFile(), JSON.stringify(entry) + '\n', 'utf8'); } catch (e) { /* উপেক্ষা */ }
+}
+function readAuditTail(n) {
+  try {
+    const lines = fs.readFileSync(auditLogFile(), 'utf8').split('\n').filter(l => l.trim());
+    return lines.slice(-n).map(l => { try { return JSON.parse(l); } catch (e) { return null; } }).filter(Boolean);
+  } catch (e) { return []; }
+}
+function notifyRendererExternalChange() {
+  if (win && !win.isDestroyed()) { try { win.webContents.send('db:external-change'); } catch (e) { /* উপেক্ষা */ } }
+}
+function startMcp() {
+  if (mcpChild) return { running: true, status: mcpStatus };
+  const serverPath = mcpServerFile();
+  if (!fs.existsSync(serverPath)) {
+    mcpStatus = 'error'; mcpLastError = 'mcp-server.js not found: ' + serverPath;
+    return { running: false, status: mcpStatus, error: mcpLastError };
+  }
+  try {
+    mcpChild = fork(serverPath, [], {
+      env: { ...process.env, CMSDB_MCP_DATA_DIR: app.getPath('userData'), CMSDB_MCP_MANAGED: '1' },
+      stdio: ['pipe', 'pipe', 'pipe', 'ipc'], silent: true
+    });
+    mcpStatus = 'running'; mcpLastError = '';
+    /* stdout/stderr পাইপ — কেউ না পড়লে ভরে গিয়ে child আটকে যেত;
+       এখানে শুধু ফেলে দেওয়া হয় (stderr ডিবাগের জন্য console-এ)। */
+    if (mcpChild.stdout) mcpChild.stdout.on('data', () => {});
+    if (mcpChild.stderr) mcpChild.stderr.on('data', d => { try { console.error('[mcp]', String(d).slice(0, 500)); } catch (e) {} });
+    mcpChild.on('message', msg => {
+      if (!msg || msg.type !== 'mcp-write' || !msg.db) return;
+      /* লেখার সারি: একটার পর একটা — দুই লেখা কখনো একসঙ্গে নয়। */
+      mcpWriteChain = mcpWriteChain.then(() => {
+        try {
+          suppressWatchUntil = Date.now() + 1500;
+          writeDb(msg.db);
+          if (msg.audit) appendAuditLog(msg.audit);
+          if (mcpChild) { try { mcpChild.send({ type: 'mcp-write-result', id: msg.id, ok: true }); } catch (e) {} }
+          notifyRendererExternalChange();
+        } catch (e) {
+          if (mcpChild) { try { mcpChild.send({ type: 'mcp-write-result', id: msg.id, ok: false, error: e.message }); } catch (_) {} }
+        }
+      }).catch(() => { /* সারি কখনো ভাঙবে না */ });
+    });
+    mcpChild.on('exit', (code, signal) => {
+      if (mcpChild) { mcpChild = null; mcpStatus = 'stopped'; mcpLastError = code ? ('exited with code ' + code) : ''; }
+    });
+    mcpChild.on('error', e => { mcpStatus = 'error'; mcpLastError = e.message; });
+    return { running: true, status: mcpStatus };
+  } catch (e) {
+    mcpStatus = 'error'; mcpLastError = e.message;
+    return { running: false, status: mcpStatus, error: mcpLastError };
+  }
+}
+function stopMcp() {
+  if (mcpChild) { try { mcpChild.kill('SIGTERM'); } catch (e) {} mcpChild = null; }
+  mcpStatus = 'stopped'; mcpLastError = '';
+  return { running: false, status: mcpStatus };
+}
+ipcMain.handle('mcp:status', () => {
+  let enabled = false;
+  try { const d = readDb(); enabled = !!(d && d.settings && d.settings.mcpEnabled); } catch (e) { /* উপেক্ষা */ }
+  return {
+    enabled, running: !!mcpChild, status: mcpStatus, error: mcpLastError,
+    serverPath: mcpServerFile(), serverExists: fs.existsSync(mcpServerFile()),
+    dataDir: app.getPath('userData')
+  };
+});
+ipcMain.handle('mcp:setEnabled', (_e, enabled) => (enabled ? startMcp() : stopMcp()));
+ipcMain.handle('mcp:connection', () => mcpConnectionDetails());
+ipcMain.handle('mcp:audit', () => readAuditTail(50));
+/* Renderer তার বর্তমান পর্দার অবস্থা জানায় (get_screen_state টুলের
+   জন্য) — শুধু view/counts/ব্যালেন্স সারাংশ; কোনো গোপন কিছু নয়, আর
+   64 KB-র বেশি হলে ফেলে দেওয়া হয়। */
+let screenStateTimer = null;
+ipcMain.handle('screen:report', (_e, state) => {
+  if (!state || typeof state !== 'object') return false;
+  clearTimeout(screenStateTimer);
+  screenStateTimer = setTimeout(() => {
+    try {
+      const s = JSON.stringify(state);
+      if (s.length > 64 * 1024) return;
+      fs.mkdirSync(path.dirname(screenStateFile()), { recursive: true });
+      fs.writeFileSync(screenStateFile(), s, 'utf8');
+    } catch (e) { /* উপেক্ষা */ }
+  }, 400);
+  return true;
+});
+
 /* ---------- উইন্ডো ---------- */
 function createWindow() {
   win = new BrowserWindow({
@@ -240,7 +365,20 @@ app.whenReady().then(() => {
   migrateLegacyData();
   // দিনে একবার স্বয়ংক্রিয় ব্যাকআপ (চালুর সময়) – একই দিনে ফাইল overwrite হয়
   try { autoBackup('auto-', `auto-${stamp().slice(0, 10)}.itcb`); } catch { /* উপেক্ষা */ }
+  /* v2.2.0 Phase D: বাইরের লেখা (standalone MCP সার্ভার) ধরা — data.json
+     বদলালে renderer-কে জানানো হয়, সে আবার লোড করে। polling (watchFile)
+     ব্যবহার করা হয়েছে, কারণ atomic লেখা (tmp → rename) fs.watch-কে
+     কিছু প্ল্যাটফর্মে থামিয়ে দেয়। নিজের লেখা দমন করা হয়। */
+  try {
+    fs.watchFile(dataFile(), { interval: 1000, persistent: false }, (curr, prev) => {
+      if (!curr || !prev || curr.mtimeMs === prev.mtimeMs) return;
+      if (Date.now() < suppressWatchUntil) return;
+      notifyRendererExternalChange();
+    });
+  } catch (e) { /* উপেক্ষা — watcher ছাড়াই চলবে */ }
+  /* MCP চালু থাকলে (Settings-এ আগে চালু করা) সার্ভার fork করা হয়। */
+  try { const db0 = readDb(); if (db0 && db0.settings && db0.settings.mcpEnabled) startMcp(); } catch (e) { /* উপেক্ষা */ }
   createWindow();
 });
-app.on('before-quit', () => { try { autoBackup('auto-', `auto-${stamp().slice(0, 10)}.itcb`); } catch { /* উপেক্ষা */ } });
+app.on('before-quit', () => { stopMcp(); try { autoBackup('auto-', `auto-${stamp().slice(0, 10)}.itcb`); } catch { /* উপেক্ষা */ } });
 app.on('window-all-closed', () => app.quit());

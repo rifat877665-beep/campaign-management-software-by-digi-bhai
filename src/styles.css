@@ -400,3 +400,6 @@ body.gated .app{display:none}
   .modal{box-shadow:none;width:100%;max-height:none}
   body{background:#fff;color:#000}
 }
+
+/* v2.2.0 Phase D — Settings → MCP: সংযোগের JSON ব্লক (থিম-সচেতন)। */
+.mcp-conn{font-family:ui-monospace,Consolas,"Courier New",monospace;font-size:12px;line-height:1.6;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px;overflow:auto;max-height:220px;white-space:pre-wrap;word-break:break-all;margin:8px 0 0}

@@ -48,8 +48,8 @@ Get the latest release (Windows installer, portable EXE, Windows zip, Android AP
 
 ## Roadmap
 
-- **v2.2** — Google sign-in (alongside email/password, not replacing it — Phase C-তে হয়েছে, তবে Firebase Console-এ Google একবার চালু করতে হয়), login gate + devices list (Phase C-তে হয়েছে), Google Drive backup/restore (hidden `appDataFolder`), in-app updater from GitHub Releases.
-- **v2.3** — local MCP server inside the app that only your own Muse connects to (optional, off by default). Exactly three things: read per-client spend and remaining balance, input daily spend, and add a new customer when you ask. Fund management stays manual always. Balance below $5 → Muse flags it with a ready WhatsApp message (one-tap send).
+- **v2.2** — Google sign-in (alongside email/password, not replacing it — Phase C-তে হয়েছে, তবে Firebase Console-এ Google একবার চালু করতে হয়), login gate + devices list (Phase C-তে হয়েছে), local MCP server (Muse-only, opt-in, off by default — Phase D-তে হয়েছে), Google Drive backup/restore (hidden `appDataFolder`), in-app updater from GitHub Releases.
+- **v2.3** — Meta spend sync + balance alerts: connect the ad account (Meta Marketing API, read-only), auto-discover new campaigns, pull spend on a daily schedule, fund − spend = balance per client; balance below $5 → a ready WhatsApp message (one-tap send). Fund management stays manual always.
 
 ## For developers
 
@@ -74,4 +74,4 @@ This project is open source. The license file will be added when the repository 
 
 **ডাউনলোড:** [GitHub Releases](https://github.com/rifat877665-beep/campaign-management-software-by-digi-bhai/releases) থেকে Windows installer / Portable / Android APK নিন।
 
-**পরের ধাপ:** v2.2-তে Google লগইন (Phase C-তে হয়েছে — Firebase Console-এ Google একবার চালু করতে হয়, SYNC-SETUP.md ধাপ ৪খ দেখুন) + লগইন গেট + ডিভাইস তালিকা (Phase C-তে হয়েছে) + Drive ব্যাকআপ + ইন-অ্যাপ আপডেটার; v2.3-তে Muse-এর সাথে (শুধু Muse) MCP কানেকশন — খরচের হিসাব দেখা ও বসানো, নতুন কাস্টমার যোগ করা।
+**পরের ধাপ:** v2.2-তে Google লগইন (Phase C-তে হয়েছে — Firebase Console-এ Google একবার চালু করতে হয়, SYNC-SETUP.md ধাপ ৪খ দেখুন) + লগইন গেট + ডিভাইস তালিকা (Phase C-তে হয়েছে) + লোকাল MCP সার্ভার (Phase D-তে হয়েছে — শুধু আপনার নিজের Muse, opt-in) + Drive ব্যাকআপ + ইন-অ্যাপ আপডেটার; v2.3-তে Meta খরচ সিঙ্ক + ব্যালেন্স সতর্কতা — খরচের হিসাব দেখা ও বসানো, নতুন কাস্টমার যোগ করা (MCP দিয়ে) এখনই করা যায়।

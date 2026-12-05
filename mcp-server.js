@@ -1,0 +1,477 @@
+'use strict';
+/* Campaign Management Software by Digi Bhai — local MCP server (v2.2.0 Phase D)
+   Muse-only, OPT-IN, OFF BY DEFAULT. stdio transport ONLY (newline-delimited
+   JSON-RPC 2.0, MCP-style) — no TCP port, no HTTP server, never listens on
+   any socket. Runnable two ways:
+     1. Directly by the user's own Muse:  node mcp-server.js
+        (command + data dir shown in the app's Settings → MCP section).
+     2. Spawned by Electron main.js (fork, env CMSDB_MCP_MANAGED=1) when the
+        user enables MCP in Settings — this instance has no external client
+        on its stdio; it exists so the app can show status and so its writes
+        go through the main process (see below).
+   DATA: reads/writes the LOCAL data.json only (the same file main.js owns).
+   NEVER talks to Firestore or Firebase directly; the renderer's normal sync
+   carries MCP-made changes to the cloud afterwards. Every tool call re-reads
+   data.json fresh (no in-memory cache), and every write is atomic
+   (tmp → rename, previous copy kept as .bak — same as main.js), so a
+   standalone instance and the app can both write safely.
+   WRITE HANDOFF (no silent overwrite of MCP writes):
+     - Standalone mode: write data.json atomically + append audit.log.
+       main.js watches data.json and tells the renderer to reload.
+     - Managed mode (Electron fork): the new db + audit entry are sent to
+       the main process over the fork IPC channel ({type:'mcp-write'}); the
+       main process applies them through its own in-process write queue and
+       replies ({type:'mcp-write-result'}), then notifies the renderer to
+       reload. If the IPC channel is missing, it falls back to a direct
+       atomic write (same as standalone).
+   FUND IS MANUAL ALWAYS: there is no fund tool, no fund write, and no fund
+   read beyond the per-client balance summary inside get_client_spend.
+   NO SECRETS: no tool output ever contains Firebase config, tokens, Meta
+   secrets or passwords — outputs pass through sanitizeOutput() and the
+   unit test asserts it (test/mcp.test.js). */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const readline = require('readline');
+const Core = require('./src/core.js');
+
+const APP_NAME = 'Campaign Management Software by Digi Bhai';
+const SERVER_NAME = 'cm-software-mcp';
+const SERVER_VERSION = '2.2.0';
+const PROTOCOL_VERSION = '2024-11-05';
+const SECRET_KEY_RE = /apiKey|api_key|authToken|idToken|refreshToken|accessToken|password|passwd|secret|privateKey|firebase|firestore|metaSecret/i;
+const WRITE_TIMEOUT_MS = 10000;
+
+/* ---------- data dir ---------- */
+function defaultUserDataDir() {
+  if (process.platform === 'win32') {
+    return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), APP_NAME);
+  }
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', APP_NAME);
+  }
+  return path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), APP_NAME);
+}
+function resolveDataDir() {
+  if (process.env.CMSDB_MCP_DATA_DIR) return process.env.CMSDB_MCP_DATA_DIR;
+  if (process.env.CMSDB_USERDATA) return process.env.CMSDB_USERDATA;
+  return defaultUserDataDir();
+}
+const dataFile = dir => path.join(dir, 'data.json');
+const auditFile = dir => path.join(dir, 'audit.log');
+const screenStateFile = dir => path.join(dir, 'screen-state.json');
+
+/* ---------- db read/write (atomic, mirrors main.js) ---------- */
+function readDb(dir) {
+  for (const f of [dataFile(dir), dataFile(dir) + '.bak']) {
+    try { if (fs.existsSync(f)) return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { /* next */ }
+  }
+  return null;
+}
+function writeDbAtomic(dir, db) {
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = dataFile(dir) + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(db), 'utf8');
+  if (fs.existsSync(dataFile(dir))) fs.copyFileSync(dataFile(dir), dataFile(dir) + '.bak');
+  fs.renameSync(tmp, dataFile(dir));
+}
+
+/* ---------- audit log (MCP writes only, append-only JSONL) ---------- */
+function appendAudit(dir, entry) {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.appendFileSync(auditFile(dir), JSON.stringify(entry) + '\n', 'utf8');
+}
+function readAudit(dir, n) {
+  try {
+    const lines = fs.readFileSync(auditFile(dir), 'utf8').split('\n').filter(l => l.trim());
+    return lines.slice(-n).map(l => { try { return JSON.parse(l); } catch (e) { return null; } }).filter(Boolean);
+  } catch (e) { return []; }
+}
+
+/* ---------- secrets guard ---------- */
+function sanitizeOutput(value) {
+  if (Array.isArray(value)) return value.map(sanitizeOutput);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (SECRET_KEY_RE.test(k)) continue;
+      out[k] = sanitizeOutput(v);
+    }
+    return out;
+  }
+  return value;
+}
+function assertNoSecrets(value) {
+  const s = JSON.stringify(value);
+  const m = /"[^"]*(apiKey|api_key|authToken|idToken|refreshToken|accessToken|password|passwd|secret|privateKey|firebase|firestore)[^"]*"\s*:/i.exec(s);
+  if (m) throw new Error('refusing to return output containing a secret-like field: ' + m[0].slice(0, 60));
+}
+
+const r2 = n => Math.round((+n || 0) * 100) / 100;
+
+/* ---------- customer lookup ---------- */
+function findCustomer(db, args) {
+  const id = String(args.customerId || '').trim();
+  const code = String(args.code || '').trim();
+  const name = String(args.name || '').trim();
+  if (id) {
+    const c = db.customers.find(x => x.id === id);
+    if (c) return c;
+    throw toolError('customer not found for id: ' + id);
+  }
+  if (code) {
+    const c = db.customers.find(x => (x.code || '').toLowerCase() === code.toLowerCase());
+    if (c) return c;
+    throw toolError('customer not found for code: ' + code);
+  }
+  if (name) {
+    const low = name.toLowerCase();
+    const exact = db.customers.filter(x => (x.name || '').toLowerCase() === low);
+    if (exact.length === 1) return exact[0];
+    if (exact.length > 1) throw toolError('multiple customers named "' + name + '": ' + exact.map(x => x.code).join(', ') + ' — use code instead');
+    const partial = db.customers.filter(x => (x.name || '').toLowerCase().includes(low));
+    if (partial.length === 1) return partial[0];
+    if (partial.length > 1) throw toolError('multiple customers match "' + name + '": ' + partial.map(x => x.code + ' ' + x.name).join('; ') + ' — use code instead');
+    throw toolError('customer not found for name: ' + name);
+  }
+  return null;
+}
+function customerBalance(db, c) {
+  const s = Core.customerSummary(db, c);
+  return {
+    code: c.code, name: c.name, page: c.page || '', phone: c.phone || '',
+    transactions: s.count, receivedUsd: r2(s.received), usedUsd: r2(s.used),
+    remainingUsd: r2(s.remaining), dueBdt: r2(s.dueBdt), status: s.status
+  };
+}
+function markOutbox(db, type, id) {
+  if (!db.syncMeta || !Array.isArray(db.syncMeta.outbox)) return;
+  db.syncMeta.outbox = db.syncMeta.outbox.filter(o => !(o.type === type && o.id === id));
+  db.syncMeta.outbox.push({ type, id, updatedAt: new Date().toISOString() });
+}
+
+/* ---------- tool errors ---------- */
+function toolError(message, extra) {
+  const e = new Error(message);
+  e.isToolError = true;
+  if (extra) e.extra = extra;
+  return e;
+}
+
+/* ---------- tools ---------- */
+const TOOLS = [
+  {
+    name: 'get_client_spend',
+    description: 'Per-client ad spend and remaining balance. Give a customer id, code (CUST-xxx) or name for one client, or all:true (or nothing) for every client with balances.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        customerId: { type: 'string', description: 'Internal customer id' },
+        code: { type: 'string', description: 'Customer code, e.g. CUST-001' },
+        name: { type: 'string', description: 'Customer name (exact, or unique partial match)' },
+        all: { type: 'boolean', description: 'List all customers with balances' }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'add_daily_spend',
+    description: 'Add daily ad spend ($) to a transaction. Uses the customer\'s latest Running transaction unless transactionId is given. Amount must be > 0 and not exceed the remaining balance (plus a tiny tolerance) unless allowOverspend:true is passed explicitly.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        customerId: { type: 'string' },
+        code: { type: 'string', description: 'Customer code, e.g. CUST-001' },
+        name: { type: 'string', description: 'Customer name' },
+        transactionId: { type: 'string', description: 'Transaction id; defaults to the latest Running transaction' },
+        amount: { type: 'number', description: 'Spend in USD, must be > 0' },
+        allowOverspend: { type: 'boolean', description: 'Allow spend past the remaining balance (creates a Due). Default false.' }
+      },
+      required: ['amount'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'add_customer',
+    description: 'Add a new customer. Name is required; page name and phone as dictated. Assigns the next CUST-xxx code automatically.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Customer name (required)' },
+        page: { type: 'string', description: 'Facebook Page name' },
+        phone: { type: 'string', description: 'Phone number' }
+      },
+      required: ['name'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'get_screen_state',
+    description: 'READ-ONLY: the app\'s current view/route and a summary of what is visible (counts, selected customer, balances). Returns state only — never screenshots, never secrets.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false }
+  }
+];
+
+/* Persist a mutated db + audit entry.
+   Managed mode: via the main process IPC queue (with direct-write fallback).
+   Standalone mode: atomic write + audit append, directly. */
+let writeSeq = 0;
+const pendingWrites = new Map();
+function persistDb(dir, db, auditEntry) {
+  const managed = process.env.CMSDB_MCP_MANAGED === '1' && typeof process.send === 'function';
+  if (!managed) {
+    writeDbAtomic(dir, db);
+    if (auditEntry) appendAudit(dir, auditEntry);
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const id = 'w' + (++writeSeq) + '-' + Date.now().toString(36);
+    const timer = setTimeout(() => {
+      pendingWrites.delete(id);
+      // IPC reply never came (main busy/gone) — fall back to a direct
+      // atomic write so the user's spend is not lost silently.
+      try {
+        writeDbAtomic(dir, db);
+        if (auditEntry) appendAudit(dir, auditEntry);
+        resolve();
+      } catch (e) { reject(e); }
+    }, WRITE_TIMEOUT_MS);
+    pendingWrites.set(id, { resolve, reject, timer, dir, db, auditEntry });
+    try {
+      process.send({ type: 'mcp-write', id, db, audit: auditEntry || null });
+    } catch (e) {
+      clearTimeout(timer);
+      pendingWrites.delete(id);
+      try {
+        writeDbAtomic(dir, db);
+        if (auditEntry) appendAudit(dir, auditEntry);
+        resolve();
+      } catch (e2) { reject(e2); }
+    }
+  });
+}
+function handleIpcWriteResult(msg) {
+  if (!msg || msg.type !== 'mcp-write-result' || !pendingWrites.has(msg.id)) return;
+  const p = pendingWrites.get(msg.id);
+  pendingWrites.delete(msg.id);
+  clearTimeout(p.timer);
+  if (msg.ok) p.resolve();
+  else {
+    try {
+      writeDbAtomic(p.dir, p.db);
+      if (p.auditEntry) appendAudit(p.dir, p.auditEntry);
+      p.resolve();
+    } catch (e) { p.reject(new Error(msg.error || e.message)); }
+  }
+}
+
+function readScreenState(dir) {
+  try {
+    const raw = fs.readFileSync(screenStateFile(dir), 'utf8');
+    const st = JSON.parse(raw);
+    if (!st || typeof st !== 'object') return null;
+    return st;
+  } catch (e) { return null; }
+}
+
+/* Tool implementations. Each receives (dir, args) and returns a plain
+   result object (already sanitized); writes persist + audit. */
+async function callTool(dir, name, args) {
+  args = (args && typeof args === 'object' && !Array.isArray(args)) ? args : {};
+  const db = Core.ensure(readDb(dir));
+  const now = new Date().toISOString();
+  const source = process.env.CMSDB_MCP_MANAGED === '1' ? 'mcp-managed' : 'mcp-standalone';
+
+  if (name === 'get_client_spend') {
+    const c = findCustomer(db, args);
+    const list = c ? [c] : db.customers.slice().sort((a, b) => String(a.code || '').localeCompare(String(b.code || '')));
+    const out = { customers: list.map(x => customerBalance(db, x)) };
+    assertNoSecrets(out);
+    return sanitizeOutput(out);
+  }
+
+  if (name === 'add_daily_spend') {
+    const amount = +args.amount;
+    if (!isFinite(amount) || amount <= 0) throw toolError('amount must be a number greater than 0 (got: ' + JSON.stringify(args.amount) + ')');
+    const c = findCustomer(db, args);
+    if (!c) throw toolError('add_daily_spend needs a customer: pass customerId, code or name');
+    let tx = null;
+    if (args.transactionId) {
+      tx = db.tx.find(t => t.id === String(args.transactionId));
+      if (!tx) throw toolError('transaction not found: ' + args.transactionId);
+      if (tx.customerId !== c.id) throw toolError('transaction ' + args.transactionId + ' does not belong to customer ' + c.code);
+    } else {
+      const running = db.tx.filter(t => t.customerId === c.id && t.status === 'Running')
+        .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+      tx = running[0] || null;
+      if (!tx) throw toolError('customer ' + c.code + ' (' + c.name + ') has no Running transaction — add a transaction in the app first, then add spend to it');
+    }
+    const before = Core.calcTx(tx);
+    if (amount > before.remaining + Core.EPS && !args.allowOverspend) {
+      throw toolError(
+        'spend $' + r2(amount).toFixed(2) + ' exceeds the remaining balance $' + r2(before.remaining).toFixed(2) +
+        ' for ' + c.code + ' (' + c.name + '). Pass allowOverspend:true to record it anyway (it will create a Due).',
+        { code: 'overspend', customerCode: c.code, transactionId: tx.id, amount: r2(amount), remainingUsd: r2(before.remaining) }
+      );
+    }
+    tx.used = (+tx.used || 0) + amount;
+    tx.updatedAt = now;
+    markOutbox(db, 'tx', tx.id);
+    const after = Core.calcTx(tx);
+    const result = sanitizeOutput({
+      customer: { code: c.code, name: c.name },
+      transactionId: tx.id, date: tx.date || '', amountAddedUsd: r2(amount),
+      usedUsd: r2(after.used), remainingUsd: r2(after.remaining),
+      status: after.status, dueBdt: r2(Math.max(0, -after.remaining) * Core.customerRate(db.settings)),
+      overspend: after.remaining < -Core.EPS
+    });
+    assertNoSecrets(result);
+    await persistDb(dir, db, {
+      ts: now, tool: name, source,
+      args: { customerCode: c.code, transactionId: tx.id, amount: r2(amount), allowOverspend: !!args.allowOverspend },
+      result: { usedUsd: result.usedUsd, remainingUsd: result.remainingUsd, status: result.status }
+    });
+    return result;
+  }
+
+  if (name === 'add_customer') {
+    const custName = String(args.name || '').trim();
+    if (!custName) throw toolError('add_customer needs a name');
+    const dup = db.customers.find(x => (x.name || '').toLowerCase() === custName.toLowerCase());
+    if (dup) throw toolError('a customer named "' + custName + '" already exists (' + dup.code + ') — use that customer instead of adding a duplicate', { code: 'duplicate', existingCode: dup.code });
+    const nc = {
+      id: Core.uid(), code: Core.nextCustId(db), name: custName,
+      page: String(args.page || '').trim(), phone: String(args.phone || '').trim()
+    };
+    db.customers.push(nc);
+    markOutbox(db, 'customers', nc.id);
+    const result = sanitizeOutput({ code: nc.code, id: nc.id, name: nc.name, page: nc.page, phone: nc.phone });
+    assertNoSecrets(result);
+    await persistDb(dir, db, {
+      ts: now, tool: name, source,
+      args: { code: nc.code, name: nc.name, page: nc.page, phone: nc.phone },
+      result: { code: nc.code }
+    });
+    return result;
+  }
+
+  if (name === 'get_screen_state') {
+    const st = readScreenState(dir);
+    if (!st) {
+      const out = { appOpen: false, view: null, note: 'app is not reporting its screen state right now (app closed, or MCP was just enabled — open the app and it will report)' };
+      assertNoSecrets(out);
+      return sanitizeOutput(out);
+    }
+    const out = sanitizeOutput({
+      appOpen: true, view: st.view || null, viewLabel: st.viewLabel || null,
+      selectedCustomer: st.selectedCustomer || null,
+      counts: st.counts || {}, balances: st.balances || {},
+      updatedAt: st.updatedAt || null,
+      stale: st.updatedAt ? (Date.now() - new Date(st.updatedAt).getTime() > 10 * 60 * 1000) : true
+    });
+    assertNoSecrets(out);
+    return out;
+  }
+
+  throw toolError('unknown tool: ' + name);
+}
+
+/* ---------- JSON-RPC 2.0 over stdio ---------- */
+function rpcError(id, code, message, data) {
+  const e = { jsonrpc: '2.0', id: id === undefined ? null : id, error: { code, message } };
+  if (data !== undefined) e.error.data = data;
+  return e;
+}
+function rpcResult(id, result) {
+  return { jsonrpc: '2.0', id, result };
+}
+function toolResultText(result) {
+  return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], isError: false };
+}
+function toolErrorText(err) {
+  const payload = { error: err.message };
+  if (err.extra) payload.details = err.extra;
+  return { content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }], isError: true };
+}
+
+async function handleRequest(dir, msg) {
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
+    return rpcError(null, -32600, 'Invalid Request: expected a JSON-RPC object');
+  }
+  if (msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
+    return rpcError(msg.id === undefined ? null : msg.id, -32600, 'Invalid Request: missing jsonrpc "2.0" or method');
+  }
+  const isNotification = msg.id === undefined;
+  const id = msg.id === undefined ? null : msg.id;
+
+  switch (msg.method) {
+    case 'initialize': {
+      const clientVersion = (msg.params && msg.params.protocolVersion) || PROTOCOL_VERSION;
+      return rpcResult(id, {
+        protocolVersion: clientVersion,
+        capabilities: { tools: {} },
+        serverInfo: { name: SERVER_NAME, version: SERVER_VERSION }
+      });
+    }
+    case 'notifications/initialized':
+    case 'notifications/cancelled':
+      return null; // notification: no reply
+    case 'ping':
+      return rpcResult(id, {});
+    case 'tools/list':
+      return rpcResult(id, { tools: TOOLS });
+    case 'tools/call': {
+      const params = msg.params || {};
+      const toolName = params.name;
+      if (typeof toolName !== 'string' || !toolName) return rpcError(id, -32602, 'Invalid params: tools/call needs a tool name');
+      if (!TOOLS.some(t => t.name === toolName)) return rpcError(id, -32602, 'Unknown tool: ' + toolName);
+      try {
+        const result = await callTool(dir, toolName, params.arguments || {});
+        return rpcResult(id, toolResultText(result));
+      } catch (e) {
+        if (e && e.isToolError) return rpcResult(id, toolErrorText(e));
+        return rpcError(id, -32603, 'Internal error: ' + (e && e.message ? e.message : String(e)));
+      }
+    }
+    default:
+      if (isNotification) return null;
+      return rpcError(id, -32601, 'Method not found: ' + msg.method);
+  }
+}
+
+function startServer() {
+  const dir = resolveDataDir();
+  const rl = readline.createInterface({ input: process.stdin, terminal: false });
+  if (typeof process.send === 'function') process.on('message', handleIpcWriteResult);
+  rl.on('line', line => {
+    (async () => {
+      if (!line.trim()) return;
+      let msg;
+      try { msg = JSON.parse(line); } catch (e) {
+        process.stdout.write(JSON.stringify(rpcError(null, -32700, 'Parse error: ' + e.message)) + '\n');
+        return;
+      }
+      let res;
+      try { res = await handleRequest(dir, msg); } catch (e) {
+        res = rpcError(msg && msg.id !== undefined ? msg.id : null, -32603, 'Internal error: ' + (e && e.message ? e.message : String(e)));
+      }
+      if (res) process.stdout.write(JSON.stringify(res) + '\n');
+    })().catch(e => {
+      // Never crash on a bad line: report and keep serving.
+      try { process.stdout.write(JSON.stringify(rpcError(null, -32603, 'Internal error: ' + (e && e.message ? e.message : String(e)))) + '\n'); } catch (_) { /* ignore */ }
+      process.stderr.write('mcp-server error: ' + (e && e.stack ? e.stack : String(e)) + '\n');
+    });
+  });
+  rl.on('close', () => process.exit(0));
+  process.on('SIGTERM', () => process.exit(0));
+  process.on('SIGINT', () => process.exit(0));
+}
+
+if (require.main === module) startServer();
+
+module.exports = {
+  SERVER_NAME, SERVER_VERSION, PROTOCOL_VERSION, TOOLS,
+  resolveDataDir, readDb, writeDbAtomic, appendAudit, readAudit,
+  sanitizeOutput, assertNoSecrets, callTool, handleRequest, findCustomer,
+  customerBalance, readScreenState, startServer
+};
