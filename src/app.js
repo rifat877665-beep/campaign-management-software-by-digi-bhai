@@ -14,6 +14,7 @@ const Sync = window.Sync;
 const FirebaseSync = window.FirebaseSync;
 const DriveUpdater = window.DriveUpdater || null;
 const SpendImport = window.SpendImport; /* v2.3.0 Phase 3 (H2) — দৈনিক খরচের CSV ইমপোর্ট */
+const BridgeCmd = window.BridgeCommands || null; /* v2.4.0 — দ্বিমুখী Drive bridge কমান্ড (MCP-র সঙ্গে ভাগ করা লজিক) */
 const Receipt = window.Receipt; /* v2.3.0 Phase 3 (Q1) — পেমেন্টের রসিদ */
 /* v2.2.0 Phase E — Drive ব্যাকআপ + ইন-অ্যাপ আপডেটার:
    driveState/updaterState শুধু এই সেশনের UI অবস্থা (কখনো db-তে নয়)।
@@ -723,6 +724,11 @@ async function runIntervalCheck() {
       toast(t('rep.lowAlertToast') + ': ' + res.newlyLow.map(r => r.c.name + ' ($' + r.s.remaining.toFixed(2) + ')').join(', '));
       audit('report.lowAlert', res.newlyLow.map(r => r.c.name + ' $' + r.s.remaining.toFixed(2)).join('; '));
     }
+    /* v2.4.0 — দ্বিমুখী Drive bridge: একই চক্রে একবার কমান্ড দেখা
+       + state.json তাজা করা (runBridgeCycle — আলাদা টাইমার নয়)।
+       Google লিংক না থাকলে runBridgeCycle নিজেই কিছু করে না;
+       ব্যর্থ হলেও এই চেক থামে না, পরের চক্রে আবার হবে। */
+    try { await runBridgeCycle({ manual: false }); } catch (e) { /* চক্র নিজেই অডিট করে */ }
     const ov = $('#overlay');
     if (!ov || ov.classList.contains('hidden')) render();
   } catch (e) { /* চেক ব্যর্থ হলেও অ্যাপ চলবে; পরের চক্রে আবার হবে */ }
@@ -936,6 +942,211 @@ async function showMumaxNow() {
     toast(DriveUpdater.isTokenExpiredError(e) ? t('drive.tokenExpired') : t('bridge.failed') + (e.message ? ': ' + e.message : ''), true);
     if (view === 'settings') { const l = $('#bridgeLine'); if (l) l.textContent = bridgeLineText(); }
     return false;
+  } finally {
+    bridgeState.busy = false;
+  }
+}
+/* ---------- Drive bridge — দ্বিমুখী কমান্ড (v2.4.0) ----------
+   Mumax "CM Software" Drive ফোল্ডারে cmd-<id>.json ফাইল লেখে;
+   অ্যাপ (খোলা থাকলে, Google লিংক থাকলে) সিঙ্ক-চক্রে (runIntervalCheck
+   — আলাদা আগ্রাসী টাইমার নয়) সেগুলো পড়ে, কঠোর যাচাই করে চালায়,
+   cmd-<id>.result.json ফাইলে ফল লেখে, তারপর কমান্ড ফাইলটি মুছে
+   ফেলে। একই id কখনো দুইবার চলে না — db.settings.bridgeExecutedIds-এ
+   (সর্বশেষ ২০০টি, রিস্টার্টেও থাকে, সিঙ্কও হয়) মনে রাখা হয়।
+   Google লিংক না থাকলে কোনো কমান্ড চলে না, কিছুই লেখা হয় না।
+   প্রতিটি কমান্ড (পাওয়া / চলা / বাতিল / ডুপ্লিকেট-বাদ) কেন্দ্রীয়
+   audit() দিয়ে Activity log-এ যায়। state.json একই চক্রে নিজে
+   থেকেও তাজা হয় (ডিফল্ট ON — Settings-এ বন্ধ করা যায়); screen.png
+   আগের মতোই শুধু "Mumax-কে দেখাও" চাপলে যায়। বিস্তারিত:
+   DRIVE-BRIDGE.md। */
+function bridgeAutoRefreshEnabled() {
+  if (!db || !db.settings) return true;
+  return BridgeCmd ? BridgeCmd.isAutoRefreshEnabled(db.settings) : (db.settings.bridgeAutoRefresh !== false);
+}
+function bridgeExecutedIds() {
+  if (!db || !db.settings || !BridgeCmd) return [];
+  return BridgeCmd.loadExecutedIds(db.settings);
+}
+function bridgeStatusText() {
+  if (!driveToken()) return t('drive.notLinked');
+  if (bridgeState.lastError) return t('bridge.error') + (bridgeState.lastError.code ? ' (' + bridgeState.lastError.code + ')' : '');
+  return t('bridge.ready');
+}
+function bridgeRefreshText() {
+  const at = db && db.settings ? db.settings.bridgeLastStateAt : null;
+  if (!at) return t('bridge.never');
+  return new Date(at).toLocaleString();
+}
+function bridgeLastCommandText() {
+  const c = db && db.settings ? db.settings.bridgeLastCommand : null;
+  if (!c || !c.id) return t('bridge.noCommands');
+  const when = c.at ? new Date(c.at).toLocaleString() : '';
+  return c.id + ' · ' + c.kind + ' · ' + when + (c.ok ? ' ✔' : ' ✘' + (c.error ? ' ' + c.error : ''));
+}
+function refreshBridgeLines() {
+  const s = $('#bridgeStatusLine'); if (s) s.textContent = bridgeStatusText();
+  const r = $('#bridgeRefreshLine'); if (r) r.textContent = bridgeRefreshText();
+  const c = $('#bridgeCmdLine'); if (c) c.textContent = bridgeLastCommandText();
+  const b = $('#bridgeAutoBtn'); if (b) b.textContent = bridgeAutoRefreshEnabled() ? 'ON' : 'OFF';
+}
+function setBridgeLastCommand(id, kind, ok, error) {
+  if (!db || !db.settings) return;
+  db.settings.bridgeLastCommand = { id: String(id || ''), kind: String(kind || ''), at: new Date().toISOString(), ok: !!ok, error: error || '' };
+  Store.save(db).catch(() => {});
+  if (view === 'settings') refreshBridgeLines();
+}
+/* state.json শুধু (স্ক্রিনশট ছাড়া) তাজা করে লেখা — auto-refresh
+   আর get_state কমান্ড, দুটোই এই একই পথে যায়। Google লিংক না
+   থাকলে চুপচাপ false (কিছুই লেখা হয় না)। */
+async function refreshBridgeStateFile(opts) {
+  const silent = !!(opts && opts.silent);
+  if (!DriveUpdater || !BridgeCmd) return false;
+  if (!driveToken()) return false;
+  try {
+    const stateText = await buildBridgeStateText();
+    const client = driveClient();
+    if (!client) return false;
+    const folder = await client.ensureBridgeFolder();
+    await client.uploadBridgeFile(folder.id, DriveUpdater.BRIDGE_STATE_NAME, 'application/json', stateText);
+    db.settings.bridgeLastStateAt = new Date().toISOString();
+    await Store.save(db);
+    bridgeState.lastError = null;
+    if (view === 'settings') refreshBridgeLines();
+    return true;
+  } catch (e) {
+    bridgeState.lastError = e;
+    if (!silent) toast(DriveUpdater.isTokenExpiredError(e) ? t('drive.tokenExpired') : t('bridge.failed') + (e.message ? ': ' + e.message : ''), true);
+    return false;
+  }
+}
+function bridgeDeps() {
+  return {
+    Core: C,
+    SpendImport,
+    resolveSpendCustomer: (dbArg, args) => BridgeCmd.resolveSpendCustomerByPage(dbArg, args, { SpendImport }),
+    nowISO: new Date().toISOString()
+  };
+}
+async function writeBridgeResult(client, folderId, id, ok, payload) {
+  const content = JSON.stringify(BridgeCmd.buildResult(id, ok, payload), null, 2);
+  return client.uploadResultFile(folderId, BridgeCmd.resultFileName(id), content);
+}
+/* কমান্ড ফাইল মুছে ফেলা (চালানোর পর)। মুছতে না পারলে ফাইলটি
+   থেকে যায় — পরের চক্রে executed-id স্মৃতি ডুপ্লিকেট ধরে আবার
+   চালাবে না, শুধু ফল আবার লিখে মুছতে চেষ্টা করবে। */
+async function consumeBridgeCommand(client, fileId) {
+  try { await client.deleteFile(fileId); return true; }
+  catch (e) { audit('bridge.cycleFailed', 'command file could not be deleted — ' + (e.message || e.code || 'drive-error')); return false; }
+}
+/* একটা কমান্ড ফাইল: ডাউনলোড → যাচাই → (ডুপ্লিকেট হলে বাদ) →
+   চালানো → ফল লেখা → মুছে ফেলা। ফেরত: 'executed' | 'rejected' |
+   'duplicate' | 'error'। কখনো throw করে না — ব্যর্থতা ফল ফাইলে
+   (error কোড) আর অডিটে যায়, অ্যাপ কখনো crash করে না। */
+async function processBridgeCommandFile(client, folderId, file) {
+  const nameId = BridgeCmd.commandIdFromFileName(file.name);
+  let text;
+  try {
+    text = await client.downloadCommandFile(file.id);
+  } catch (e) {
+    audit('bridge.cycleFailed', (nameId || file.name) + ': download failed — ' + (e.message || e.code || 'drive-error'));
+    return 'error';
+  }
+  const parsed = BridgeCmd.parseCommandFile(text);
+  if (!parsed.ok) {
+    const rid = (parsed.command && typeof parsed.command.id === 'string' && parsed.command.id) || nameId || 'unknown';
+    const kind = (parsed.command && parsed.command.kind) || '';
+    try { await writeBridgeResult(client, folderId, rid, false, { code: parsed.error, message: parsed.message || '' }); }
+    catch (e) { return 'error'; } /* ফল লেখা যায়নি — ফাইল রেখে দেওয়া হলো, পরের চক্রে আবার হবে */
+    audit('bridge.rejected', rid + (kind ? ' (' + kind + ')' : '') + ': ' + parsed.error);
+    setBridgeLastCommand(rid, kind || '?', false, parsed.error);
+    await consumeBridgeCommand(client, file.id);
+    return 'rejected';
+  }
+  const cmd = parsed.command;
+  /* ফাইলের নামের id আর body-র id না মিললে কখনো চালানো হয় না। */
+  if (nameId && nameId !== cmd.id) {
+    try { await writeBridgeResult(client, folderId, cmd.id, false, { code: 'id-mismatch', message: 'file name id "' + nameId + '" does not match body id "' + cmd.id + '"' }); }
+    catch (e) { return 'error'; }
+    audit('bridge.rejected', cmd.id + ' (' + cmd.kind + '): id-mismatch');
+    setBridgeLastCommand(cmd.id, cmd.kind, false, 'id-mismatch');
+    await consumeBridgeCommand(client, file.id);
+    return 'rejected';
+  }
+  if (bridgeExecutedIds().includes(cmd.id)) {
+    try { await writeBridgeResult(client, folderId, cmd.id, true, { duplicate: true, note: 'already executed' }); }
+    catch (e) { return 'error'; }
+    audit('bridge.duplicate', cmd.id + ' (' + cmd.kind + ') — already executed, skipped');
+    setBridgeLastCommand(cmd.id, cmd.kind, true, null);
+    await consumeBridgeCommand(client, file.id);
+    return 'duplicate';
+  }
+  let out;
+  try {
+    out = BridgeCmd.executeCommand(db, cmd, bridgeDeps());
+  } catch (e) {
+    const code = (e && e.code) || 'execution-failed';
+    try { await writeBridgeResult(client, folderId, cmd.id, false, { code, message: (e && e.message) || '' }); }
+    catch (e2) { return 'error'; }
+    audit('bridge.rejected', cmd.id + ' (' + cmd.kind + '): ' + code);
+    setBridgeLastCommand(cmd.id, cmd.kind, false, code);
+    await consumeBridgeCommand(client, file.id);
+    return 'rejected';
+  }
+  /* বদল চুপচাপ সংরক্ষণ (টোস্ট নয়, রি-রেন্ডার নয়) + সিঙ্কের
+     জন্য outbox-এ তোলা — commit()-এর মতোই, শুধু নীরবে। */
+  if (out.changed) {
+    for (const ch of (out.outbox || [])) Sync.markChanged(db, ch.type, ch.id);
+    if (db.settings) db.settings._updatedAt = new Date().toISOString();
+    await Store.save(db).catch(() => {});
+    scheduleSync();
+  }
+  /* id আগেই মনে রাখা হয় — ফল লিখতে গিয়ে ব্যর্থ হলেও পরের চক্রে
+     এটা ডুপ্লিকেট-বাদ হবে, আবার চলবে না। */
+  db.settings.bridgeExecutedIds = BridgeCmd.recordExecutedId(bridgeExecutedIds(), cmd.id);
+  await Store.save(db).catch(() => {});
+  if (cmd.kind === 'get_state') await refreshBridgeStateFile({ silent: true });
+  try { await writeBridgeResult(client, folderId, cmd.id, true, out.result); }
+  catch (e) {
+    audit('bridge.cycleFailed', cmd.id + ': result write failed — ' + (e.message || ''));
+    return 'error';
+  }
+  audit('bridge.executed', cmd.id + ' (' + cmd.kind + ')' + (out.result && out.result.duplicate ? ' — duplicate spend, no change' : ''));
+  setBridgeLastCommand(cmd.id, cmd.kind, true, null);
+  await consumeBridgeCommand(client, file.id);
+  return 'executed';
+}
+/* একটা সম্মিলিত bridge চক্র: কমান্ড দেখা + (টগল ON থাকলে)
+   state.json তাজা করা। অ্যাপ খোলা + Google লিংক থাকলেই চলে;
+   না থাকলে { ok:false, reason:'not-linked' } — চুপচাপ, কিছুই
+   লেখা হয় না। হাতে চাপলে (manual) কলার টোস্ট দেখায়। */
+async function runBridgeCycle(opts) {
+  if (!db || !BridgeCmd || !DriveUpdater) return { ok: false, reason: 'unavailable' };
+  if (!driveToken()) return { ok: false, reason: 'not-linked' };
+  if (bridgeState.busy) return { ok: false, reason: 'busy' };
+  bridgeState.busy = true;
+  const summary = { received: 0, executed: 0, rejected: 0, duplicates: 0, errors: 0, refreshed: false };
+  try {
+    const client = driveClient();
+    if (!client) return { ok: false, reason: 'unavailable' };
+    const folder = await client.ensureBridgeFolder();
+    const files = await client.listCommandFiles(folder.id);
+    for (const f of files) {
+      const r = await processBridgeCommandFile(client, folder.id, f);
+      summary.received++;
+      if (r === 'executed') summary.executed++;
+      else if (r === 'rejected') summary.rejected++;
+      else if (r === 'duplicate') summary.duplicates++;
+      else summary.errors++;
+    }
+    if (bridgeAutoRefreshEnabled()) summary.refreshed = await refreshBridgeStateFile({ silent: true });
+    bridgeState.lastError = null;
+    if (view === 'settings') refreshBridgeLines();
+    return { ok: true, ...summary };
+  } catch (e) {
+    bridgeState.lastError = e;
+    audit('bridge.cycleFailed', e.message || String(e));
+    if (view === 'settings') refreshBridgeLines();
+    return { ok: false, reason: 'error', error: e.message || String(e) };
   } finally {
     bridgeState.busy = false;
   }
@@ -1716,6 +1927,16 @@ async function viewSettings(v, top) {
     <div class="row" style="margin-top:12px"><button class="btn pri sm" data-act="driveBackupNow" ${driveToken() ? '' : 'disabled'}>${esc(t('drive.backupNow'))}</button><button class="btn sm" data-act="driveRestore" ${driveToken() ? '' : 'disabled'}>${esc(t('drive.restore'))}</button><button class="btn sm" data-act="driveCheck" ${driveToken() ? '' : 'disabled'}>${esc(t('drive.checkBackup'))}</button></div>
     <div class="row" style="margin-top:10px"><span>${esc(t('drive.autoBackup'))}</span><span class="sp"></span><button class="btn sm" id="driveAutoBtn" data-act="driveAutoToggle">${driveAutoEnabled() ? 'ON' : 'OFF'}</button></div>
     <p class="hint">${esc(t('drive.autoBackupHint'))}</p>
+    <div class="sect">${esc(t('bridge.sectionTitle'))}</div>
+    <div class="list">
+      <div class="it"><span>${esc(t('bridge.status'))}</span><b id="bridgeStatusLine">${esc(bridgeStatusText())}</b></div>
+      <div class="it"><span>${esc(t('bridge.lastRefresh'))}</span><b id="bridgeRefreshLine">${esc(bridgeRefreshText())}</b></div>
+      <div class="it"><span>${esc(t('bridge.lastCommand'))}</span><b id="bridgeCmdLine">${esc(bridgeLastCommandText())}</b></div>
+    </div>
+    <div class="row" style="margin-top:10px"><span>${esc(t('bridge.autoRefresh'))}</span><span class="sp"></span><button class="btn sm" id="bridgeAutoBtn" data-act="bridgeAutoToggle">${bridgeAutoRefreshEnabled() ? 'ON' : 'OFF'}</button></div>
+    <p class="hint">${esc(t('bridge.autoRefreshHint'))}</p>
+    <div class="row" style="margin-top:10px"><button class="btn sm" data-act="checkBridge" ${driveToken() ? '' : 'disabled'}>${esc(t('bridge.checkCommands'))}</button></div>
+    <p class="hint">${esc(t('bridge.commandsHint'))}</p>
     <p class="hint">${esc(t('drive.onlyOneFile'))}</p>
     <p class="hint">${esc(t('drive.unverifiedNote'))}</p></section>
   <section class="card" id="updaterSection"><h3>${esc(t('upd.title'))}</h3>
@@ -2368,6 +2589,20 @@ const actions = {
     audit('settings.change', 'Drive auto-backup ' + (db.settings.driveAutoBackup ? 'ON' : 'OFF'));
     if (view === 'settings') refreshDriveSection();
   },
+  /* v2.4.0 — দ্বিমুখী Drive bridge: হাতে কমান্ড দেখা + auto-refresh টগল */
+  checkBridge: async () => {
+    const r = await runBridgeCycle({ manual: true });
+    if (!r.ok && r.reason === 'not-linked') { toast(t('bridge.notLoggedIn'), true); return; }
+    if (!r.ok) { toast(t('bridge.checkFailed') + (r.error ? ': ' + r.error : ''), true); return; }
+    if (!r.received) { toast(t('bridge.checkedNone')); return; }
+    toast(t('bridge.checkedDone').replace('{done}', String(r.executed)).replace('{dup}', String(r.duplicates)).replace('{rej}', String(r.rejected)));
+  },
+  bridgeAutoToggle: async () => {
+    db.settings.bridgeAutoRefresh = !bridgeAutoRefreshEnabled();
+    await commit(t('set.savedSettings'));
+    audit('settings.change', 'Drive bridge auto-refresh ' + (db.settings.bridgeAutoRefresh ? 'ON' : 'OFF'));
+    if (view === 'settings') refreshBridgeLines();
+  },
   updCheck: async () => { await checkUpdate(); },
   updDownload: async () => { await downloadUpdate(); },
   updRun: async () => { await runDownloadedUpdate(); },
@@ -2462,6 +2697,16 @@ window.__CMSDB_TEST__ = {
   driveBackupNow: () => driveBackupNow({ silent: false }),
   driveRestore: () => driveRestoreFromDrive(),
   refreshDrive: () => refreshDriveSection(),
+  /* v2.4.0 — bridge চক্রের smoke হুক (শুধু টেস্ট; প্রোডাকশন কোড
+     কখনো ডাকে না): মক Drive সার্ভারের দিকে fetch ঘুরিয়ে (উপরে
+     setDriveFetchForTest) + মেমরিতে Google টোকেন বসিয়ে
+     (setDriveTokenForTest) আসল অ্যাকাউন্ট ছাড়াই পুরো round-trip
+     চালানো যায় — কমান্ড পড়া → চালানো → ফল লেখা → মুছে ফেলা। */
+  runBridgeCycle: (opts) => runBridgeCycle(opts),
+  refreshBridgeState: (opts) => refreshBridgeStateFile(opts),
+  getBridgeState: () => bridgeState,
+  getBridgeLastCommand: () => (db && db.settings ? db.settings.bridgeLastCommand || null : null),
+  getBridgeExecutedIds: () => bridgeExecutedIds(),
   checkUpdate: () => checkUpdate(),
   getDriveState: () => driveState,
   getUpdaterState: () => updaterState,
