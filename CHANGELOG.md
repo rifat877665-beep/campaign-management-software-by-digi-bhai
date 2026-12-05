@@ -4,6 +4,31 @@
 
 ---
 
+## v2.3.4 — নেটিভ Google সাইন-ইন ঠিক করা: আসল এরর কোড দেখানো + Drive টোকেন আলাদা করে চাওয়া (6 Dec 2026)
+
+**আগের সংস্করণ:** v2.3.3। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.3.4 / Android versionCode 15।
+
+### সমস্যা (আসল ফোনে যাচাই করা, 6 Dec)
+- v2.3.3 ফোনে: অ্যাকাউন্ট পিকার আসে, অ্যাকাউন্ট চাপলে জেনেরিক লাল এরর "Something went wrong — please try again." — ইমেইল লগইন চলে। Android অ্যাপ Firebase Console-এ রেজিস্টার করার পরও (package + SHA-1 মিলেছে, Google provider Enabled, consent screen Production) একই এরর — তাই missing registration কারণ ছিল না।
+- মূল কারণ (কোড পড়ে যাচাই): ভেন্ডর করা প্লাগইনের `signInResult()` সাইন-ইনের ভেতরেই Drive access token চাইত (`getAuthToken`, silent — consent UI দেখাতে পারে না)। ব্যবহারকারী Drive স্কোপে আগে অনুমতি না দিয়ে থাকলে bundle-এ `KEY_INTENT` আসে, টোকেন আসে না — আর পুরো সাইন-ইন reject হয়ে যেত, যদিও idToken (Firebase-এর যা লাগে) হাতে ছিল। এই ব্যর্থতা v2.3.3-এর fork-patch (Drive স্কোপ যোগ) দিয়েই এসেছিল বলে মনে হয়। দ্বিতীয় সন্দেহ ছিল ApiException status code (10/12500/7) — কিন্তু অ্যাপ সেটা কখনো দেখাত না: `authErrorKey`-এর default-এ গিয়ে জেনেরিক বার্তা হয়ে যেত।
+
+### ঠিক করা
+- **আসল এরর দেখানো:** `sync-firebase.js`-এ `normalizeNativeGoogleError` / `describeNativeGoogleError` — Capacitor bridge যাচাই করা হয়েছে (`native-bridge.js` fromNative + `PluginCall.java` reject): Java-র `call.reject(message, code)` JS-এ CapacitorException হয়ে আসে (`.message`/`.code`)। `app.js`-এ `authErrorDisplay` / `showAuthError` — টোস্ট + স্ট্যাটাস লাইন + অডিট লগে "বার্তা [কোড] + ইঙ্গিত" দেখায়। কোড 10/7/8/12500/12501-এর বাংলা+ইংরেজি ইঙ্গিত; টোকেন-ব্যর্থতা (code থাকে না, শুধু "while retrieving access token" বার্তা) আলাদা বার্তায় দেখায়।
+- **সাইন-ইন আর টোকেনে আটকায় না:** Java fork patch (5) — `signInResult()` টোকেন না পেলেও idToken দিয়ে resolve করে (accessToken খালি + `driveTokenMissing=true`); JS-এ login/link সফল হয়, টোকেনের অভাব ফ্ল্যাগ থাকে (`isDriveTokenMissing()`)।
+- **Drive টোকেন পরে, অনুমতিসহ:** Java fork patch (6) — নতুন `requestDriveToken()` `AccountManager.getAuthToken`-কে Activity দিয়ে ডাকে, তাই ব্যবহারকারী Drive স্কোপে অনুমতি না দিয়ে থাকলে Google-এর consent স্ক্রিন দেখায়; টোকেন verify মূল থ্রেডের বাইরে হয়। JS-এ `requestDriveToken()` + `app.js`-এ `driveBackupNow`/`driveRestore` — টোকেন না থাকলে শুধু ব্যবহারকারী চাপ দিলে এটা চেষ্টা করে। `getAuthToken`-এ null টোকেনে `drive-consent-required` sentinel; `refresh()` সেই code-সহ reject করে।
+- **ভুল হিন্ট ঠিক করা:** `auth.googleTestUserHint` — consent screen **Production**, কোনো test user লাগে না; Google অ্যাক্সেস বন্ধ করলে দেখানো এরর কোডটাই জানাতে বলে। `SYNC-SETUP.md` ও `INSTALL-BINARIES.md`-এর Testing-mode লেখাও ঠিক করা হয়েছে।
+- **সংস্করণ:** `package.json` 2.3.4; `mcp-server.js` SERVER_VERSION 2.3.4; `android/app/build.gradle` versionCode 14 → 15, versionName 2.3.4; `MainActivity.java` error.html `?v=2.3.4`; `src/index.html` verTxt 2.3.4; `src/drive-updater.js` APP_VERSION 2.3.4 + APP_VERSION_CODE 15; `src/app.js`-এর দুটো fallback `'2.3.4'`। নতুন স্ট্রিং ৮টি EN+BN (`auth.errNativeSigninFailed`, `auth.errNativeTokenFailed`, `auth.nativeHint10/7/8/12500/12501/Token`) — i18n এখন ৬৩০টি কি। `src/core.js`-এর গণিত ছোঁয়া হয়নি; লোগো ছোঁয়া হয়নি।
+
+### যাচাই (Verification)
+- **টেস্ট:** `npm test` — ১৪টি স্যুটই পাস (নতুন `test/native-google-auth.test.js` এখন ১৭ গ্রুপ: error-mapping, code-10 reject-এ কোড অক্ষত থাকা, idToken-only লগইন/লিঙ্ক, deferred Drive token, i18n EN+BN parity)।
+- **Smoke (headless Electron, scratch প্রোফাইল + DEMO ডাটা, 0 JS console error):** `~/workspace/.build-tools/scratch/v234-verify/smoke234.js` — **24/24 চেক পাস** — ডেস্কটপ EN + 390px BN: সংস্করণ 2.3.4 / code 15, stub করা Capacitor bridge-এর code-10 reject টোস্ট + স্ট্যাটাস লাইন + অডিট লগে `[10]` দেখায় (ইঙ্গিতসহ), টোকেন-ব্যর্থতা ও cancel (12501) আলাদা বার্তায়, Production হিন্ট (EN+BN, Settings-এ পুরনো Testing লেখা নেই), আগের v2.3.3 চেকগুলোও পাস (মোডাল drag-ঠিক, relogin ম্যাট্রিক্স code 15-এ, আসল Web Client ID)। একমাত্র resource ব্যর্থতা VM-এর পুরনো Firebase CDN cert সমস্যা (`ERR_CERT_AUTHORITY_INVALID`, gstatic) — এই ভার্সনের রিগ্রেশন নয়। আসল ব্যবহারকারীর `data.json` অপরিবর্তিত (SHA-256 `a2d2cc8a…e9325`, 10,372 বাইট)।
+- **javac:** `GoogleAuth.java` v2.3.3 বিল্ডের একই classpath-এ কম্পাইল হয় (exit 0, শুধু আগের bootstrap warning)। পথে একটা আসল কম্পাইল এরর ধরা পড়ে ঠিক করা হয়েছে — `call.reject(msg, code, null)` overload ambiguity (`(Exception) null` কাস্ট)।
+- **লাইভ যাচাই হয়নি (আসল ফোনে করতে হবে):** আসল ফোনে নেটিভ Google সাইন-ইন (পিকার → অ্যাকাউন্ট চাপ → লগইন হয় কি না, একই uid কি না), Drive ব্যাকআপ/bridge-এ নতুন consent-UI টোকেন পথ (প্রথমবার Drive ব্যাকআপ চাপলে Google অনুমতি চায় কি না), v2.3.3 থেকে আপডেটের পর একবার আবার লগইন চাওয়া হয় কি না (code 15-এর মার্কার)। APK/EXE বানানো হয়নি — আলাদা বিল্ড এজেন্ট করবে।
+
+### ব্যবহারকারীকে যা জানাতে হবে (ফোনে ইনস্টলের পর)
+- Google বোতাম চাপুন — সাইন-ইন হওয়ার কথা। না হলে যে বার্তা দেখাবে তার **[বন্ধনীর ভেতরের কোড]** লিখে জানান — যেমন [10], [7], [12500], অথবা Drive-সংক্রান্ত বার্তা। কোড দেখেই কারণ বোঝা যাবে।
+- সাইন-ইন হলে Settings → Drive ব্যাকআপ চাপুন — প্রথমবার Google Drive অনুমতি চাইতে পারে, অনুমতি দিন।
+
 ## v2.3.3 — নেটিভ Google লগইন (fork-patch), আপডেটের পর আবার লগইন, PC রাইট-ক্লিক মেনু + মোডাল ড্র্যাগ ঠিক করা (5 Dec 2026)
 
 **আগের সংস্করণ:** v2.3.2। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **নাম:** CM Software (আগের মতোই)। **সংস্করণ সর্বত্র:** 2.3.3 / Android versionCode 14।
