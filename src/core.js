@@ -29,7 +29,7 @@
         baseRate: 136.5, marginPct: 23, lowFundUsd: 50, lowBalanceUsd: 5,
         ownerName: 'এম হক মান্না', theme: 'light', templates: { ...DEFAULT_TEMPLATES }
       },
-      customers: [], tx: [], fund: []
+      customers: [], tx: [], fund: [], dollarPurchases: []
     };
   }
 
@@ -41,6 +41,7 @@
     db.customers = Array.isArray(db.customers) ? db.customers : [];
     db.tx = Array.isArray(db.tx) ? db.tx : [];
     db.fund = Array.isArray(db.fund) ? db.fund : [];
+    db.dollarPurchases = Array.isArray(db.dollarPurchases) ? db.dollarPurchases : [];
     db.version = 1;
     return db;
   }
@@ -94,12 +95,22 @@
     return { paid, marginCost, net, rate, dollars, used, remaining, status, perDollarCommission };
   }
 
+  /* v2.3.0 Phase 1 (Q2): ডলার কেনার লগের ভারিত গড় রেট —
+     sum(usd × rate) / sum(usd)। লগ খালি হলে হাতে বসানো baseRate।
+     শুধু avgRate-এর INPUT-এর উৎস বদলেছে; কোনো সূত্র বদলানো হয়নি। */
+  function purchaseAvgRate(db) {
+    const ps = (db && Array.isArray(db.dollarPurchases)) ? db.dollarPurchases : [];
+    let usd = 0, cost = 0;
+    for (const p of ps) { const u = +p.usd || 0; usd += u; cost += u * (+p.rate || 0); }
+    return usd > 0 ? cost / usd : (+((db && db.settings) || {}).baseRate || 0);
+  }
+
   function fundSummary(db) {
     const loaded = db.fund.reduce((s, f) => s + (+f.usd || 0), 0);
     const cost = db.fund.reduce((s, f) => s + (+f.usd || 0) * (+f.rate || 0), 0);
     const used = db.tx.reduce((s, t) => s + (+t.used || 0), 0);
     const remaining = loaded - used;
-    const avgRate = loaded > 0 ? cost / loaded : (+db.settings.baseRate || 0);
+    const avgRate = purchaseAvgRate(db);
     const low = remaining < db.settings.lowFundUsd;
     return { loaded, cost, used, remaining, avgRate, low };
   }
@@ -243,6 +254,9 @@
       const nd = defaultDb();
       nd.settings = Object.assign(nd.settings, db.settings, parsed.settings);
       nd.customers = parsed.customers; nd.tx = parsed.tx; nd.fund = parsed.fund;
+      /* v2.3.0 Phase 1 (Q2): পুরনো স্প্রেডশিট ইমপোর্টে ডলার কেনার লগ
+         থাকে না — replace-এও লগটি মুছে যাবে না (নইলে নীরবে ডাটা হারাত)। */
+      nd.dollarPurchases = (db.dollarPurchases || []).slice();
       return ensure(nd);
     }
     const idMap = new Map();
@@ -258,6 +272,6 @@
 
   return {
     EPS, STATUS_BN, DEFAULT_TEMPLATES, defaultDb, ensure, uid, todayISO, nextCustId, customerRate, waNumber,
-    calcTx, fundSummary, customerSummary, profitOf, monthly, messageFor, waLink, toISODate, parseLegacy, mergeImport
+    calcTx, fundSummary, purchaseAvgRate, customerSummary, profitOf, monthly, messageFor, waLink, toISODate, parseLegacy, mergeImport
   };
 });

@@ -25,14 +25,14 @@ function makeMockFirebase() {
   const auth = { currentUser: null };
   const listeners = [];
   let uidCounter = 0;
-  const store = {}; // uid -> { customers: {}, tx: {}, fund: {} }
+  const store = {}; // uid -> { customers: {}, tx: {}, fund: {}, dollarPurchases: {} }
   const settingsStore = {}; // uid -> settings doc
   const tombstonesStore = {}; // uid -> tombstones doc
   const subs = {}; // 'uid/type' -> [cb]
   const calls = { setDoc: 0, deleteDoc: 0 };
 
   function ensureUid(uid) {
-    if (!store[uid]) store[uid] = { customers: {}, tx: {}, fund: {} };
+    if (!store[uid]) store[uid] = { customers: {}, tx: {}, fund: {}, dollarPurchases: {} };
     return store[uid];
   }
   function notify(user) { listeners.forEach(cb => { try { cb(user); } catch (e) {} }); }
@@ -274,7 +274,7 @@ function emptyDb(deviceId) {
   assert.strictEqual(dbOther.customers.length, 0);
   // The other user's Firestore is a different store — nothing leaked across.
   // (The mock creates the empty bucket on read; it must contain no records.)
-  assert.deepStrictEqual(mock2.store[uOther.uid], { customers: {}, tx: {}, fund: {} });
+  assert.deepStrictEqual(mock2.store[uOther.uid], { customers: {}, tx: {}, fund: {}, dollarPurchases: {} });
 
   console.log('firebase-auth tests: OK');
 })().catch(e => { console.error('firebase-auth tests FAILED:', e); process.exit(1); });

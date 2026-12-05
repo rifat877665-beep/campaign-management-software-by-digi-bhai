@@ -15,7 +15,10 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const COLLECTIONS = ['customers', 'tx', 'fund'];
+  /* v2.3.0 Phase 1 (Q2): dollarPurchases সাধারণ কালেকশনের মতোই সিঙ্ক হয়
+     (outbox / merge / tombstone) — fund-এর মতোই। অডিট লগ এখানে নেই:
+     সেটা কখনো db-তে ঢোকে না, তাই কখনো সিঙ্কেও যায় না। */
+  const COLLECTIONS = ['customers', 'tx', 'fund', 'dollarPurchases'];
   const STATUS = { OFFLINE: 'offline', SYNCED: 'synced', SYNCING: 'syncing', ERROR: 'error', CLOUD_OFF: 'cloud-off' };
 
   function nowISO() { return new Date().toISOString(); }

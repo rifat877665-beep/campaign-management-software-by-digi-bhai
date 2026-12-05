@@ -33,6 +33,13 @@ contextBridge.exposeInMainWorld('api', {
     /* v2.2.2 — MCP go_to_view: main থেকে mcp:navigate এলে ভিউ বদলানো */
     onNavigate: cb => ipcRenderer.on('mcp:navigate', (_e, v) => { try { cb(v); } catch (e) {} })
   },
+  /* v2.3.0 Phase 1 — সাধারণ অডিট লগ (Q3): renderer-এর audit() এই
+     ব্রিজ দিয়ে main-এর audit.log ফাইলে লেখে (MCP-র মতোই)। */
+  audit: {
+    append: entry => call('audit:append', entry),
+    list: n => call('audit:list', n),
+    clear: () => call('audit:clear')
+  },
   screen: {
     report: state => call('screen:report', state)
   },

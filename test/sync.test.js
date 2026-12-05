@@ -194,3 +194,65 @@ function baseDb() {
   assert.deepStrictEqual(pullCalls, ['2026-12-04T00:00:00.000Z'], 'normal sync pulls once, with since');
   console.log('sync normal-path tests passed');
 })();
+
+// 11. v2.3.0 Phase 1 (Q2): dollarPurchases সিঙ্ক হয় — fund/customers/tx-এর মতোই।
+{
+  const db = baseDb();
+  db.dollarPurchases = [{ id: 'p1', date: '2026-12-01', usd: 100, rate: 136.5, bdt: 13650, updatedAt: '2026-12-01T00:00:00.000Z' }];
+  assert.ok(Sync.COLLECTIONS.includes('dollarPurchases'), 'dollarPurchases must be a synced collection');
+
+  // markChanged → outbox + pendingChanges-এ কেনা আসে।
+  Sync.markChanged(db, 'dollarPurchases', 'p1');
+  assert.strictEqual(db.syncMeta.outbox.length, 1, 'purchase must enter the outbox');
+  const pending = Sync.pendingChanges(db);
+  assert.strictEqual(pending.changes.length, 1, 'purchase must be in the push payload');
+  assert.strictEqual(pending.changes[0].type, 'dollarPurchases');
+  assert.strictEqual(pending.changes[0].record.usd, 100);
+
+  // mergeDb: রিমোটের নতুন কেনা আসে, লোকালের নতুনটা জেতে (last-write-wins)।
+  const remote = baseDb();
+  remote.dollarPurchases = [
+    { id: 'p1', date: '2026-12-01', usd: 100, rate: 136.5, bdt: 13650, updatedAt: '2026-11-30T00:00:00.000Z' },
+    { id: 'p2', date: '2026-12-02', usd: 50, rate: 138, bdt: 6900, updatedAt: '2026-12-02T00:00:00.000Z' }
+  ];
+  const merged = Sync.mergeDb(db, remote);
+  assert.strictEqual(merged.dollarPurchases.length, 2, 'remote-only purchase must arrive');
+  assert.strictEqual(merged.dollarPurchases.find(p => p.id === 'p1').rate, 136.5, 'newer local purchase must win');
+
+  // markDeleted → tombstone, আর merge-এ মুছে যায়।
+  const db2 = baseDb();
+  db2.dollarPurchases = [{ id: 'p9', date: '2026-12-01', usd: 10, rate: 140, bdt: 1400, updatedAt: '2026-12-01T00:00:00.000Z' }];
+  Sync.markDeleted(db2, 'dollarPurchases', 'p9');
+  assert.strictEqual(db2.syncMeta.tombstones.length, 1, 'deleted purchase must leave a tombstone');
+  const remote2 = baseDb();
+  remote2.dollarPurchases = [{ id: 'p9', date: '2026-12-01', usd: 10, rate: 140, bdt: 1400, updatedAt: '2026-12-01T00:00:00.000Z' }];
+  assert.strictEqual(Sync.mergeDb(db2, remote2).dollarPurchases.length, 0, 'tombstone must remove the purchase');
+
+  // queueAll (restore/repair): কেনাও আবার আপলোডের জন্য চিহ্নিত হয়।
+  const db3 = baseDb();
+  db3.dollarPurchases = [{ id: 'p1', date: '2026-12-01', usd: 100, rate: 136.5, bdt: 13650 }];
+  const q = Sync.queueAll(db3);
+  assert.ok(db3.syncMeta.outbox.some(o => o.type === 'dollarPurchases' && o.id === 'p1'), 'queueAll must queue purchases');
+  assert.ok(q.queued >= 1, 'queueAll must count the purchase');
+  console.log('sync dollarPurchases tests passed');
+}
+
+// 12. v2.3.0 Phase 1 (Q3): অডিট লগ কখনো সিঙ্ক পেলোডে যায় না।
+// অডিট এন্ট্রি db-র বাইরে থাকে (Audit মডিউল, localStorage / audit.log) —
+// তাই outbox, pendingChanges, queueAll, mergeDb-এর কোনোটাতেই তার ছায়া নেই।
+{
+  const Audit = require('../src/audit.js');
+  const db = baseDb();
+  db.dollarPurchases = [];
+  Audit.setBackend(Audit.memoryBackend());
+  (async () => {
+    await Audit.record('customer.add', 'Faisal Habib', 'dev-1');
+    await Audit.record('purchase.add', '$100 @ 136.5 = ৳13650', 'dev-1');
+    assert.strictEqual('audit' in db, false, 'db must never gain an audit key');
+    assert.deepStrictEqual(Sync.pendingChanges(db).changes, [], 'audit records must not enter the push payload');
+    assert.strictEqual(db.syncMeta.outbox.length, 0, 'audit records must not enter the outbox');
+    const entries = await Audit.list(10);
+    assert.strictEqual(entries.length, 2, 'audit entries exist — just not in the db');
+    console.log('sync audit-exclusion tests passed');
+  })().catch(e => { console.error('sync audit-exclusion tests FAILED:', e); process.exit(1); });
+}

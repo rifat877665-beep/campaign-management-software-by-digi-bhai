@@ -424,6 +424,20 @@ ipcMain.handle('mcp:status', () => {
 ipcMain.handle('mcp:setEnabled', (_e, enabled) => (enabled ? startMcp() : stopMcp()));
 ipcMain.handle('mcp:connection', () => mcpConnectionDetails());
 ipcMain.handle('mcp:audit', () => readAuditTail(50));
+/* v2.3.0 Phase 1 — সাধারণ অডিট লগ (Q3): renderer-এর audit() এখান দিয়ে
+   একই audit.log ফাইলে লেখে (MCP এন্ট্রিও একই ফাইলে) — একটাই লগ।
+   শুধু ৪টি ফিল্ড রাখা হয় (ts/device/action/summary), বাকি কিছু ফেলে
+   দেওয়া হয় — গোপন কিছু কখনো লগে ঢুকতে পারবে না। */
+function sanitizeAuditEntry(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const s = v => String(v == null ? '' : v).replace(/[\x00-\x1f\x7f]/g, ' ').trim();
+  const ts = typeof entry.ts === 'string' && entry.ts ? entry.ts.slice(0, 32) : new Date().toISOString();
+  return { ts, device: s(entry.device).slice(0, 64), action: s(entry.action).slice(0, 64), summary: s(entry.summary).slice(0, 500) };
+}
+ipcMain.handle('audit:append', (_e, entry) => { const clean = sanitizeAuditEntry(entry); if (clean) appendAuditLog(clean); return { ok: true }; });
+ipcMain.handle('audit:list', (_e, n) => readAuditTail(Number(n) > 0 ? Math.min(Number(n), 200) : 100));
+/* Delete-all-data-ই একমাত্র মুছে ফেলা — লগের ফাইলটাও খালি করা হয়। */
+ipcMain.handle('audit:clear', () => { try { fs.writeFileSync(auditLogFile(), '', 'utf8'); } catch (e) { /* উপেক্ষা */ } return { ok: true }; });
 /* Renderer তার বর্তমান পর্দার অবস্থা জানায় (get_screen_state টুলের
    জন্য) — শুধু view/counts/ব্যালেন্স সারাংশ; কোনো গোপন কিছু নয়, আর
    64 KB-র বেশি হলে ফেলে দেওয়া হয়। */

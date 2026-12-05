@@ -58,6 +58,7 @@ const custById = id => db.customers.find(c => c.id === id);
 const custName = id => (custById(id) || { name: t('cust.deletedName') }).name;
 const isElectron = () => !!(window.api && window.api.load);
 const Proofs = window.Proofs;
+const Audit = window.Audit;
 
 /* ---------- পেমেন্ট প্রুফ 📎 (LOCAL-ONLY v1, v2.2.0 Phase B) ----------
    প্রুফ কখনো db-তে ঢোকে না, কখনো সিঙ্ক/ব্যাকআপে যায় না।
@@ -151,6 +152,33 @@ async function commit(msg, changed) {
   }
   updateDiagLine();
   render();
+}
+/* ---------- অডিট লগ (v2.3.0 Phase 1 — Q3) ----------
+   সব পরিবর্তনের একটাই কেন্দ্রীয় লেখা: audit(action, summary)।
+   Electron: main-এর audit.log ফাইল (MCP এন্ট্রিও একই ফাইলে);
+   ওয়েব/ফোন: আলাদা localStorage key — কখনো db-তে নয়, কখনো সিঙ্কে নয়।
+   লগ লেখা ব্যর্থ হলেও মূল কাজ কখনো থামবে না (fire-and-forget)।
+   CSV ইমপোর্ট (পরের ফেজ) এই একই হুক ডাকবে। */
+function audit(action, summary) {
+  try { if (Audit) Audit.record(action, summary, ownDeviceId() || devicePlatform); } catch (e) { /* লগ ব্যর্থ হলে অ্যাপ থামবে না */ }
+}
+/* একটি অডিট এন্ট্রির HTML — MCP এন্ট্রি ({tool, args, result}) ও সাধারণ
+   এন্ট্রি ({action, summary, device}) দুটোই একই তালিকায় দেখায়। */
+function auditEntryHtml(en) {
+  const when = esc(new Date(en.ts).toLocaleString());
+  if (en.tool) {
+    return `<div class="it"><span>${when} · <b>MCP ${esc(en.tool)}</b><br><small class="muted">${esc(en.args ? JSON.stringify(en.args) : '')}${en.result ? ' → ' + esc(JSON.stringify(en.result)) : ''}</small></span></div>`;
+  }
+  const actKey = 'audit.act.' + (en.action || '');
+  const act = t(actKey) !== actKey ? t(actKey) : (en.action || '');
+  return `<div class="it"><span>${when} · <b>${esc(act)}</b><br><small class="muted">${esc(en.summary || '')}${en.device ? ' · ' + esc(en.device) : ''}</small></span></div>`;
+}
+async function refreshAuditSection() {
+  const list = $('#auditList'); if (!list || !Audit) return;
+  try {
+    const entries = await Audit.list(50);
+    list.innerHTML = entries.length ? entries.map(auditEntryHtml).join('') : '<span class="muted">' + esc(t('audit.empty')) + '</span>';
+  } catch (e) { list.innerHTML = '<span class="muted">' + esc(e.message) + '</span>'; }
 }
 let syncTimer = null;
 function scheduleSync() {
@@ -414,7 +442,7 @@ function subscribeToAdapter() {
   } catch (e) { /* লাইভ আপডেট ছাড়াই চলবে; হাতে/সময়মতো সিঙ্ক কাজ করবে */ }
 }
 async function handleRemoteRows(rows) {
-  const remote = { customers: [], tx: [], fund: [], syncMeta: { tombstones: [] } };
+  const remote = { customers: [], tx: [], fund: [], dollarPurchases: [], syncMeta: { tombstones: [] } };
   for (const row of rows) {
     if (row.deleted) remote.syncMeta.tombstones.push({ type: row.type, id: row.id, deletedAt: new Date().toISOString() });
     else remote[row.type].push(row.record);
@@ -798,9 +826,11 @@ async function refreshMcpSection() {
     }
   } catch (e) { if (stEl) stEl.textContent = t('mcp.error') + ': ' + e.message; }
   try {
-    const entries = await window.api.mcp.audit();
+    /* v2.3.0 Phase 1 (Q3): একই তালিকায় MCP + অ্যাপের সব পরিবর্তন —
+       Audit.list() Electron-এ main-এর audit.log পড়ে (নতুন আগে)। */
+    const entries = Audit ? await Audit.list(50) : [];
     if (list) {
-      list.innerHTML = entries.length ? entries.slice().reverse().map(en => `<div class="it"><span>${esc(new Date(en.ts).toLocaleString())} · <b>${esc(en.tool)}</b><br><small class="muted">${esc(en.args ? JSON.stringify(en.args) : '')}${en.result ? ' → ' + esc(JSON.stringify(en.result)) : ''}</small></span></div>`).join('') : '<span class="muted">' + esc(t('mcp.auditEmpty')) + '</span>';
+      list.innerHTML = entries.length ? entries.map(auditEntryHtml).join('') : '<span class="muted">' + esc(t('mcp.auditEmpty')) + '</span>';
     }
   } catch (e) { if (list) list.innerHTML = '<span class="muted">' + esc(e.message) + '</span>'; }
 }
@@ -937,8 +967,8 @@ function custForm(c) {
       d.name = d.name.trim(); if (!d.name) { toast(t('cust.needName'), true); return false; }
       const dup = db.customers.find(x => x.name.toLowerCase() === d.name.toLowerCase() && (!c || x.id !== c.id));
       if (dup && !(await confirmBox(`"${esc(d.name)}" ${esc(t('cust.dupConfirm'))}`))) return false;
-      if (c) { Object.assign(c, { name: d.name, page: d.page.trim(), phone: d.phone.trim(), code: d.code.trim() || c.code }); await commit(t('cust.updated'), [{ type: 'customers', id: c.id }]); }
-      else { const nc = { id: C.uid(), code: d.code.trim() || C.nextCustId(db), name: d.name, page: d.page.trim(), phone: d.phone.trim() }; db.customers.push(nc); await commit(t('cust.added'), [{ type: 'customers', id: nc.id }]); }
+      if (c) { const oldName = c.name; Object.assign(c, { name: d.name, page: d.page.trim(), phone: d.phone.trim(), code: d.code.trim() || c.code }); await commit(t('cust.updated'), [{ type: 'customers', id: c.id }]); audit('customer.edit', oldName === d.name ? d.name : oldName + ' → ' + d.name); }
+      else { const nc = { id: C.uid(), code: d.code.trim() || C.nextCustId(db), name: d.name, page: d.page.trim(), phone: d.phone.trim() }; db.customers.push(nc); await commit(t('cust.added'), [{ type: 'customers', id: nc.id }]); audit('customer.add', nc.name); }
     }
   });
 }
@@ -1096,8 +1126,15 @@ function txForm(tx) {
       if (!(+d.rate > 0)) { toast(t('tx.invalidRate'), true); return false; }
       if (!d.date) { toast(t('tx.invalidDate'), true); return false; }
       const rec = { date: d.date, customerId: d.customerId, page: d.page.trim(), paid: +d.paid, rate: +d.rate, marginPct: +d.marginPct || 0, used: +d.used || 0, status: d.status, note: d.note.trim() };
-      if (tx) { Object.assign(tx, rec); await commit(t('tx.updated'), [{ type: 'tx', id: tx.id }]); }
-      else { const nt = { id: formTxId, ...rec }; db.tx.push(nt); await commit(t('tx.added'), [{ type: 'tx', id: nt.id }]); }
+      if (tx) {
+        const oldUsed = +tx.used || 0, oldPaid = +tx.paid || 0, oldStatus = tx.status;
+        Object.assign(tx, rec); await commit(t('tx.updated'), [{ type: 'tx', id: tx.id }]);
+        const nm = custName(tx.customerId);
+        audit('tx.edit', oldUsed !== rec.used ? nm + ': Used $' + oldUsed.toFixed(2) + ' → $' + rec.used.toFixed(2)
+          : oldPaid !== rec.paid ? nm + ': Paid ৳' + N(oldPaid) + ' → ৳' + N(rec.paid)
+          : oldStatus !== rec.status ? nm + ': ' + oldStatus + ' → ' + rec.status : nm);
+      }
+      else { const nt = { id: formTxId, ...rec }; db.tx.push(nt); await commit(t('tx.added'), [{ type: 'tx', id: nt.id }]); audit('tx.add', custName(nt.customerId) + ': ৳' + N(nt.paid) + ' → $' + C.calcTx(nt).dollars.toFixed(2)); }
     }
   });
 }
@@ -1115,7 +1152,7 @@ function addUse(id) {
       const inp = ov.querySelector('[name=amt]');
       inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ov.querySelector('[data-m=save]').click(); } });
     },
-    onSave: async d => { const a = +d.amt; if (!(a > 0)) { toast(t('tx.invalidSpend'), true); return false; } tx.used = (+tx.used || 0) + a; db.settings.lastSpendAmt = a; await commit(t('tx.addedSpend'), [{ type: 'tx', id: tx.id }]); }
+    onSave: async d => { const a = +d.amt; if (!(a > 0)) { toast(t('tx.invalidSpend'), true); return false; } const oldUsed = +tx.used || 0; tx.used = oldUsed + a; db.settings.lastSpendAmt = a; await commit(t('tx.addedSpend'), [{ type: 'tx', id: tx.id }]); audit('tx.spend', custName(tx.customerId) + ': Used $' + oldUsed.toFixed(2) + ' → $' + tx.used.toFixed(2)); }
   });
 }
 /* v2.1.5: ⚖️ ব্যালান্স — বাকি ব্যালান্স সরাসরি লিখলেই অ্যাপ নিজে হিসাব
@@ -1134,6 +1171,7 @@ function setBalance(id) {
       if (!isFinite(rem) || rem < 0 || rem > k.dollars + C.EPS) { toast(t('tx.invalidBalance'), true); return false; }
       tx.used = Math.max(0, k.dollars - rem);
       await commit(t('tx.balanceUpdated'), [{ type: 'tx', id: tx.id }]);
+      audit('tx.balance', custName(tx.customerId) + ': $' + k.remaining.toFixed(2) + ' → $' + rem.toFixed(2));
     }
   });
 }
@@ -1193,6 +1231,46 @@ function viewFund(v, top) {
     <div class="card kpi"><small>${esc(t('fund.status'))}</small><div class="alert ${f.low ? 'bad' : 'ok'}" style="margin-top:6px">${f.low ? esc(t('fund.low')) : esc(t('fund.ok'))}</div><div class="sub">${esc(t('fund.limitLabel'))} ${usd(db.settings.lowFundUsd)}</div></div></div>
   <div class="tablewrap">${rows.length ? `<table><thead><tr><th>${esc(t('common.date'))}</th><th>${esc(t('fund.source'))}</th><th class="r">${esc(t('tx.rateCol'))} ৳</th><th class="r">${esc(t('fund.totalLoaded'))} $</th><th class="r">${esc(t('fund.totalCost'))}</th><th>${esc(t('common.note'))}</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td>${fdate(r.date)}</td><td>${esc(r.source)}</td><td class="r">${N(r.rate)}</td><td class="r">${usd(r.usd)}</td><td class="r">${bdt(r.rate * r.usd)}</td><td>${esc(r.note)}</td><td class="act"><button class="btn sm" data-act="editFund" data-id="${r.id}">✏️</button><button class="btn sm danger" data-act="delFund" data-id="${r.id}">🗑</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">' + esc(t('fund.empty')) + '</div>'}</div>
   <div class="phone-cards">${rows.length ? rows.map(r => `<article class="pcard"><div class="pc-row1"><div class="pr-main"><div class="pr-date">${fdate(r.date)}</div><div class="pc-source">${esc(r.source)}${r.note ? ` <span class="muted">— ${esc(r.note)}</span>` : ''}</div></div><div class="pc-remaining"><b class="amt">${usd(r.usd)}</b><br><small class="muted">${bdt(r.rate * r.usd)} · ${esc(t('tx.rateCol'))} ${N(r.rate)}</small></div></div><div class="pc-actions"><button class="btn" data-act="editFund" data-id="${r.id}">✏️ ${esc(t('common.edit'))}</button><button class="btn danger" data-act="delFund" data-id="${r.id}">🗑 ${esc(t('common.delete'))}</button></div></article>`).join('') : '<div class="empty">' + esc(t('fund.empty')) + '</div>'}</div>`;
+  v.innerHTML += buySectionHtml();
+}
+/* ---------- ডলার কেনা (v2.3.0 Phase 1 — Q2) ----------
+   কেনার লগ: তারিখ, $ পরিমাণ, রেট, মোট ৳। ফান্ডের গড় রেট এই লগের
+   ভারিত গড় (core.js purchaseAvgRate); লগ খালি হলে হাতে বসানো baseRate।
+   কেনা ম্যানুয়ালই থাকে — কখনো অটোমেটিক নয়, কখনো MCP দিয়ে নয়। */
+function purchaseRateInfo() {
+  const ps = db.dollarPurchases || [];
+  const totalUsd = ps.reduce((s, p) => s + (+p.usd || 0), 0);
+  return { avg: C.purchaseAvgRate(db), source: totalUsd > 0 ? 'log' : 'base', count: ps.length, totalUsd };
+}
+function buySectionHtml() {
+  const pr = purchaseRateInfo();
+  const rows = [...(db.dollarPurchases || [])].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  return `<section class="card" style="margin-top:14px"><h3>${esc(t('buy.title'))}</h3>
+  <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('buy.desc'))}</p>
+  <div class="list">
+    <div class="it"><span>${esc(pr.source === 'log' ? t('buy.avgFromLog') : t('buy.avgFallback'))}</span><b>${bdt(pr.avg)}</b></div>
+    <div class="it"><span>${esc(t('buy.countLabel'))}</span><b>${pr.count} · $${N(pr.totalUsd)}</b></div>
+  </div>
+  <div class="row" style="margin-top:10px"><button class="btn pri" data-act="newPurchase">+ ${esc(t('buy.new'))}</button></div>
+  <div class="tablewrap" style="margin-top:10px">${rows.length ? `<table><thead><tr><th>${esc(t('common.date'))}</th><th class="r">${esc(t('buy.amount'))}</th><th class="r">${esc(t('buy.rate'))}</th><th class="r">${esc(t('buy.total'))}</th><th></th></tr></thead><tbody>${rows.map(p => `<tr><td>${fdate(p.date)}</td><td class="r">${usd(p.usd)}</td><td class="r">${N(p.rate)}</td><td class="r">${bdt(p.bdt != null ? p.bdt : p.usd * p.rate)}</td><td class="act"><button class="btn sm danger" data-act="delPurchase" data-id="${p.id}">🗑</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">' + esc(t('buy.empty')) + '</div>'}</div>
+  <div class="phone-cards">${rows.length ? rows.map(p => `<article class="pcard"><div class="pc-row1"><div class="pr-main"><div class="pr-date">${fdate(p.date)}</div><div class="pc-source">${esc(t('buy.rate'))} ${N(p.rate)}</div></div><div class="pc-remaining"><b class="amt">${usd(p.usd)}</b><br><small class="muted">${bdt(p.bdt != null ? p.bdt : p.usd * p.rate)}</small></div></div><div class="pc-actions"><button class="btn danger" data-act="delPurchase" data-id="${p.id}">🗑 ${esc(t('common.delete'))}</button></div></article>`).join('') : '<div class="empty">' + esc(t('buy.empty')) + '</div>'}</div></section>`;
+}
+function purchaseForm() {
+  modal({
+    title: t('buy.new'),
+    body: `<div class="form"><label>${esc(t('common.date'))}<input type="date" name="date" value="${C.todayISO()}"></label>
+    <label>${esc(t('buy.amount'))}<input type="number" step="any" name="usd" placeholder="100" inputmode="decimal"></label>
+    <label>${esc(t('buy.rate'))}<input type="number" step="any" name="rate" value="${db.settings.baseRate}" inputmode="decimal"></label>
+    <div class="full preview" style="grid-template-columns:1fr"><div><small>${esc(t('buy.total'))}</small><b id="pt">৳0</b></div></div></div>`,
+    onOpen: ov => { const u = () => { ov.querySelector('#pt').textContent = bdt((+ov.querySelector('[name=usd]').value || 0) * (+ov.querySelector('[name=rate]').value || 0)); }; ov.oninput = u; u(); },
+    onSave: async d => {
+      if (!(+d.usd > 0) || !(+d.rate > 0)) { toast(t('buy.invalid'), true); return false; }
+      const rec = { id: C.uid(), date: d.date || C.todayISO(), usd: +d.usd, rate: +d.rate, bdt: Math.round(+d.usd * +d.rate * 100) / 100 };
+      db.dollarPurchases.push(rec);
+      await commit(t('buy.saved'), [{ type: 'dollarPurchases', id: rec.id }]);
+      audit('purchase.add', '$' + rec.usd + ' @ ' + rec.rate + ' = ৳' + N(rec.bdt));
+    }
+  });
 }
 function fundForm(r) {
   const v = r || { date: C.todayISO(), source: 'Bkash', rate: '', usd: '', note: '' };
@@ -1209,8 +1287,12 @@ function fundForm(r) {
     onSave: async d => {
       if (!(+d.rate > 0) || !(+d.usd > 0)) { toast(t('fund.invalid'), true); return false; }
       const rec = { date: d.date || C.todayISO(), source: d.source.trim(), rate: +d.rate, usd: +d.usd, note: d.note.trim() };
-      if (r) { Object.assign(r, rec); await commit(t('fund.saved'), [{ type: 'fund', id: r.id }]); }
-      else { const nf = { id: C.uid(), ...rec }; db.fund.push(nf); await commit(t('fund.saved'), [{ type: 'fund', id: nf.id }]); }
+      if (r) {
+        const oldUsd = +r.usd || 0, oldRate = +r.rate || 0;
+        Object.assign(r, rec); await commit(t('fund.saved'), [{ type: 'fund', id: r.id }]);
+        audit('fund.edit', (oldUsd !== rec.usd || oldRate !== rec.rate) ? (rec.source || '—') + ': $' + oldUsd + ' @ ' + oldRate + ' → $' + rec.usd + ' @ ' + rec.rate : (rec.source || '—'));
+      }
+      else { const nf = { id: C.uid(), ...rec }; db.fund.push(nf); await commit(t('fund.saved'), [{ type: 'fund', id: nf.id }]); audit('fund.add', (rec.source || '—') + ': $' + rec.usd + ' @ ' + rec.rate); }
     }
   });
 }
@@ -1333,6 +1415,10 @@ async function viewSettings(v, top) {
     <div id="mcpAuditList" class="list"><span class="muted">${esc(t('common.loading'))}</span></div></section>`
   : `<section class="card" id="mcpSection"><h3>${esc(t('mcp.title'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('mcp.unavailable'))} — ${esc(t('mcp.unavailableDesc'))}</p></section>`}
+  ${isElectron() ? '' : `<section class="card" id="auditSection"><h3>${esc(t('audit.title'))}</h3>
+    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('audit.desc'))}</p>
+    <div class="row" style="margin-top:12px"><button class="btn sm" data-act="auditRefresh">${esc(t('audit.refresh'))}</button></div>
+    <div id="auditList" class="list" style="margin-top:10px"><span class="muted">${esc(t('common.loading'))}</span></div></section>`}
   <section class="card"><h3>${esc(t('set.generalTitle'))}</h3>
     <div class="form"><label>${esc(t('dash.baseRate'))}<input type="number" step="any" id="sBase" value="${s.baseRate}"></label>
     <label>${esc(t('dash.baseMargin'))}<input type="number" step="any" id="sMargin" value="${s.marginPct}"></label>
@@ -1395,6 +1481,8 @@ async function viewSettings(v, top) {
   refreshDeviceList();
   /* v2.2.0 Phase D: MCP স্ট্যাটাস + সংযোগের বিবরণ + অডিট লগ। */
   refreshMcpSection();
+  /* v2.3.0 Phase 1 (Q3): ফোন/ওয়েবে (MCP নেই) আলাদা অডিট সেকশন। */
+  refreshAuditSection();
   /* v2.2.0 Phase E: Drive ব্যাকআপের অবস্থা (লিংকড থাকলে খুঁজে দেখায়)। */
   refreshDriveSection();
 }
@@ -1446,6 +1534,7 @@ async function doRestore(res, label) {
      থেকে যেত — v2.1.3-এর সিঙ্ক-বাগের আসল কারণ। */
   Sync.queueAll(db);
   await commit(t('msg.restoreDone'));
+  audit('backup.restore', label + ': ' + nc + ' customers, ' + nt + ' tx, ' + nf + ' fund');
 }
 async function doRestoreWeb() {
   const file = await pickFile('.itcb');
@@ -1521,6 +1610,7 @@ async function doImport() {
       else Object.assign(db.settings, parsed.settings);
       const changed = [...db.customers.map(c => ({ type: 'customers', id: c.id })), ...db.tx.map(x => ({ type: 'tx', id: x.id })), ...db.fund.map(f => ({ type: 'fund', id: f.id }))];
       await commit(t('msg.importDone'), changed);
+      audit('import', 'XLSX ' + d.mode + ': ' + parsed.customers.length + ' customers, ' + parsed.tx.length + ' tx, ' + parsed.fund.length + ' fund');
     }
   });
 }
@@ -1539,6 +1629,7 @@ const actions = {
       db.customers = db.customers.filter(x => x.id !== d.id);
       Sync.markDeleted(db, 'customers', d.id);
       commit(t('cust.deleted'));
+      audit('customer.delete', c.name);
     }
   },
   wa: d => {
@@ -1581,7 +1672,7 @@ const actions = {
       refreshProofBadges();
     } else toast(t('proof.invalid'), true);
   },
-  delTxForm: async d => { if (await confirmBox(esc(t('tx.delConfirm')))) { db.tx = db.tx.filter(tx => tx.id !== d.id); Sync.markDeleted(db, 'tx', d.id); closeModal(); commit(t('tx.deleted')); } },
+  delTxForm: async d => { const tx = db.tx.find(x => x.id === d.id); if (await confirmBox(esc(t('tx.delConfirm')))) { db.tx = db.tx.filter(tx => tx.id !== d.id); Sync.markDeleted(db, 'tx', d.id); closeModal(); commit(t('tx.deleted')); if (tx) audit('tx.delete', custName(tx.customerId) + ' — ' + fdate(tx.date) + ' · ৳' + N(tx.paid)); } },
   delCustForm: async d => {
     const c = custById(d.id); if (!c) return;
     const n = db.tx.filter(tx => tx.customerId === d.id).length;
@@ -1590,25 +1681,43 @@ const actions = {
       db.customers = db.customers.filter(x => x.id !== d.id);
       Sync.markDeleted(db, 'customers', d.id);
       closeModal(); commit(t('cust.deleted'));
+      audit('customer.delete', c.name);
     }
   },
-  delFundForm: async d => { if (await confirmBox(esc(t('fund.delConfirm')))) { db.fund = db.fund.filter(f => f.id !== d.id); Sync.markDeleted(db, 'fund', d.id); closeModal(); commit(t('fund.deleted')); } },
-  delTx: async d => { if (await confirmBox(esc(t('tx.delConfirm')))) { db.tx = db.tx.filter(tx => tx.id !== d.id); Sync.markDeleted(db, 'tx', d.id); commit(t('tx.deleted')); } },
+  delFundForm: async d => { const f = db.fund.find(x => x.id === d.id); if (await confirmBox(esc(t('fund.delConfirm')))) { db.fund = db.fund.filter(f => f.id !== d.id); Sync.markDeleted(db, 'fund', d.id); closeModal(); commit(t('fund.deleted')); if (f) audit('fund.delete', (f.source || '—') + ': $' + f.usd + ' @ ' + f.rate); } },
+  delTx: async d => { const tx = db.tx.find(x => x.id === d.id); if (await confirmBox(esc(t('tx.delConfirm')))) { db.tx = db.tx.filter(tx => tx.id !== d.id); Sync.markDeleted(db, 'tx', d.id); commit(t('tx.deleted')); if (tx) audit('tx.delete', custName(tx.customerId) + ' — ' + fdate(tx.date) + ' · ৳' + N(tx.paid)); } },
   newFund: () => fundForm(null), editFund: d => fundForm(db.fund.find(f => f.id === d.id)),
-  delFund: async d => { if (await confirmBox(esc(t('fund.delConfirm')))) { db.fund = db.fund.filter(f => f.id !== d.id); Sync.markDeleted(db, 'fund', d.id); commit(t('fund.deleted')); } },
+  delFund: async d => { const f = db.fund.find(x => x.id === d.id); if (await confirmBox(esc(t('fund.delConfirm')))) { db.fund = db.fund.filter(f => f.id !== d.id); Sync.markDeleted(db, 'fund', d.id); commit(t('fund.deleted')); if (f) audit('fund.delete', (f.source || '—') + ': $' + f.usd + ' @ ' + f.rate); } },
+  newPurchase: () => purchaseForm(),
+  delPurchase: async d => { const p = (db.dollarPurchases || []).find(x => x.id === d.id); if (!p) return; if (await confirmBox(esc(t('buy.delConfirm')))) { db.dollarPurchases = db.dollarPurchases.filter(x => x.id !== d.id); Sync.markDeleted(db, 'dollarPurchases', d.id); commit(t('buy.deleted')); audit('purchase.delete', '$' + p.usd + ' @ ' + p.rate + ' = ৳' + N(p.bdt != null ? p.bdt : p.usd * p.rate)); } },
   saveRate: () => {
     const b = +$('#dBase').value, m = +$('#dMargin').value;
     if (!(b > 0) || m < 0 || m >= 100) return toast(t('set.invalidRate'), true);
+    const oldB = db.settings.baseRate, oldM = db.settings.marginPct;
     db.settings.baseRate = b; db.settings.marginPct = m; commit(t('msg.rateUpdated'));
+    const ch = [];
+    if (oldB !== b) ch.push('baseRate ' + oldB + ' → ' + b);
+    if (oldM !== m) ch.push('margin ' + oldM + '% → ' + m + '%');
+    if (ch.length) audit('settings.change', ch.join('; '));
   },
   saveSettings: () => {
     const s = db.settings, b = +$('#sBase').value, m = +$('#sMargin').value;
     if (!(b > 0) || m < 0 || m >= 100) return toast(t('set.invalidRate'), true);
+    const old = { baseRate: s.baseRate, marginPct: s.marginPct, lowFundUsd: s.lowFundUsd, lowBalanceUsd: s.lowBalanceUsd, ownerName: s.ownerName, theme: s.theme, templates: JSON.stringify(s.templates || {}) };
     Object.assign(s, { baseRate: b, marginPct: m, lowFundUsd: +$('#sLow').value || 0, lowBalanceUsd: +$('#sLowB').value || 0, ownerName: $('#sOwner').value.trim(), theme: $('#sTheme').value });
     s.templates = { update: $('#tUp').value, due: $('#tDue').value, paused: $('#tPa').value, lowbalance: $('#tLow').value, complete: $('#tCom').value, payment: $('#tPay').value };
     commit(t('set.savedSettings'));
+    const ch = [];
+    if (old.baseRate !== s.baseRate) ch.push('baseRate ' + old.baseRate + ' → ' + s.baseRate);
+    if (old.marginPct !== s.marginPct) ch.push('margin ' + old.marginPct + '% → ' + s.marginPct + '%');
+    if (old.lowFundUsd !== s.lowFundUsd) ch.push('lowFund $' + old.lowFundUsd + ' → $' + s.lowFundUsd);
+    if (old.lowBalanceUsd !== s.lowBalanceUsd) ch.push('lowBalance $' + old.lowBalanceUsd + ' → $' + s.lowBalanceUsd);
+    if (old.ownerName !== s.ownerName) ch.push('owner ' + (old.ownerName || '—') + ' → ' + (s.ownerName || '—'));
+    if (old.theme !== s.theme) ch.push('theme ' + old.theme + ' → ' + s.theme);
+    if (old.templates !== JSON.stringify(s.templates)) ch.push('WhatsApp templates');
+    if (ch.length) audit('settings.change', ch.join('; '));
   },
-  saveDeviceName: () => { db.settings.deviceName = $('#sDevice').value.trim(); commit(t('set.savedSettings')); maybeRegisterDevice(true); },
+  saveDeviceName: () => { const old = db.settings.deviceName || ''; db.settings.deviceName = $('#sDevice').value.trim(); commit(t('set.savedSettings')); if (old !== db.settings.deviceName) audit('settings.change', 'device: ' + (old || '—') + ' → ' + (db.settings.deviceName || '—')); maybeRegisterDevice(true); },
   refreshDevices: () => refreshDeviceList(),
   /* v2.2.0 Phase D — MCP টগল / কপি / লগ আপডেট। */
   mcpToggle: async () => {
@@ -1616,6 +1725,7 @@ const actions = {
     const on = !db.settings.mcpEnabled;
     db.settings.mcpEnabled = on;
     await commit(on ? t('mcp.enabledToast') : t('mcp.disabledToast'));
+    audit('settings.change', 'MCP ' + (on ? 'enabled' : 'disabled'));
     try { await window.api.mcp.setEnabled(on); } catch (e) { toast(t('mcp.error') + ': ' + e.message, true); }
     refreshMcpSection();
   },
@@ -1625,6 +1735,7 @@ const actions = {
     catch (e) { toast(t('mcp.copyFailed'), true); }
   },
   mcpRefreshAudit: () => refreshMcpSection(),
+  auditRefresh: () => refreshAuditSection(),
   removeDevice: async d => {
     if (!syncAdapter || !syncAdapter.removeDevice) return toast(t('devices.loadFailed'), true);
     if (!d.id || d.id === ownDeviceId()) return; // নিজের ডিভাইসে Remove বাটনই নেই
@@ -1738,7 +1849,7 @@ const actions = {
       report(t('diag.testFail') + e.message, false);
     }
   },
-  resetTpl: () => { db.settings.templates = { ...C.DEFAULT_TEMPLATES }; commit(t('set.tplReset')); },
+  resetTpl: () => { db.settings.templates = { ...C.DEFAULT_TEMPLATES }; commit(t('set.tplReset')); audit('settings.change', 'WhatsApp templates reset'); },
   backup: async () => {
     if (isElectron()) { const r = await window.api.exportBackup(db); if (r.ok) toast(t('msg.backupSaved') + r.path); }
     else await doBackupWeb();
@@ -1755,6 +1866,7 @@ const actions = {
   driveAutoToggle: async () => {
     db.settings.driveAutoBackup = !driveAutoEnabled();
     await commit(t('set.savedSettings'));
+    audit('settings.change', 'Drive auto-backup ' + (db.settings.driveAutoBackup ? 'ON' : 'OFF'));
     if (view === 'settings') refreshDriveSection();
   },
   updCheck: async () => { await checkUpdate(); },
@@ -1772,6 +1884,9 @@ const actions = {
       if (isElectron()) await window.api.safetyBackup();
       const st = db.settings; db = C.defaultDb(); db.settings = st; Store.ensureSyncMeta(db);
       await commit(t('set.deletedAll'));
+      /* v2.3.0 Phase 1 (Q3): Delete-all-data-ই একমাত্র মুছে ফেলা —
+         অডিট লগটাও এখানে মুছে যায় (এরপর নতুন এন্ট্রি লেখা হয় না)। */
+      if (Audit) Audit.clear().catch(() => {});
     }
   }),
   exportCust: () => {
