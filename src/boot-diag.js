@@ -1,4 +1,4 @@
-/* CM Software — startup watchdog (v2.2.0)
+/* CM Software — startup watchdog (v2.2.1)
    If the app's own scripts fail to boot (dead WebView, blocked script, bad
    local-server load), the user must NEVER see a dead blank screen. This file
    runs before app.js: it collects early errors and, if the app has not

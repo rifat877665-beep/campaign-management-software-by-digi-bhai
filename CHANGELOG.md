@@ -4,6 +4,31 @@
 
 ---
 
+## v2.2.1 — APK ত্রুটি ঠিক করা: Capacitor কনফিগ ফাইল ফেরানো (5 Dec 2026)
+
+**আগের সংস্করণ:** v2.2.0। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **নাম:** CM Software (আগের মতোই)। **সংস্করণ সর্বত্র:** 2.2.1 / Android versionCode 9।
+
+### ঠিক করা হয়েছে (Fixed)
+
+- **APK-তে Capacitor কনফিগ ফাইল ছিল না (v2.2.0-এর ত্রুটি):** v2.2.0-এর APK বানানোর সময় `assets/capacitor.config.json` ও `assets/capacitor.plugins.json` প্যাকেজে ঢোকেনি — দুটো ফাইলই v2.1.4-এর APK-তে ছিল। Capacitor এই কনফিগ ছাড়া WebView ঠিকমতো চালাতে পারে না, তাই v2.2.0-এর APK ফোনে "There was a problem parsing the package" দেখাচ্ছিল। v2.2.1-এ দুটো ফাইলই আগের মতো করে প্যাকেজ করা হয়েছে (কনফিগের বিষয়বস্তু v2.1.4-এর সঙ্গে হুবহু এক — `{"appId":"com.digibhai.campaignmanager","appName":"CM Software","backgroundColor":"#0a1e5b","server":{"androidScheme":"https","errorPath":"error.html"},"webDir":"src"}`, plugins `[]`)।
+- **ডেলিভারি:** v2.2.0-এর APK চ্যাট/Drive লিংক দিয়ে ফোনে পুরো পৌঁছাচ্ছিল না (ডাউনলোড মাঝপথে কেটে যাচ্ছিল) — তাই v2.2.1 সরাসরি **GitHub Release** থেকে দেওয়া হচ্ছে, যেখান থেকে আগের সংস্করণগুলো ঠিকমতো ফোনে পৌঁছেছিল।
+- এছাড়া আর কোনো বদল নেই — v2.2.0-এর সব ফিচার (UI, ফোন রিডিজাইন, লগইন গেট, Google লগইন, ডিভাইস, MCP, Drive ব্যাকআপ, আপডেটার) হুবহু একই আছে।
+
+### যাচাই (Verification)
+
+- `npm test` পাস (core, i18n ৪৯৫ keys, sync, firebase-auth, auth-gate, proof, mcp — লাইভ stdio ট্রান্সক্রিপ্টসহ, drive-updater)।
+- Headless Electron smoke (`scratch/apk221/smoke221.js`): desktop 1280×800 + ফোন 390×844 — **0 console errors**; About-এ "সংস্করণ 2.2.1", About সবার ওপরে, সব ডাটা মুছুন একদম নিচে।
+- **APK:** `aapt2 dump badging` — package `com.digibhai.campaignmanager`, versionCode **9**, versionName **2.2.1**, sdkVersion 29, targetSdk 34, label "CM Software"। `zipalign -c` পাস, `unzip -t` পরিষ্কার। `apksigner verify --print-certs` পাস — সার্টিফিকেট SHA-256 `a007c3e0102db7b0b48ac570be6a327d8d76b183a79c7d3894589a0fce69c9d0` (v2.1.2/v2.1.3/v2.1.4/v2.2.0-এর সঙ্গে মিলেছে — v2.1.4 / v2.2.0-এর উপরে সরাসরি ইনস্টল হবে)। `resources.arsc` v2.1.4-এর সঙ্গে বাইটে বাইটে এক (SHA-256 `d86a848c…e8e`)। **দুটো কনফিগ ফাইলই আছে ও হুবহু ঠিক:** `assets/capacitor.config.json` ১৯৪ বাইট SHA-256 `68908c7c…7906` = v2.1.4-এর সঙ্গে এক; `assets/capacitor.plugins.json` ৩ বাইট SHA-256 `37517e5f…b570` = v2.1.4-এর সঙ্গে এক। R-ID যাচাই — dex-এর ৩২টি আসল রিসোর্স রেফারেন্স সবই arsc-তে আছে, **০ missing**। প্যাকেজ করা ১৩টি `src/` ফাইলের SHA-256 রিপোর সোর্সের সঙ্গে মিলেছে।
+- **Windows:** Setup.exe PE32 Nullsoft Installer, ৮৫,৮৫৯,৩০০ বাইট, SHA-256 `b4352a27…ee353`; Portable PE32 Nullsoft Installer, ৮৫,৫৭৫,৫৮৮ বাইট, SHA-256 `7ae18dc8…504aa`। Setup.exe-র NSIS ডাটায় uninstaller PE ব্লক ২৩৪,৮৯৪ বাইট (বের করা ফাইলের আকারের সঙ্গে হুবহু মিল) ও ৭z পেলোড ৮৫,১৫৯,১৮৩ বাইট। win-unpacked-এর `resources/app.asar`-এ `package.json` সংস্করণ 2.2.1, `src/app.js` ও `src/index.html`-এ 2.2.1; `mcp-server.js` + `src/core.js` `app.asar.unpacked`-এ আছে। Windows zip ১২১,৮০৯,৭৬৮ বাইট, `unzip -t` পরিষ্কার।
+- **লাইভ যাচাই হয়নি (ব্যবহারকারীকে করতে হবে):** আসল ফোনে APK ইনস্টল করে খুলে দেখা (এটাই এই রিলিজের মূল পরীক্ষা); আসল Firebase-এ দুই দিকের সিঙ্ক; PC-তে Setup.exe চালিয়ে আসল ইনস্টল।
+
+### বিল্ড নোট — Windows (ভবিষ্যতের বিল্ডের জন্য, v2.2.0-এর পদ্ধতির সঙ্গে পার্থক্য)
+
+- electron-builder প্রথমে BUILD_UNINSTALLER মোডে makensis চালিয়ে একটা ছোট স্টাব ইনস্টলার (`dist/Setup-*.exe`, ~৩২১ KB) বানায় — এর `.onInit` রানটাইমে uninstaller লেখে। তারপর `execWine(installerPath)` দিয়ে স্টাবটি wine-এ চালিয়ে uninstaller ফাইলটি তৈরি করার কথা — কিন্তু **আসল wine নেই, শুধু shim** (exit 0 করে, কিছু চালায় না), তাই uninstaller ফাইল কখনো তৈরি হয় না। প্রথম `npm run dist` তাই মূল makensis-এ `File: ".../__uninstaller-...exe" -> no files found` দিয়ে ব্যর্থ হয় — এটা স্বাভাবিক, ভয় পাওয়ার কিছু নেই।
+- **সমাধান (v2.2.1-এ প্রমাণিত):** (১) স্টাব থেকে electron-builder-এর নিজের `UninstallerReader` (pure-JS, `app-builder-lib/.../nsisUtil.js`, `UninstallerReader.exec(stubPath, outPath)`) দিয়ে uninstaller বের করুন — v2.2.1-এ ২৩৪,৮৯৪ বাইট, MZ হেডারসহ বৈধ PE। (২) বের করা ফাইলটি **তিন জায়গায়** রাখুন: `dist/__uninstaller-nsis-….exe` (সই/মুছে ফেলার ধাপের জন্য) **এবং** makensis-এর cwd (`node_modules/app-builder-lib/templates/nsis/`) **এবং** প্রজেক্টের রুট — শেষ দুটোতে ফাইলের নাম হবে ব্যাকস্ল্যাশসহ আসল Windows পাথটি (`Z:\home\hatch\workspace\goals\…\dist\__uninstaller-nsis-….exe` — একটাই ফাইল, নামের মধ্যে ব্যাকস্ল্যাশ)। কারণ: electron-builder `UNINSTALLER_OUT_FILE`-এ `Z:\…` পাথ দেয়, আর **নেটিভ Linux makensis `Z:` পাথ একদমই বোঝে না** (পরীক্ষা করা: `File "Z:\…"` সবসময় "no files found") — কিন্তু cwd-তে ব্যাকস্ল্যাশ-নামের ফাইল থাকলে সেটাকে আপেক্ষিক পাথ হিসেবে পেয়ে যায়। Node-র শেষের `unlink(Z:…)` প্রজেক্ট রুটের ব্যাকস্ল্যাশ-নামের ফাইলটি মোছে। (৩) আবার `npm run dist` চালান (wine shim PATH-এ রেখে) — এবার সফল হয় (EXIT=0)। বিল্ডের পর templates ও প্রজেক্ট রুটের ব্যাকস্ল্যাশ-নামের ফাইল দুটো মুছে ফেলুন।
+
+---
+
 ## v2.2.0 — সম্মিলিত রিলিজ: UI + ফোন রিডিজাইন + লগইন গেট + Google লগইন + ডিভাইস + MCP + Drive ব্যাকআপ + আপডেটার (5 Dec 2026)
 
 **আগের সংস্করণ:** v2.1.4। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **নাম:** CM Software (আগের মতোই)। **সংস্করণ সর্বত্র:** 2.2.0 / Android versionCode 8। নিচের Phase B–E-এর সব কাজ এই এক রিলিজে — প্রতিটি ফেজের বিস্তারিত তার নিজের অংশে (নিচে) আছে।
@@ -756,6 +781,14 @@ MCP দিয়ে নয়। তাই v2.3-এ ঠিক দুটো জ�
 আগের পরিকল্পনা (অ্যাপের ভেতরে সরাসরি Meta Marketing API + Firebase
 scheduled function) এই হাইব্রিড মডেল দিয়ে বদলে গেছে (৫ Dec 2026,
 ব্যবহারকারীর নিশ্চিত সিদ্ধান্ত)। v2.1.1-এ এর কোনো কোড নেই।
+
+**নিশ্চিত (৫ Dec 2026, ব্যবহারকারীর সিদ্ধান্ত):** v2.3 হবে হাইব্রিড —
+(১) প্রতিদিন ১২:০০-এ প্রতি-ক্লায়েন্ট ব্যালান্স রিপোর্ট (ফান্ড − খরচ =
+বাকি ব্যালান্স, $5-এর নিচে সতর্কতা + তৈরি WhatsApp মেসেজ), (২) দৈনিক
+খরচের CSV ইমপোর্ট — Ads Manager থেকে এক্সপোর্ট করা খরচ একসাথে ঢোকানো
+যাবে, হাতে একটা একটা লেখার বদলে। ম্যানুয়াল এন্ট্রি সবসময় থাকবে; পুরো
+স্বয়ংক্রিয় Meta API সিঙ্ক নয়। MCP-এর ৪টি টুল v2.2.0-এ বানানো হয়েছে,
+তাই v2.3-এ নতুন থাকবে এই দুটোই (রিপোর্ট + ইমপোর্ট)।
 
 ---
 

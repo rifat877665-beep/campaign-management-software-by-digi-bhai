@@ -66,7 +66,7 @@ async function unitProtocol() {
   const init = await Mcp.handleRequest('/nonexistent-dir', { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '0' } } });
   assert.strictEqual(init.result.protocolVersion, '2024-11-05');
   assert.strictEqual(init.result.serverInfo.name, 'cm-software-mcp');
-  assert.strictEqual(init.result.serverInfo.version, '2.2.0');
+  assert.strictEqual(init.result.serverInfo.version, '2.2.1');
   assert.ok(init.result.capabilities.tools);
 
   const ping = await Mcp.handleRequest('/nonexistent-dir', { jsonrpc: '2.0', id: 2, method: 'ping' });
