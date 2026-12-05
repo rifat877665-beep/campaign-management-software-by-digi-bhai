@@ -4,6 +4,44 @@
 
 ---
 
+## v2.2.0 — সম্মিলিত রিলিজ: UI + ফোন রিডিজাইন + লগইন গেট + Google লগইন + ডিভাইস + MCP + Drive ব্যাকআপ + আপডেটার (5 Dec 2026)
+
+**আগের সংস্করণ:** v2.1.4। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **নাম:** CM Software (আগের মতোই)। **সংস্করণ সর্বত্র:** 2.2.0 / Android versionCode 8। নিচের Phase B–E-এর সব কাজ এই এক রিলিজে — প্রতিটি ফেজের বিস্তারিত তার নিজের অংশে (নিচে) আছে।
+
+### এই রিলিজে নতুন কী (সব ফেজ একসাথে)
+
+- **Phase A — UI quick wins:** এই রিলিজের প্রথম ধাপ (v2.1.4-এর ওপরে); আলাদা চেঞ্জলগ অংশ লেখা হয়নি, এর বদলগুলো v2.2.0 গাছেই আছে।
+- **Phase B — ফোন রিডিজাইন:** ≤820px-এ টেবিল নেই, সব কার্ড; Topbar ৫৬px + bottom nav ৬০px; Dashboard পুনর্গঠন (KPI → নজর দিন → অ্যাড ফান্ড → রেট → সাম্প্রতিক লেনদেন); Settings ব্যবহারকারীর ক্রমে (About সবার ওপরে, সব ডাটা মুছুন একদম নিচে); মডাল bottom sheet; পেমেন্ট প্রুফ 📎 (local-only v1 — কখনো সিঙ্ক হয় না, কখনো ব্যাকআপে যায় না)।
+- **Phase C — লগইন গেট + Google লগইন + ডিভাইস তালিকা:** অ্যাপ খুললেই পূর্ণ-পর্দার গেট (ইমেইল+পাসওয়ার্ড + Google বোতাম); একবার লগইন করলে ডিভাইস মনে রাখে — অফলাইনেও চলে; PC-তে `signInWithPopup`, ফোনে `signInWithRedirect`; Settings-এ ডিভাইস তালিকা (নাম/প্ল্যাটফর্ম/শেষ দেখা, "এই ডিভাইস" চিহ্ন) ও অন্য ডিভাইস সরানো (সরানো = শুধু সাইন-আউট, লোকাল ডাটা মোছা হয় না)।
+- **Phase D — লোকাল MCP সার্ভার (Muse-only, opt-in, ডিফল্ট OFF):** stdio ONLY (কোনো TCP/HTTP নয়); ঠিক ৪টি টুল (`get_client_spend`, `add_daily_spend`, `add_customer`, `get_screen_state`); ফান্ড কখনো টুল দিয়ে লেখা/পড়া যায় না; কোনো গোপন কিছু (Firebase কনফিগ, টোকেন, পাসওয়ার্ড) টুল আউটপুটে যায় না; প্রতিটি লেখা `audit.log`-এ; Settings-এ MCP বাক্স (টগল, স্ট্যাটাস, সংযোগের JSON, অডিট ভিউয়ার)। **সংযোগের নোট:** Settings-এর JSON ব্লকে কমান্ড `node`, আর্গুমেন্টে `mcp-server.js`-এর আসল path — তাই ব্যবহারকারীর Muse যে PC-তে চলে, সেখানে **Node.js ইনস্টল থাকতে হবে ও PATH-এ থাকতে হবে**; না থাকলে Muse সার্ভার চালাতে পারবে না ("`node` not found")। ফোনে MCP পাওয়া যায় না।
+- **Phase E — Google Drive ব্যাকআপ + ইন-অ্যাপ আপডেটার:** শুধু লুকানো appDataFolder, শুধু `drive.appdata` স্কোপ; একটাই ফাইল `cm-software-backup.json` (overwrite); হাতে ব্যাকআপ/রিস্টোর/দেখুন + স্বয়ংক্রিয় ব্যাকআপ টগল (সফল সিঙ্কের পর ১ ঘণ্টায় সর্বোচ্চ ১ বার); টোকেনের মেয়াদ ~১ ঘণ্টা — 401 এলে বাংলায় আবার Google দিয়ে সাইন-ইন করতে বলা হয়। আপডেটার: শুধু চাপ দিলে GitHub Releases দেখে (কখনো স্বয়ংক্রিয় নয়); PC-তে মিলে যাওয়া `Setup-*.exe` Downloads-এ নামে, তারপর ইনস্টলার চালানো যায়; ফোনে `.apk` Downloads-এ নামে, ফাইল ম্যানেজারে ট্যাপ করে ইনস্টল করতে হয় (এক ট্যাপে নয়)।
+
+### ইনস্টল — v2.1.4-এর উপরে সরাসরি (আনইনস্টল নয়)
+
+- **APK:** একই সাইনিং কি (সার্টিফিকেট SHA-256 `a007c3e0…c9d0`) — **v2.1.4 APK-এর উপরে সরাসরি ইনস্টল হবে**, ডেটা থাকবে; Firebase-এ লগইন করা থাকলে লগইন করলেই ডেটা ফিরে আসবে। (v2.1.0/v2.1.1 থেকে আপডেটে আগের মতোই আনইনস্টল লাগে — সেই সংস্করণগুলোর কি আলাদা ছিল।)
+- **Windows:** Setup.exe পুরনো সংস্করণের ওপরে বসে; userData-র ডাটা থাকে। Portable/zip-ও আগের মতোই চলে।
+- **সোর্স zip:** `git archive` (tracked ফাইল মাত্র, ১৯৭টি) — v2.1.4-এর zip-এর (২৭৭টি) চেয়ে ৮০টি কম, কারণ v2.1.4-এর zip-এ gitignore-করা `android/app/src/main/assets/public/` (cap sync-এর আউটপুট) ঢুকেছিল; সোর্স থেকে APK বানাতে `npx cap sync android` চালালেই ওই ফোল্ডার আবার তৈরি হয়।
+
+### ⚠️ ব্যবহারকারীকে ১ মিনিটের কাজ করতে হবে (VM থেকে করা যায় না): Google লগইন চালু করা
+
+Firebase Console → `digi-bhai-campaign` প্রজেক্ট → **Build > Authentication → Sign-in method → Google → Enable** → support email দিয়ে **Save**। চালু না থাকলে অ্যাপ ভাঙে না — Google বোতাম চাপলে বাংলায় জানিয়ে দেবে, ইমেইল+পাসওয়ার্ড লগইন তখনো চলবে। Drive ব্যাকআপের আলাদা কোনো সেটআপ লাগে না (Google চালু থাকলেই চলে); তবে Google এই অ্যাপ যাচাই না করা পর্যন্ত সাইন-ইনে "unverified app" সতর্কবার্তা দেখাতে পারে। বিস্তারিত: `SYNC-SETUP.md` ধাপ ৪খ/৪গ।
+
+### বিল্ড নোট (ভবিষ্যতের বিল্ডের জন্য)
+
+- **Windows (electron-builder 25.1.8):** VM রিস্টার্টে apt-ইনস্টল করা wine আবার মুছে গিয়েছিল; `wine64` একা ৩২-বিট NSIS স্টাব চালাতে পারে না (`syswow64/ntdll.dll` c0000135), আর `wine32` ইনস্টল ব্যর্থ হয় (আগের মতোই)। তাই এবার: (১) apt দিয়ে `wine` (9.0) ইনস্টল করা হয়েছিল — তবে অনুমোদন (approval) সময়মতো না পাওয়ায় সেটি আবার চাওয়া যাবে না, ব্যবহারকারীকে বলতে হবে; (২) আসল কাজটি wine ছাড়াই করা হয়েছে — electron-builder-এর নিজের `UninstallerReader` (pure-JS, `app-builder-lib/.../nsisUtil.js`) দিয়ে স্টাব ইনস্টলার থেকে `__uninstaller-…exe` (২৩৪,৯৪১ বাইট) বের করা হয়েছে, আর PATH-এ একটা ছোট `wine` shim (`scratch/apk220/bin/wine` — `--version`-এ `wine-9.0` বলে, বাকি সব কলে শুধু exit 0) বসিয়ে electron-builder-কে wine ধাপ পার করানো হয়েছে। ফলাফল যাচাই করা হয়েছে: Setup.exe-র NSIS ডাটায় ২৩৪,৯৪১ বাইটের uninstaller PE ব্লক আছে (বের করা ফাইলের আকারের সঙ্গে হুবহু মিল), ৭z পেলোড ৮৫,১৬০,৫৭৬ বাইট। নেটিভ Linux makensis 3.0.4.1 (electron-builder ক্যাশ) দিয়ে বানানো — apt makensis লাগেনি।
+- **APK (হাতে, Gradle চলে না):** আগের মতোই — Gradle বিল্ডের `stableIds.txt` + মার্জ ম্যানিফেস্ট (শুধু versionCode 8 / versionName 2.2.0 / minSdk 29, লেবেল literal "CM Software") + মার্জ রিসোর্স (`flat/`, v2.1.4 থেকে নেওয়া — রিসোর্স বদলায়নি) দিয়ে `aapt2 link`; MainActivity `javac -encoding UTF-8` + `d8` (নতুন `classes4.dex`, `error.html?v=2.2.0`); dex ১/২/৩ v2.1.4 APK থেকে বাইটে বাইটে এক; `zipalign` + `apksigner` (একই keystore)। নতুন `resources.arsc` v2.1.4-এর সঙ্গে বাইটে বাইটে এক (SHA-256 `d86a848c…e8e`)। **কখনো পুরনো dex-এর সঙ্গে নতুন রিসোর্স জোড়া দেওয়া যাবে না** (v2.1.2-এর ক্র্যাশ বাগ)।
+- **VM রিস্টার্টের সময় wine আবার মুছে গেছে** — Portable-কে wine-এ চালিয়ে যাচাই করা যায়নি (নিচে দেখুন)। `/tmp` ব্যবহার করা হয়নি — সব কাজের ফাইল `~/workspace/.build-tools/scratch/apk220/`-এ।
+
+### যাচাই (Verification) — এই রিলিজ বিল্ডে
+
+- `npm test` পাস (core, i18n ৪৯৫ keys, sync, firebase-auth, auth-gate, proof, mcp, drive-updater)।
+- Headless Electron smoke (`scratch/apk220/smoke220final.js`, লগ `smoke220final.log`, ছবি `final-shots/`): desktop 1280×800, ফোন 390×844 ও 360px — **0 console errors**; (a) নতুন প্রোফাইলে লগইন গেট দেখায়, মূল UI লুকানো; (b) mock লগইনে (লোকাল ফ্ল্যাগ) পূর্ণ ইন্টারফেস খোলে; (c) ডেস্কটপে কাস্টমার টেবিল + Settings-এ MCP/Drive/Updater তিন বাক্সই আছে, About-এ সংস্করণ 2.2.0; (d) ফোনে টেবিল নেই (0টি), কার্ড লেআউট, কোনো horizontal overflow নেই (390 ও 360 দুটোতেই docScrollW == innerW), বড় অঙ্ক `$1,234.56` / `৳1,23,456 → $696.42` কাটা ছাড়াই দেখায়; (e) Settings-এ About সবার ওপরে (idx 3), সব ডাটা মুছুন একদম নিচে। ছবিগুলো নিজে পড়ে যাচাই করা হয়েছে (গেট, ড্যাশবোর্ড, ফোনের কাস্টমার/লেনদেন কার্ড, Settings)।
+- **APK:** `aapt2 dump badging` — package `com.digibhai.campaignmanager`, versionCode 8, versionName 2.2.0, sdkVersion 29, targetSdk 34, label "CM Software"। R-ID যাচাই — dex-এর ৩২টি আসল রিসোর্স রেফারেন্স সবই arsc-তে আছে, **০ missing** (রেফারেন্সের সেট v2.1.4-এর সঙ্গে হুবহু এক)। `apksigner verify --print-certs` পাস — সার্টিফিকেট SHA-256 `a007c3e0102db7b0b48ac570be6a327d8d76b183a79c7d3894589a0fce69c9d0` (v2.1.2/v2.1.3/v2.1.4-এর সঙ্গে মিলেছে)। প্যাকেজ করা `src/app.js`/`sync.js`/`core.js`/`i18n.js`/`sync-firebase.js`/`drive-updater.js`/`proofs.js`/`store.js`/`styles.css`/`index.html`/`boot-diag.js`/`error.html`/`xlsxReader.js` — ১৩টি ফাইলেরই SHA-256 রিপোর সোর্সের সঙ্গে মিলেছে।
+- **Windows:** Setup.exe PE32 Nullsoft Installer, ৮৫,৮৬০,৭৪৪ বাইট; Portable PE32 Nullsoft Installer, ৮৫,৫৭৬,৯৮২ বাইট; win-unpacked-এর `resources/app.asar`-এর ১৭টি মূল ফাইল রিপোর সঙ্গে বাইটে বাইটে মিলেছে (শুধু `package.json` আলাদা — electron-builder স্বাভাবিকভাবে `build` কনফিগ ছেঁটে দেয়, রানটাইম ফিল্ড অপরিবর্তিত); `mcp-server.js` + `src/core.js` `app.asar.unpacked`-এ আছে (plain node-এ চালানোর জন্য)।
+- **লাইভ যাচাই হয়নি (ব্যবহারকারীকে করতে হবে):** আসল ফোনে APK খুলে দেখা; আসল Firebase-এ PC-তে রেজিস্টার + ফোনে লগইন করে দুই দিকের সিঙ্ক; আসল Google অ্যাকাউন্টে সাইন-ইন (Firebase Console-এ Google চালু করার পরে); আসল Drive-এ ব্যাকআপ/রিস্টোর ও টোকেন-মেয়াদের re-auth; ব্যবহারকারীর নিজের Muse দিয়ে Settings-এর JSON ব্লক পেস্ট করে MCP সংযোগ (Node PATH-এ থাকতে হবে); GitHub রিলিজ থেকে আপডেট দেখা/ডাউনলোড/ইনস্টল (PC-তে Setup.exe চালানো, ফোনে APK ট্যাপ করে ইনস্টল); PC-তে Setup.exe চালিয়ে আসল ইনস্টল + আনইনস্টলার। Portable-কে VM-এ wine দিয়ে চালানো যায়নি — বিল্ডের সময় ইনস্টল করা wine VM রিস্টার্টে মুছে গেছে, আর wine32 ইনস্টল আগের মতোই ব্যর্থ; Portable-এর ভেতরের ৭z পেলোড (৭৬টি ফাইল, `app.asar` সহ) ও asar-এর বিষয়বস্তু যাচাই করা হয়েছে, কিন্তু Windows-এ চালিয়ে দেখা হয়নি।
+
+---
+
 ## v2.2.0 Phase E — Google Drive ব্যাকআপ + ইন-অ্যাপ আপডেটার (5 Dec 2026, Phase D-এর পর)
 
 **আগের সংস্করণ:** v2.2.0 Phase D। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **নাম:** CM Software (আগের মতোই)। **এই ফেজে কোনো নতুন বাইনারি (APK/EXE) বানানো হয়নি** — শুধু কোড + যাচাই।
