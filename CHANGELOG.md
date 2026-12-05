@@ -4,6 +4,35 @@
 
 ---
 
+## v2.4.0 — দ্বিমুখী Drive সংযোগ: Mumax কমান্ড পাঠাতে পারে, অ্যাপ চালায় (6 Dec 2026)
+
+**আগের সংস্করণ:** v2.3.4। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.4.0 / Android versionCode 16।
+
+> ⚠️ **ফোনে আপডেটের পর একবার আবার লগইন চাইবে** (শুধু ফোন): versionCode 15 → 16 হওয়ায় v2.3.4 থেকে আপডেট করলে প্রথমবার খুললে একবার আবার লগইন চাইবে — ডেটা কিছু মোছা হয় না, একই অ্যাকাউন্টে লগইন করলেই Firestore থেকে ডেটা আবার সিঙ্ক হয়। দ্বিতীয়বার আর চাইবে না। PC-তে এই নিয়ম নেই।
+
+### নতুন কী
+
+- **দ্বিমুখী Drive সংযোগ (MCP-এর বিকল্প):** PC-র Muse MCP দিয়ে অ্যাপের সঙ্গে যুক্ত হতে পারে না — তাই Drive দিয়েই দুইদিকের সংযোগ বানানো হয়েছে। Mumax Drive-এর দৃশ্যমান "CM Software" ফোল্ডারে `cmd-<id>.json` ফাইল লেখে; অ্যাপ (খোলা থাকলে, Google লিংক থাকলে) সিঙ্ক-চক্রে (ডিফল্ট ২ ঘণ্টা — আলাদা টাইমার নয়) সেটা পড়ে চালায়, `cmd-<id>.result.json` ফাইলে ফল লেখে, তারপর কমান্ড ফাইলটি মুছে ফেলে। ফাইলের নামের id আর body-র id না মিললে কমান্ড চলবে না। বিস্তারিত চুক্তি: `DRIVE-BRIDGE.md`।
+- **শুধু নিরাপদ কমান্ড — MCP-র allow-list-এর হুবহু একই:** `add_daily_spend` (Page নামে, Running লেনদেনে; MCP-র সঙ্গে একই dedup পরিচয় `{date, source:'mcp'}` — একই তারিখ+অঙ্ক দুইবার লিখলে দ্বিতীয়বার কিছুই যোগ হয় না, অঙ্ক বদলালে শুধু পার্থক্যটুকু যোগ হয়), `add_customer`, `update_setting` (শুধু language/theme/lowBalanceUsd/lowFundUsd/marginPct/ownerName/WhatsApp templates), `get_state` (state.json তাজা করা)। **ফান্ড, ডলার রেট (baseRate), মুছে ফেলা — কোনো কমান্ডে নেই।** ভুল কমান্ড আংশিক চলে না — ফল ফাইলে error কোড লেখা হয়।
+- **একই id কখনো দুইবার চলে না:** চলা কমান্ডের id `db.settings.bridgeExecutedIds`-এ থাকে (সর্বশেষ ২০০টি, রিস্টার্টেও থাকে, PC-ফোনে সিঙ্ক হয়)। ফাইল আবার এলে ডুপ্লিকেট-বাদ হয়।
+- **state.json auto-refresh:** এখন সিঙ্ক-চক্রে `state.json` নিজে থেকেও তাজা হয় (ডিফল্ট ON — Settings → Drive-এ বন্ধ করা যায়), যাতে Mumax তাজা ব্যালেন্স দেখতে পায়। `screen.png` আগের মতোই শুধু "Mumax-কে দেখাও" চাপলে যায়।
+- **Settings → Drive-এ নতুন অংশ:** সংযোগের অবস্থা, state.json শেষ তাজা হওয়ার সময়, শেষ কমান্ড (id + kind + সময়) বা "এখনো কোনো কমান্ড আসেনি", auto-refresh টগল, "এখনই কমান্ড দেখুন" বোতাম। প্রতিটি কমান্ড Activity log-এ অডিট হয়।
+- **MCP-ও একই পথে:** `mcp-server.js`-এর `add_daily_spend` / `add_customer` / `update_setting` এখন `src/bridge-commands.js`-এর ভাগ করা helper দিয়ে চলে (নিজের customer-resolver সহ) — দুই পথের গণিত আর allow-list কখনো আলাদা হতে পারে না। MCP টুলের সংখ্যা আগের মতোই ৮টি, বার্তা আর ফলাফলের আকারও আগের মতোই।
+- **সংস্করণ:** `package.json` 2.4.0; `mcp-server.js` SERVER_VERSION 2.4.0; `android/app/build.gradle` versionCode 15 → 16, versionName 2.4.0; `MainActivity.java` error.html `?v=2.4.0`; `src/index.html` verTxt 2.4.0; `src/drive-updater.js` APP_VERSION 2.4.0 + APP_VERSION_CODE 16; `src/app.js`-এর দুটো fallback `'2.4.0'`। নতুন স্ট্রিং ১৯টি EN+BN (`bridge.*` ১৫টি + `audit.act.bridge.*` ৪টি) — i18n এখন ৬৪৯টি কি। `src/core.js`-এর গণিত ছোঁয়া হয়নি; লোগো ছোঁয়া হয়নি।
+
+### যাচাই (Verification)
+
+- **টেস্ট:** `npm test` — ১৫টি স্যুটই পাস (নতুন `test/bridge-commands.test.js`: কমান্ড যাচাই — ভালো/বিকৃত/অচেনা kind/id ছাড়া/ভুল arg, allow-list বাতিল — baseRate/fund/muছে ফেলা/অচেনা key, executed-id স্মৃতি — cap ২০০ + রিস্টার্টে টিকে থাকা, auto-refresh ডিফল্ট ON, খরচের dedup — একই তারিখ+অঙ্ক → duplicate:true, অঙ্ক বদলালে শুধু delta, overspend, Page খোঁজা, MCP+bridge একই spend পরিচয়, মক Drive সার্ভারে list/download/result/delete round-trip)। MCP স্যুট আগের মতোই পাস (লাইভ stdio + managed mode)।
+- **Smoke (headless Electron, scratch প্রোফাইল + DEMO ডাটা, 0 JS console error):** `~/workspace/.build-tools/scratch/v240-verify/smoke240.js` — **৩৫/৩৫ চেক পাস** — মক Drive সার্ভারের দিকে stub করা fetch + মেমরিতে টোকেন দিয়ে পুরো round-trip: কমান্ড ফাইল পড়া → খরচ যোগ (dedup-সহ) → ফল ফাইল → কমান্ড ফাইল মোছা; বাতিল কমান্ডে error কোডসহ ফল; ডুপ্লিকেট id দ্বিতীয়বার চলে না; auto-refresh ON-এ state.json তাজা হয়, OFF-এ হয় না; Settings-এ bridge লাইনগুলো (অবস্থা/শেষ তাজা/শেষ কমান্ড/টগল) EN+BN-এ দেখায়; আগের v2.3.4 চেকগুলোও পাস (সংস্করণ 2.4.0 / code 16, নেটিভ এরর দেখানো, relogin ম্যাট্রিক্স code 16-এ, আসল Web Client ID, updater 403 সাধারণ হিন্ট, 220px স্ক্রল বাক্স)। একমাত্র resource ব্যর্থতা VM-এর পুরনো Firebase CDN cert সমস্যা (`ERR_CERT_AUTHORITY_INVALID`, gstatic) — এই ভার্সনের রিগ্রেশন নয়। আসল ব্যবহারকারীর `data.json` অপরিবর্তিত (SHA-256 `a2d2cc8a…e9325`, 10,372 বাইট)।
+- **লাইভ যাচাই হয়নি (আসল ফোনে/PC-তে করতে হবে):** আসল Google লগইন দিয়ে Drive-এ সত্যিকারের round-trip — Mumax `cmd-….json` লিখলে অ্যাপ সেটা চালিয়ে `cmd-….result.json` ফেরত দেয় কি না; ফোনে আপডেটের পর একবার আবার লগইন চাওয়া হয় কি না (code 16-এর মার্কার)। APK/EXE বানানো হয়নি — আলাদা বিল্ড এজেন্ট করবে।
+
+### ব্যবহারকারীকে যা জানাতে হবে (ইনস্টলের পর)
+
+- ফোনে আপডেট করলে প্রথমবার একবার আবার লগইন চাইবে (উপরে দেখুন) — ডেটা কিছু মোছা হয় না।
+- Drive সংযোগ চালু করতে: Google দিয়ে লগইন করা থাকলেই হবে — অ্যাপ খোলা থাকলে প্রতি সিঙ্ক-চক্রে (ডিফল্ট ২ ঘণ্টা) কমান্ড দেখবে; এখনই দেখতে Settings → Drive → **"এখনই কমান্ড দেখুন"** চাপুন। Settings → Drive-এই দেখা যাবে শেষ কমান্ডটি চলেছে কি না।
+
+---
+
 ## v2.3.4 — নেটিভ Google সাইন-ইন ঠিক করা: আসল এরর কোড দেখানো + Drive টোকেন আলাদা করে চাওয়া (6 Dec 2026)
 
 **আগের সংস্করণ:** v2.3.3। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.3.4 / Android versionCode 15।
