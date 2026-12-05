@@ -572,8 +572,14 @@ function renderNav() {
   const html = NAV.map(([k, i, tk]) => `<button class="${view === k ? 'on' : ''}" data-go="${k}"><span class="ic"><img class="nav-ic" src="assets/icons/svg/${i}.svg" alt=""></span><span class="lbl">${esc(t(tk))}</span></button>`).join('');
   $('#nav').innerHTML = html;
   /* ফোনের bottom nav-এ এক লাইনের ছোট লেবেল (v2.2.0 Phase B §4):
-     ড্যাশবোর্ড / কাস্টমার / লেনদেন / ফান্ড / রিপোর্ট / সেটিংস। */
-  const bn = $('#bottomNav'); if (bn) bn.innerHTML = NAV.map(([k, i]) => `<button class="${view === k ? 'on' : ''}" data-go="${k}"><span class="ic"><img class="nav-ic" src="assets/icons/svg/${i}.svg" alt=""></span><span class="lbl">${esc(t('nav.short.' + k))}</span></button>`).join('');
+     ড্যাশবোর্ড / কাস্টমার / লেনদেন / ফান্ড / রিপোর্ট।
+     v2.3.3 (M-01): Settings নিচের ন্যাভে নেই — টপ বারের গিয়ার
+     (index.html #settingsGear) থেকে খোলে; ডেস্কটপ সাইডবারে Settings
+     আগের মতোই আছে। ৫টি আইটেম হলে লেবেল পুরো আঁটে। */
+  const bn = $('#bottomNav'); if (bn) bn.innerHTML = NAV.filter(([k]) => k !== 'settings').map(([k, i]) => `<button class="${view === k ? 'on' : ''}" data-go="${k}"><span class="ic"><img class="nav-ic" src="assets/icons/svg/${i}.svg" alt=""></span><span class="lbl">${esc(t('nav.short.' + k))}</span></button>`).join('');
+  /* v2.3.3 (M-01): টপ বারের গিয়ার — সব পেইজে একই জায়গায়; Settings
+     পেইজে থাকলে হাইলাইট হয়। */
+  const gear = $('#settingsGear'); if (gear) { gear.title = t('nav.short.settings'); gear.setAttribute('aria-label', t('nav.short.settings')); gear.classList.toggle('on', view === 'settings'); }
   /* v2.3.2 (G-02): ফোনে (≤820px) ছোট শিরোনাম — "Campaigns & Tr…" /
      "Settings & Back…" কাটা যেত; ডেস্কটপে আগের লম্বা নামই থাকে। */
   const isPhone = window.matchMedia('(max-width:820px)').matches;
@@ -1056,13 +1062,13 @@ function viewDashboard(v, top) {
     <div class="card kpi"><small>${esc(t('dash.totalReceived'))}</small><b>${usd(all.dollars)}</b><div class="sub">${esc(t('dash.totalReceivedSub'))}</div></div>
     <div class="card kpi"><small>${esc(t('dash.totalUsed'))}</small><b>${usd(all.used)}</b><div class="sub">${esc(t('dash.totalUsedSub'))} ${usd(all.dollars - all.used)}</div></div>
     <div class="card kpi ${dueUsd > C.EPS ? 'bad' : 'ok'}"><small>${esc(t('dash.totalDue'))}</small><b>${usd(dueUsd)}</b><div class="sub">${esc(dueCountText(dues.length))}</div></div>
-    <div class="card kpi ok margin-kpi"><div class="kpi-head"><small class="lbl-full">${esc(t('dash.margin'))}</small><small class="lbl-short">${esc(t('dash.marginShort'))}</small><button class="eye-btn" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈 ' + esc(t('dash.hideMargin')) : '👁️ ' + esc(t('dash.showMargin'))}</button></div><b class="${marginVisible ? '' : 'masked-val'}">${marginVisible ? bdt(all.margin) : '•••'}</b><div class="sub">${esc(t('dash.marginSub'))} ${marginVisible ? bdt(all.estProfit) : '•••'}</div></div>
+    <div class="card kpi ok margin-kpi"><div class="kpi-head"><small class="lbl-full">${esc(t('dash.margin'))}</small><small class="lbl-short">${esc(t('dash.marginShort'))}</small><button class="eye-btn icon-only" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}" aria-label="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈' : '👁️'}</button></div><b class="${marginVisible ? '' : 'masked-val'}">${marginVisible ? bdt(all.margin) : '•••'}</b><div class="sub">${esc(t('dash.marginSub'))} ${marginVisible ? bdt(all.estProfit) : '•••'}</div></div>
   </div>
   <div class="card" style="margin-bottom:14px"><h3>${esc(t('dash.morningTitle'))}</h3>
     <p class="muted" style="margin-top:0">${esc(t('dash.morningSub'))} · ${fdate(C.todayISO())}</p>
     ${morn.length ? `<div class="list">${morn.map(it => `<div class="it"><span>${esc(it.c.name)} <small class="muted">${esc(mornReason(it))}</small></span><span>${mornAmt(it)} ${it.c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${it.c.id}" data-kind="${Report.waKindForItem(it)}">WhatsApp</button>` : ''}</span></div>`).join('')}</div>` : '<div class="muted">' + esc(t('dash.noAlerts')) + '</div>'}
     ${dues.length ? `<div class="muted" style="margin-top:10px">${esc(t('dash.collectFrom'))}: <b>${dues.map(x => esc(x.c.name) + ' ' + usd(-x.s.remaining)).join(', ')}</b> · ${esc(t('dash.totalDue'))} ${usd(dueUsd)}</div>` : ''}
-    <div class="row" style="margin-top:12px"><button class="btn sm" data-act="copyMorning">${esc(t('dash.copySummary'))}</button><button class="btn sm" data-act="shareMorning">${esc(t('dash.shareSummary'))}</button></div></div>
+    <div class="row" style="margin-top:12px"><button class="linklike" data-act="copyMorning">${esc(t('dash.copySummary'))}</button><button class="linklike" data-act="shareMorning">${esc(t('dash.shareSummary'))}</button></div></div>
   <div class="card dash-donut" style="margin-bottom:14px"><h3>${esc(t('dash.statusTitle'))}</h3>${donut([{ l: t('dash.statusRunning'), v: st.Running, c: '#12a150' }, { l: t('dash.statusCompleted'), v: st.Completed, c: '#6d63ff' }, { l: t('dash.statusPending'), v: st.Pending, c: '#d98a00' }, { l: t('dash.statusDue'), v: st.Due, c: '#d92d20' }])}</div>
   <div class="grid two" style="margin-bottom:14px">
     <div class="card dash-rate"><h3>${esc(t('dash.rateTitle'))}</h3>
@@ -1260,7 +1266,7 @@ function viewTx(v, top) {
   <select id="tc"><option value="">${esc(t('tx.allCust'))}</option>${db.customers.map(c => `<option value="${c.id}" ${f.cust === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
   <select id="ts"><option value="">${esc(t('tx.allStatus'))}</option>${['Active', 'Completed', 'Pending', 'Due'].map(s => `<option value="${s}" ${f.status === s ? 'selected' : ''}>${esc(t('status.' + s))}</option>`).join('')}</select>
   <label class="muted">${esc(t('common.from'))} <input type="date" id="tf" value="${f.from}"> <span class="hint">dd/mm/yyyy</span></label><label class="muted">${esc(t('common.to'))} <input type="date" id="tt" value="${f.to}"> <span class="hint">dd/mm/yyyy</span></label>
-  <button class="btn sm eye-btn" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈 ' + esc(t('dash.hideMargin')) : '👁️ ' + esc(t('dash.showMargin'))}</button></div>
+  <button class="eye-btn icon-only" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}" aria-label="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈' : '👁️'}</button></div>
   <div class="tablewrap" id="tbl">${txTable()}</div>
   <div class="phone-cards" id="tcards">${txCards()}</div>`;
   const upd = () => { $('#tbl').innerHTML = txTable(); $('#tcards').innerHTML = txCards(); $('#txStrip').innerHTML = txStripHtml(txRows()); refreshProofBadges(); };
@@ -1523,7 +1529,7 @@ function repRange() {
   return ['0000-00-00', '9999-99-99'];
 }
 function viewReports(v, top) {
-  top.innerHTML = `<button class="btn" data-act="exportRep">⬇ ${esc(t('rep.title'))} CSV</button><button class="btn sm eye-btn" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈 ' + esc(t('dash.hideMargin')) : '👁️ ' + esc(t('dash.showMargin'))}</button>`;
+  top.innerHTML = `<button class="btn" data-act="exportRep">⬇ ${esc(t('rep.title'))} CSV</button><button class="eye-btn icon-only" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}" aria-label="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈' : '👁️'}</button>`;
   const [from, to] = repRange();
   /* v2.3.0 Phase 2 (H1) — দৈনিক ব্যালেন্স রিপোর্ট: প্রত্যেক কাস্টমার
      (fund − spend = অবশিষ্ট), $৫-এর নিচে ফ্ল্যাগ, days-left শুধু
@@ -1545,7 +1551,7 @@ function viewReports(v, top) {
      PC-তে Dashboard-এই থাকে (CSS: .rep-donut ডেস্কটপে লুকানো)। */
   const st = { Running: 0, Completed: 0, Pending: 0, Due: 0 };
   db.tx.forEach(tx => { const k = C.calcTx(tx); if (k.status === 'Due') st.Due++; else if (tx.status in st) st[tx.status]++; else st.Running++; });
-  v.innerHTML = `${pageActions(`<button class="btn sm eye-btn" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈 ' + esc(t('dash.hideMargin')) : '👁️ ' + esc(t('dash.showMargin'))}</button>`, `<button class="btn" data-act="exportRep">⬇ ${esc(t('rep.title'))} CSV</button>`)}
+  v.innerHTML = `${pageActions(`<button class="eye-btn icon-only" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}" aria-label="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈' : '👁️'}</button>`, `<button class="btn" data-act="exportRep">⬇ ${esc(t('rep.title'))} CSV</button>`)}
   <div class="card" style="margin-bottom:14px"><h3>${esc(t('rep.dailyTitle'))}</h3>
   ${dailyReportAuto ? `<div class="alert bad" style="margin-bottom:10px">${esc(t('rep.autoBanner'))}</div>` : ''}
   <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('rep.dailyDesc'))}<br>${esc(t('rep.dailyLocalNote'))}</p>

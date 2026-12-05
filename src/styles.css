@@ -104,6 +104,16 @@ main{flex:1;min-width:0;display:flex;flex-direction:column}
 .eye-btn{all:unset;cursor:pointer;font-size:12.5px;font-weight:700;color:var(--brand);padding:3px 9px;border-radius:99px;border:1px solid var(--line);background:var(--card);white-space:nowrap;flex-shrink:0}
 .eye-btn:hover{border-color:var(--brand)}
 .eye-btn:active{background:rgba(0,108,255,.14)}
+/* v2.3.3 (M-02): চোখের বোতাম আইকন-মাত্র — ছোট গোল বোতাম, লেখা নেই
+   (Show/Hide শুধু title/aria-label-এ)। 44×44px ট্যাপ টার্গেট। */
+.eye-btn.icon-only{min-width:44px;width:44px;min-height:44px;height:44px;padding:0;font-size:18px;display:inline-flex;align-items:center;justify-content:center;border-radius:50%}
+/* v2.3.3 (M-01): টপ বারের Settings গিয়ার — ভাষা টগলের পাশে, সব পেইজে।
+   (সিলেক্টর .icon-btn-এর পরে আসা all:unset যাতে border-radius মুছে
+   না দেয়, তাই .icon-btn-সহ লেখা — নইলে "on" হাইলাইট চৌকো দেখাত।) */
+.icon-btn.settings-gear{border:1px solid var(--line);border-radius:50%;background:var(--card);flex-shrink:0}
+.settings-gear img{width:22px;height:22px;display:block}
+.icon-btn.settings-gear.on{border-color:var(--brand);background:rgba(0,108,255,.10)}
+.settings-gear:active{background:rgba(0,108,255,.14)}
 .kpi .masked-val{letter-spacing:4px;color:var(--muted)}
 /* About card: master logo is white-background, so it sits on a white tile */
 .about-logo{background:#fff;border-radius:12px;padding:12px 16px;display:inline-block;box-shadow:var(--shadow);margin-bottom:10px}
@@ -292,13 +302,15 @@ body.gated .app{display:none}
   .topbar h1{font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
   .topbar-right{gap:6px;flex-wrap:nowrap;flex-shrink:0}
   #topActions{display:none}
-  .sync-pill{font-size:0!important;width:32px;height:32px;min-height:32px;padding:0;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+  /* v2.3.3 (M-04): সিঙ্ক-ডট ও ভাষা বোতাম 44px ট্যাপ টার্গেট
+     (আগে 32px) — ভেতরের রঙিন ডট 12px-ই থাকবে। */
+  .sync-pill{font-size:0!important;width:44px;height:44px;min-height:44px;padding:0;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
   .sync-pill::after{content:"";width:12px;height:12px;border-radius:50%;background:currentColor}
   .sync-pill.st-synced{color:#12a150}
   .sync-pill.st-pending,.sync-pill.st-syncing{color:#d98a00}
   .sync-pill.st-error{color:#d92d20}
   .sync-pill.st-offline,.sync-pill.st-cloud-off{color:#98a2b8}
-  .lang-btn{padding:7px 10px;min-height:32px}
+  .lang-btn{padding:7px 12px;min-height:44px}
   #view{padding:10px 14px 20px}
   /* Touch targets (≥44px; row icons look 36px but hit 44px) */
   .btn{min-height:44px;padding:10px 16px}
@@ -312,12 +324,13 @@ body.gated .app{display:none}
   .list .it span{min-width:0}
   .list .it b{min-width:0;word-break:break-all;text-align:right}
   .list .it small{word-break:break-all}
-  /* Bottom nav: 60px, one-line labels */
+  /* Bottom nav: 60px, one-line labels — v2.3.3 (M-01+M-03): ৫টি আইটেম,
+     লেবেল 11px (আগে ৬টির জন্য 10px)। */
   .bottom-nav{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:40;background:var(--card);border-top:1px solid var(--line);padding:4px 2px calc(4px + env(safe-area-inset-bottom));box-shadow:0 -4px 18px rgba(11,31,78,.10);height:60px}
   .bottom-nav button{all:unset;flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:4px 1px;font-size:11px;color:var(--muted);cursor:pointer;border-radius:10px;text-align:center;min-width:0;overflow:hidden}
   .bottom-nav button.on{color:var(--brand);font-weight:700;background:rgba(0,108,255,.08)}
   .bottom-nav .ic{font-size:19px}
-  .bottom-nav .lbl{font-size:10px;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .bottom-nav .lbl{font-size:11px;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
   /* Grid blowout guards (§5.2): nothing wider than the viewport */
   .grid>*{min-width:0}
   .kpis{grid-template-columns:1fr 1fr}
@@ -328,9 +341,10 @@ body.gated .app{display:none}
   .kpi-head .lbl-short{display:inline}
   .form{grid-template-columns:1fr}
   .preview{grid-template-columns:1fr 1fr}
-  /* Page actions (§3): primary full-width + ⋯ menu */
+  /* Page actions (§3): primary full-width + ⋯ menu — v2.3.3 (M-05):
+     ফোনে 48px থেকে 44px (নিয়মের সর্বনিম্ন)। */
   .page-actions{display:flex;gap:8px;margin-bottom:12px}
-  .page-actions .btn{flex:1;min-height:48px}
+  .page-actions .btn{flex:1;min-height:44px}
   .more-wrap{position:relative;flex:0 0 auto}
   .more-btn{min-width:48px;flex:0 0 auto}
   .more-menu{display:none;position:absolute;right:0;top:52px;z-index:60;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-lg);padding:6px;min-width:180px;flex-direction:column;gap:4px}
@@ -415,6 +429,9 @@ body.gated .app{display:none}
   .data-path-line{display:none}
   .chip{min-height:36px;padding:6px 14px}
   .eye-btn{min-height:44px;padding:10px 12px}
+  /* v2.3.3 (M-02): ফোনেও আইকন-মাত্র চোখের বোতাম গোল 44px-ই থাকবে —
+     উপরের .eye-btn/.btn.sm প্যাডিং যাতে ওভাররাইড না করে। */
+  .eye-btn.icon-only{min-width:44px;width:44px;min-height:44px;height:44px;padding:0;font-size:18px}
   details>summary{padding:12px 0;min-height:44px}
   .linklike{display:inline-block;padding:12px 0}
 }
