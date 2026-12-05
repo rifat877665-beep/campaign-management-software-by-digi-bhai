@@ -968,7 +968,7 @@ function updaterResultHtml() {
     case 'uptodate': return esc(t('upd.upToDate')) + (updaterState.latest ? ' (v' + esc(updaterState.latest) + ')' : '');
     case 'available': return '<b>' + esc(t('upd.available')) + ' — v' + esc(updaterState.latest || '') + '</b>' +
       (updaterState.notes ? '<br><small class="muted">' + esc(t('upd.releaseNotes')) + ': ' + esc(updaterState.notes.slice(0, 200)) + '</small>' : '');
-    case 'failed': return esc(t('upd.failed')) + (updaterState.error ? ' (' + esc(updaterState.error) + ')' : '') + '<br><small class="muted">' + esc(updaterState.error === 'http-403' ? t('upd.failedPrivateRepo') : updaterState.error === 'http-403-rate-limit' ? t('upd.failedRateLimit') : t('upd.failedHint')) + '</small>';
+    case 'failed': return esc(t('upd.failed')) + (updaterState.error ? ' (' + esc(updaterState.error) + ')' : '') + '<br><small class="muted">' + esc(t('upd.failedHint')) + '</small>';
     default: return '';
   }
 }

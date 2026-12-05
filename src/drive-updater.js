@@ -136,8 +136,9 @@
 
   // ফেরায় { ok:true, available, latest, tagName, notes, assets } অথবা
   // { ok:false, error:'network'|'not-a-release'|'bad-response'|'http-XXX' }।
-  // 403-এ বডি 'rate limit' বললে error 'http-403-rate-limit' (প্রাইভেট
-  // রিপোর 'http-403' থেকে আলাদা — app.js আলাদা হিন্ট দেখায়)।
+  // 403-এর কারণ আলাদা করে বলা হয় না — app.js সব ব্যর্থতায় একই
+  // সাধারণ হিন্ট দেখায় (রিপো প্রাইভেট হতে পারে / rate limit / নেটওয়ার্ক)।
+  // (v2.3.4: রিপো 6 Dec 2026 থেকে পাবলিক, তাই 403 এখন fallback মাত্র।)
   // কখনো throw করে না — app.js সবসময় একটা দেখানোর মতো ফল পায়।
   async function checkForUpdate(opts) {
     const o = opts || {};
@@ -151,20 +152,7 @@
     } catch (e) {
       return { ok: false, error: 'network' };
     }
-    if (!res || !res.ok) {
-      const status = res ? res.status : 0;
-      if (status === 403 && res && typeof res.json === 'function') {
-        // 403 has two common causes: a private repo (unauthenticated) or
-        // GitHub's rate limit on this network. Peek at the error body so
-        // the message blames the right one — never tell the user the repo
-        // is private when it is public (v2.3.4: repo public since 6 Dec 2026).
-        try {
-          const j = await res.json();
-          if (j && typeof j.message === 'string' && /rate limit/i.test(j.message)) return { ok: false, error: 'http-403-rate-limit' };
-        } catch (e) { /* body unreadable — fall through to plain http-403 */ }
-      }
-      return { ok: false, error: 'http-' + status };
-    }
+    if (!res || !res.ok) return { ok: false, error: 'http-' + (res ? res.status : 0) };
     let json;
     try { json = await res.json(); } catch (e) { return { ok: false, error: 'bad-response' }; }
     return parseRelease(json, current);
