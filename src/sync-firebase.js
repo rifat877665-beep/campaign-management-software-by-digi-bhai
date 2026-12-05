@@ -469,11 +469,12 @@
      (@codetrix-studio/capacitor-google-auth@3.4.0-rc.4-এর fork,
      src/vendor/google-auth/ + ভেন্ডর করা Java ফাইল) — redirect/popup নয়।
      - GOOGLE_WEB_CLIENT_ID: আসল Web Client ID
-       (xxxx.apps.googleusercontent.com) এখনো আসেনি — placeholder-ই আছে।
-       NEVER guess/invent one: আসল ID এলে এই এক জায়গা + strings.xml-এর
+       (740436569688-s7mn0tsttepkgscl457idva7l2kpau0a.apps.googleusercontent.com)
+       — ৫ ডিসে ২০২৬ Google Cloud Console থেকে বসানো (প্রজেক্ট
+       digi-bhai-campaign → Credentials → "Web client (auto created by
+       Google Service)")। এই এক জায়গা + strings.xml-এর
        server_client_id + capacitor.config.json-এর
-       plugins.GoogleAuth.androidClientId — এই তিন জায়গায় একই মান বসাতে
-       হবে (তিনটিই '__WEB_CLIENT_ID__' দিয়ে চিহ্নিত)।
+       plugins.GoogleAuth.androidClientId — এই তিন জায়গায় একই মান আছে।
      - initialize() → signIn() (অ্যাকাউন্ট পিকার) → authentication
        { idToken, accessToken } → GoogleAuthProvider.credential(...) →
        signInWithCredential — Firebase-এর ভেতরে একই ব্যবহারকারী (uid)।
@@ -484,7 +485,7 @@
      - account-exists এরর এলে Firebase-এর এরর (.credential সহ) যেমন
        আছে তেমনই ওপরে যায় — app.js-এর v2.3.0 pending-credential পথ
        (tryLinkPendingGoogle) সেটা ধরে। */
-  const GOOGLE_WEB_CLIENT_ID_DEFAULT = '__WEB_CLIENT_ID__'; // PLACEHOLDER — আসল Web Client ID এলে ৩ জায়গায় বদলাতে হবে (ওপরে দেখুন)
+  const GOOGLE_WEB_CLIENT_ID_DEFAULT = '740436569688-s7mn0tsttepkgscl457idva7l2kpau0a.apps.googleusercontent.com'; // আসল Web Client ID (৫ ডিসে ২০২৬, Google Cloud Console) — ৩ জায়গায় একই মান (ওপরে দেখুন)
   let GOOGLE_WEB_CLIENT_ID = GOOGLE_WEB_CLIENT_ID_DEFAULT;
   // টেস্ট-হুক: মক প্লাগইন দিয়ে নেটিভ পথ পরীক্ষা করতে আসল ID ছাড়াই
   // একটি পরীক্ষামূলক ID বসানো যায় — প্রোডাকশন কোড কখনো ডাকে না।

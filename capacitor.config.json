@@ -14,7 +14,7 @@
   "webDir": "src",
   "plugins": {
     "GoogleAuth": {
-      "androidClientId": "__WEB_CLIENT_ID__"
+      "androidClientId": "740436569688-s7mn0tsttepkgscl457idva7l2kpau0a.apps.googleusercontent.com"
     }
   }
 }

@@ -2,10 +2,13 @@
 /* Campaign Management Software by Digi Bhai — native Google login + re-login
    tests (v2.3.3, A + B). No real network, no real Google account, no real
    Firebase user: a mocked Firebase SDK + a stubbed native GoogleAuth plugin.
-   The real Web Client ID is NOT in the repo (placeholder '__WEB_CLIENT_ID__'),
-   so the full native path is tested with the _setGoogleWebClientIdForTest
-   hook and a fake ID — the placeholder itself is asserted to stay in place. */
+   The real Web Client ID is in the repo (set 5 Dec 2026 from Google Cloud
+   Console, project digi-bhai-campaign); the full native path is still tested
+   with the _setGoogleWebClientIdForTest hook and a fake ID, and the
+   placeholder guard is tested by explicitly setting '__WEB_CLIENT_ID__'. */
 const assert = require('assert');
+
+const REAL_CLIENT_ID = '740436569688-s7mn0tsttepkgscl457idva7l2kpau0a.apps.googleusercontent.com';
 
 const FAKE_CONFIG = {
   apiKey: 'AIzaSyDUMMYKEY000000000000000000000000000',
@@ -87,9 +90,12 @@ function fakeStorage() {
 }
 
 (async () => {
-  // (1) Placeholder client ID: never guessed, never invented.
+  // (1) Real client ID in place: never guessed — matches the Firebase
+  // project number 740436569688 (messagingSenderId) and the
+  // *.apps.googleusercontent.com shape.
   const F0 = freshFirebase(null);
-  assert.strictEqual(F0.GOOGLE_WEB_CLIENT_ID, '__WEB_CLIENT_ID__');
+  assert.strictEqual(F0.GOOGLE_WEB_CLIENT_ID, REAL_CLIENT_ID);
+  assert.ok(/^740436569688-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(F0.GOOGLE_WEB_CLIENT_ID));
   assert.ok(F0.GOOGLE_SCOPES.includes('profile'));
   assert.ok(F0.GOOGLE_SCOPES.includes('email'));
   assert.ok(F0.GOOGLE_SCOPES.includes('https://www.googleapis.com/auth/drive.appdata'));
@@ -164,8 +170,10 @@ function fakeStorage() {
     (e) => e.code === 'auth/native-unavailable');
   assert.strictEqual(FN4.authErrorKey('auth/native-unavailable'), 'auth.errNativeUnavailable');
 
-  // (9) Placeholder ID blocks native even when the plugin exists.
+  // (9) Placeholder ID blocks native even when the plugin exists
+  // (guard still enforced when the ID is explicitly set back to placeholder).
   const FN5 = freshFirebase(plugin);
+  FN5._setGoogleWebClientIdForTest('__WEB_CLIENT_ID__');
   assert.strictEqual(FN5.isNativeGoogleAuthAvailable(), false, 'placeholder ID must never attempt a native sign-in');
   await assert.rejects(FN5.loginWithGoogle(makeMockFirebase().modules, { method: 'native' }),
     (e) => e.code === 'auth/native-unavailable');
@@ -189,5 +197,5 @@ function fakeStorage() {
   await assert.rejects(FN7.loginWithGoogle(mock7.modules, { method: 'native' }),
     (e) => e.code === 'auth/account-exists-with-different-credential' && e.credential === pendingCred);
 
-  console.log('native-google-auth tests passed (11 groups: placeholder, relogin matrix, marker, native login/link/routing, token fallback, unavailable, cancel, account-exists)');
+  console.log('native-google-auth tests passed (11 groups: real client ID, relogin matrix, marker, native login/link/routing, token fallback, unavailable, cancel, account-exists)');
 })().catch(e => { console.error(e); process.exit(1); });
