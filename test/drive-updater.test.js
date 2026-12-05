@@ -13,7 +13,12 @@
    - checkForUpdate against a MOCK GitHub server (local HTTP): up-to-date,
      update-available, draft ignored, network failure reported, never throws.
    Also: sync-firebase.js requests the drive.appdata scope at Google sign-in
-   and captures the OAuth access token (mock SDK) — popup and redirect. */
+   and captures the OAuth access token (mock SDK) — popup and redirect.
+   v2.3.0 Phase 3b (D1 — Drive bridge "Mumax-কে দেখাও"): Google sign-in
+   also requests the drive.file scope; the bridge writes screen.png +
+   state.json into a VISIBLE "CM Software" folder (never appDataFolder);
+   state.json is built by a settings whitelist + secret sanitizer and
+   assertNoSecrets — a tainted settings object must leave no trace. */
 const assert = require('assert');
 const http = require('http');
 const DU = require('../src/drive-updater.js');
@@ -93,6 +98,71 @@ function startMockDrive() {
         const now = new Date().toISOString();
         files.set(id, { id, name: DU.DRIVE_FILE_NAME, modifiedTime: now, size: Buffer.byteLength(envelope), content: envelope });
         return send(200, { id, name: DU.DRIVE_FILE_NAME, modifiedTime: now });
+      }
+      return send(404, { error: { code: 404 } });
+    });
+  });
+  return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port, files, calls })));
+}
+
+/* ---------- mock VISIBLE Drive server (D1 bridge — folders + media upload) ----------
+   In-memory VISIBLE Drive (no appDataFolder anywhere): list by query
+   (folder by name+mimeType, file by name+parent), create folder/file
+   metadata (POST /drive/v3/files), media upload (PATCH
+   /upload/drive/v3/files/{id}?uploadType=media), download (GET alt=media).
+   Auth: Bearer good-token only — anything else is 401. */
+function startMockVisibleDrive() {
+  const files = new Map(); // id -> { id, name, mimeType, parents, modifiedTime, size, content }
+  let idCounter = 0;
+  const calls = [];
+  const publicRow = f => ({ id: f.id, name: f.name, mimeType: f.mimeType, modifiedTime: f.modifiedTime, size: f.size });
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', c => { body += c; });
+    req.on('end', () => {
+      calls.push({ method: req.method, url: req.url, auth: req.headers.authorization || '' });
+      const u = new URL(req.url, 'http://127.0.0.1');
+      const send = (code, obj, type) => {
+        res.writeHead(code, { 'Content-Type': type || 'application/json' });
+        res.end(typeof obj === 'string' ? obj : JSON.stringify(obj));
+      };
+      if (req.headers.authorization !== 'Bearer good-token') return send(401, { error: { code: 401, message: 'unauthorized' } });
+      if (req.method === 'GET' && u.pathname === '/drive/v3/files') {
+        const q = decodeURIComponent(u.searchParams.get('q') || '');
+        assert.ok(!q.includes('appDataFolder'), 'visible-Drive list must never mention appDataFolder');
+        const folderM = /name = '([^']+)' and mimeType = 'application\/vnd\.google-apps\.folder'/.exec(q);
+        if (folderM) {
+          const rows = [...files.values()].filter(f => f.name === folderM[1] && f.mimeType === 'application/vnd.google-apps.folder').map(publicRow);
+          return send(200, { files: rows });
+        }
+        const fileM = /name = '([^']+)' and '([^']+)' in parents/.exec(q);
+        if (fileM) {
+          const rows = [...files.values()].filter(f => f.name === fileM[1] && (f.parents || []).includes(fileM[2])).map(publicRow);
+          return send(200, { files: rows });
+        }
+        return send(200, { files: [] });
+      }
+      const dl = /^\/drive\/v3\/files\/([^/]+)$/.exec(u.pathname);
+      if (req.method === 'GET' && dl && u.searchParams.get('alt') === 'media') {
+        const f = files.get(decodeURIComponent(dl[1]));
+        if (!f) return send(404, { error: { code: 404 } });
+        return send(200, f.content || '', f.mimeType || 'application/octet-stream');
+      }
+      if (req.method === 'POST' && u.pathname === '/drive/v3/files') {
+        let meta;
+        try { meta = JSON.parse(body); } catch (e) { return send(400, { error: { code: 400 } }); }
+        assert.ok(!((meta.parents || []).includes('appDataFolder')), 'bridge metadata must never parent under appDataFolder');
+        const id = 'file-' + (++idCounter);
+        const now = new Date().toISOString();
+        files.set(id, { id, name: String(meta.name || ''), mimeType: String(meta.mimeType || ''), parents: Array.isArray(meta.parents) ? meta.parents : [], modifiedTime: now, size: 0, content: '' });
+        return send(200, { id, name: meta.name, mimeType: meta.mimeType, modifiedTime: now });
+      }
+      const up = /^\/upload\/drive\/v3\/files\/([^/]+)$/.exec(u.pathname);
+      if (req.method === 'PATCH' && up && u.searchParams.get('uploadType') === 'media') {
+        const f = files.get(decodeURIComponent(up[1]));
+        if (!f) return send(404, { error: { code: 404 } });
+        f.content = body; f.size = Buffer.byteLength(body); f.modifiedTime = new Date().toISOString();
+        return send(200, { id: f.id, name: f.name, mimeType: f.mimeType, modifiedTime: f.modifiedTime });
       }
       return send(404, { error: { code: 404 } });
     });
@@ -266,6 +336,7 @@ function freshFirebase() {
   /* ---------- 6. Google sign-in requests the Drive scope + captures the token ---------- */
   const FB = freshFirebase();
   assert.strictEqual(FB.DRIVE_SCOPE, DU.DRIVE_SCOPE);
+  assert.strictEqual(FB.DRIVE_FILE_SCOPE, DU.DRIVE_FILE_SCOPE);
   const scopes = [];
   const mock = {
     appMod: { initializeApp: () => ({}) },
@@ -288,7 +359,7 @@ function freshFirebase() {
   // Popup flow: scope requested, token captured.
   const u = await FB.loginWithGoogle(mock, { method: 'popup' });
   assert.strictEqual(u.email, 'g@example.com');
-  assert.deepStrictEqual(scopes, [DU.DRIVE_SCOPE], 'Google sign-in must request drive.appdata (only)');
+  assert.deepStrictEqual(scopes, [DU.DRIVE_SCOPE, DU.DRIVE_FILE_SCOPE], 'Google sign-in must request drive.appdata + drive.file (bridge needs the visible folder)');
   assert.strictEqual(FB.getGoogleAccessToken(), 'good-token');
   assert.strictEqual(FB.hasGoogleAccessToken(), true);
   // Redirect flow: token captured from the redirect result too.
@@ -305,6 +376,115 @@ function freshFirebase() {
   const u2 = await FB.loginWithGoogle(mock, { method: 'popup' });
   assert.strictEqual(u2.email, 'g@example.com');
   assert.strictEqual(FB.getGoogleAccessToken(), null);
+
+  /* ---------- 7. Bridge state.json: whitelist + no secrets ---------- */
+  assert.strictEqual(DU.DRIVE_FILE_SCOPE, 'https://www.googleapis.com/auth/drive.file');
+  assert.strictEqual(DU.BRIDGE_FOLDER_NAME, 'CM Software');
+  assert.strictEqual(DU.BRIDGE_SCREEN_NAME, 'screen.png');
+  assert.strictEqual(DU.BRIDGE_STATE_NAME, 'state.json');
+  assert.strictEqual(DU.BRIDGE_FOLDER_MIME, 'application/vnd.google-apps.folder');
+  assert.ok(DU.bridgeFolderQuery().includes("'CM Software'"));
+  assert.ok(DU.bridgeFolderQuery().includes('application/vnd.google-apps.folder'));
+  assert.ok(DU.bridgeFileQuery('folder-1', 'screen.png').includes("'folder-1' in parents"));
+  assert.ok(!DU.driveVisibleListUrl('https://www.googleapis.com', "name = 'x'").includes('appDataFolder'), 'visible list never scopes to appDataFolder');
+  const tainted = {
+    version: '2.3.0', view: 'settings',
+    settings: {
+      baseRate: 136.5, marginPct: 23, lowFundUsd: 50, lowBalanceUsd: 5, ownerName: 'Test', theme: 'dark',
+      apiKey: 'AIzaFakeKey123', firebaseConfig: { apiKey: 'AIzaFakeKey123' }, password: 'hunter2-secret',
+      accessToken: 'ya29.fake-token', refreshToken: '1//fake-refresh', privateKey: '-----BEGIN PRIVATE KEY-----',
+      driveLastBackupAt: '2026-12-05T00:00:00.000Z'
+    },
+    fund: { loaded: 100, cost: 13000, used: 40, remaining: 60, avgRate: 130, low: false },
+    customers: [{ code: 'CUST-001', name: 'Rahim', page: 'Rahim Shop', remaining: 41.41, status: 'Active', dueBdt: 0 }],
+    sync: { state: 'synced', pending: 0, lastSyncAt: '2026-12-05T10:00:00.000Z', online: true },
+    audit: [{ ts: '2026-12-05T10:00:00.000Z', device: 'PC', action: 'customer.add', summary: 'Rahim যোগ হয়েছে' }]
+  };
+  const built = DU.buildBridgeState(tainted);
+  const builtText = JSON.stringify(built);
+  for (const secret of ['AIzaFakeKey123', 'hunter2-secret', 'ya29.fake-token', '1//fake-refresh', 'BEGIN PRIVATE KEY']) {
+    assert.ok(!builtText.includes(secret), 'state.json must never contain: ' + secret);
+  }
+  assert.ok(!/apiKey|password|accessToken|refreshToken|privateKey|firebaseConfig/i.test(builtText), 'no secret-like keys in state.json');
+  assert.strictEqual(built.app, 'CM Software');
+  assert.strictEqual(built.feature, 'show-mumax');
+  assert.strictEqual(built.version, '2.3.0');
+  assert.strictEqual(built.view, 'settings');
+  assert.strictEqual(built.settings.baseRate, 136.5, 'safe settings survive the whitelist');
+  assert.strictEqual(built.settings.theme, 'dark');
+  assert.strictEqual(built.settings.driveLastBackupAt, undefined, 'non-whitelisted settings are dropped');
+  assert.strictEqual(built.fund.remaining, 60);
+  assert.strictEqual(built.fund.avgRate, 130);
+  assert.strictEqual(built.customers[0].name, 'Rahim');
+  assert.strictEqual(built.customers[0].remaining, 41.41);
+  assert.strictEqual(built.sync.state, 'synced');
+  assert.strictEqual(built.audit[0].action, 'customer.add');
+  // assertNoSecrets refuses a tainted object outright.
+  assert.throws(() => DU.assertNoSecrets({ settings: { apiKey: 'x' } }), /secret-like field/);
+  assert.throws(() => DU.assertNoSecrets({ nested: { password: 'x' } }), /secret-like field/);
+  DU.assertNoSecrets(built); // clean output passes
+  // sanitizeBridgeValue strips secret keys recursively, keeping the rest.
+  const cleaned = DU.sanitizeBridgeValue({ ok: 1, nested: { accessToken: 't', keep: 'yes' }, arr: [{ password: 'p', v: 2 }] });
+  assert.deepStrictEqual(cleaned, { ok: 1, nested: { keep: 'yes' }, arr: [{ v: 2 }] });
+  // Empty / missing input still builds a safe, empty state (never throws).
+  const emptyBuilt = DU.buildBridgeState({});
+  assert.strictEqual(emptyBuilt.customers.length, 0);
+  assert.strictEqual(emptyBuilt.fund.remaining, 0);
+  DU.assertNoSecrets(emptyBuilt);
+
+  /* ---------- 8. Bridge vs mock visible Drive: one tap writes both files ---------- */
+  const mockVisible = await startMockVisibleDrive();
+  const visBase = 'http://127.0.0.1:' + mockVisible.port;
+  // Nothing uploads without a tap: a client alone makes zero calls.
+  const bridgeClient = DU.createDriveClient({ fetchImpl: fetch, getToken: () => 'good-token', apiBase: visBase });
+  assert.strictEqual(mockVisible.calls.length, 0, 'no Drive call before the tap');
+  // The tap: writes screen.png + state.json into a VISIBLE "CM Software" folder.
+  const fakePng = 'FAKE-PNG-BYTES-1234';
+  const stateText = JSON.stringify(built, null, 2);
+  const shown = await bridgeClient.showMumax({ screenPng: fakePng, stateJson: stateText });
+  assert.strictEqual(shown.ok, true);
+  assert.strictEqual(shown.folderName, 'CM Software');
+  assert.ok(shown.folderId);
+  assert.strictEqual(shown.screen.name, 'screen.png');
+  assert.strictEqual(shown.state.name, 'state.json');
+  // Exactly one folder + two files; nothing in appDataFolder.
+  assert.strictEqual(mockVisible.files.size, 3, 'one folder + two files');
+  const folder = [...mockVisible.files.values()].find(f => f.mimeType === 'application/vnd.google-apps.folder');
+  assert.ok(folder, 'a real Drive folder was created');
+  assert.strictEqual(folder.name, 'CM Software');
+  assert.deepStrictEqual(folder.parents, [], 'the bridge folder sits at Drive root (visible), not under appDataFolder');
+  for (const f of [...mockVisible.files.values()].filter(f => f.mimeType !== 'application/vnd.google-apps.folder')) {
+    assert.deepStrictEqual(f.parents, [folder.id], 'bridge files live inside the visible folder');
+  }
+  assert.ok(!mockVisible.calls.some(c => c.url.includes('appDataFolder') || c.url.includes('spaces=appDataFolder')), 'no bridge call touches appDataFolder');
+  assert.ok(mockVisible.calls.every(c => c.auth === 'Bearer good-token'), 'all bridge calls use the OAuth token');
+  // Round-trip: download both files, contents match what the tap sent.
+  assert.strictEqual(await bridgeClient.downloadBackup(shown.screen.id), fakePng);
+  const stateBack = JSON.parse(await bridgeClient.downloadBackup(shown.state.id));
+  assert.strictEqual(stateBack.customers[0].name, 'Rahim');
+  assert.strictEqual(stateBack.fund.remaining, 60);
+  assert.ok(!JSON.stringify(stateBack).includes('AIzaFakeKey123'), 'downloaded state.json has no secrets');
+  // Second tap overwrites the same two files (no third file, no second folder).
+  const shown2 = await bridgeClient.showMumax({ screenPng: 'FAKE-PNG-BYTES-5678', stateJson: stateText });
+  assert.strictEqual(shown2.folderId, shown.folderId, 'second tap reuses the same folder');
+  assert.strictEqual(shown2.screen.id, shown.screen.id, 'second tap overwrites screen.png');
+  assert.strictEqual(shown2.state.id, shown.state.id, 'second tap overwrites state.json');
+  assert.strictEqual(mockVisible.files.size, 3, 'still one folder + two files after second tap');
+  assert.strictEqual(await bridgeClient.downloadBackup(shown.screen.id), 'FAKE-PNG-BYTES-5678');
+  // Missing inputs → refused before any call.
+  const callsBeforeBad = mockVisible.calls.length;
+  await assert.rejects(bridgeClient.showMumax({ screenPng: null, stateJson: stateText }), /drive-error/);
+  await assert.rejects(bridgeClient.showMumax({ screenPng: fakePng, stateJson: '' }), /drive-error/);
+  assert.strictEqual(mockVisible.calls.length, callsBeforeBad, 'refused tap sends nothing');
+  // Bad token → 401 → drive-token-expired, never a silent success.
+  const badBridge = DU.createDriveClient({ fetchImpl: fetch, getToken: () => 'expired-token', apiBase: visBase });
+  await assert.rejects(badBridge.showMumax({ screenPng: fakePng, stateJson: stateText }), e => DU.isTokenExpiredError(e) && e.status === 401);
+  // Not logged in → nothing is written, no call is even sent (honest message path in app.js).
+  const noTokenBridge = DU.createDriveClient({ fetchImpl: fetch, getToken: () => null, apiBase: visBase });
+  const callsBeforeNoToken = mockVisible.calls.length;
+  await assert.rejects(noTokenBridge.showMumax({ screenPng: fakePng, stateJson: stateText }), e => DU.isTokenExpiredError(e));
+  assert.strictEqual(mockVisible.calls.length, callsBeforeNoToken, 'not logged in → zero Drive calls');
+  mockVisible.server.close();
 
   console.log('drive-updater tests: OK');
 })().catch(e => { console.error('drive-updater tests FAILED:', e); process.exit(1); });

@@ -22,6 +22,10 @@ const Receipt = window.Receipt; /* v2.3.0 Phase 3 (Q1) — পেমেন্ট
    কোড কখনো এগুলো বসায় না — আসল টোকেন FirebaseSync থেকে আসে। */
 let driveState = { checking: false, found: null, lastError: null };
 let updaterState = { status: 'idle', latest: null, notes: '', asset: null, downloadedPath: null, error: '' };
+/* v2.3.0 Phase 3b (D1) — Drive bridge "Mumax-কে দেখাও": শুধু এই
+   সেশনের UI অবস্থা (কখনো db-তে নয় — শেষ দেখানোর সময়টুকু শুধু
+   db.settings.bridgeLastShownAt-এ থাকে)। */
+let bridgeState = { busy: false, lastError: null };
 let testDriveToken = null, testDriveApiBase = null, testDriveFetch = null;
 let testUpdaterFetch = null, testUpdaterApiUrl = null;
 const t = (...a) => I18n.t(...a);
@@ -747,6 +751,83 @@ async function maybeAutoDriveBackup() {
   if (!DriveUpdater || !db) return false;
   if (!DriveUpdater.shouldAutoBackup({ hasToken: !!driveToken(), autoEnabled: driveAutoEnabled(), lastBackupMs: driveLastBackupMs() })) return false;
   return driveBackupNow({ silent: true });
+}
+/* ---------- Drive bridge "Mumax-কে দেখাও" (v2.3.0 Phase 3b — D1) ----------
+   শুধু বোতাম চাপলে (on tap) — কখনো স্বয়ংক্রিয় নয়, কখনো সিঙ্কের সঙ্গে
+   নয়, কখনো ব্যাকগ্রাউন্ডে নয়। এক চাপে দুটো ফাইল ব্যবহারকারীর নিজের
+   Drive-এর দৃশ্যমান "CM Software" ফোল্ডারে যায়:
+   1. screen.png — main-এর screen:capture (MCP get_screen_image-এর
+      একই capturePage পথ) দিয়ে বর্তমান উইন্ডোর স্ক্রিনশট।
+   2. state.json — বর্তমান view, সংস্করণ, নিরাপদ সেটিংস, ফান্ডের সারাংশ,
+      প্রতি কাস্টমারের ব্যালেন্স, সিঙ্কের অবস্থা, সাম্প্রতিক অডিট, সময়।
+      DriveUpdater.buildBridgeState() বানায় — whitelist + sanitizer +
+      assertNoSecrets, তাই গোপন কিছু কখনো ঢুকতে পারে না।
+   ফান্ড এখানে শুধু পড়া হয় (সারাংশের জন্য) — কখনো বদলানো হয় না।
+   Google লগইন না থাকলে সৎ বার্তা দেখিয়ে থেমে যায়, কিছুই লেখে না।
+   ফোনে (Capacitor) স্ক্রিনশট নেওয়া যায় না — সেখানেও সৎ বার্তা। */
+function bridgeLineText() {
+  const at = db && db.settings ? db.settings.bridgeLastShownAt : null;
+  if (!at) return t('bridge.lastShown') + ': ' + t('bridge.never');
+  return t('bridge.lastShown') + ': ' + new Date(at).toLocaleString();
+}
+function dataUrlToBytes(dataUrl) {
+  const m = /^data:([^;]+);base64,(.*)$/.exec(String(dataUrl || ''));
+  if (!m) return null;
+  const bin = atob(m[2]);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+async function buildBridgeStateText() {
+  let auditEntries = [];
+  try { if (Audit) auditEntries = await Audit.list(20); } catch (e) { auditEntries = []; }
+  const st = Sync.getStatus(db, syncAdapter, syncing, lastSyncError);
+  const f = C.fundSummary(db);
+  const customers = db.customers.map(c => {
+    const s = C.customerSummary(db, c);
+    return { code: c.code || '', name: c.name || '', page: c.page || '', remaining: s.remaining, status: s.status, dueBdt: s.dueBdt };
+  });
+  return JSON.stringify(DriveUpdater.buildBridgeState({
+    version: DriveUpdater ? DriveUpdater.APP_VERSION : '',
+    view,
+    settings: db.settings,
+    fund: f,
+    customers,
+    sync: { state: st.state, pending: st.pending, lastSyncAt: st.lastSyncAt || null, online: !!st.online },
+    audit: auditEntries
+  }), null, 2);
+}
+async function showMumaxNow() {
+  if (bridgeState.busy) return false;
+  if (!isElectron()) { toast(t('bridge.pcOnly'), true); return false; }
+  if (!DriveUpdater) { toast(t('bridge.failed'), true); return false; }
+  if (!driveToken()) { toast(t('bridge.notLoggedIn'), true); return false; }
+  bridgeState.busy = true;
+  toast(t('bridge.uploading'));
+  try {
+    const shot = await window.api.screen.capture();
+    if (!shot || !shot.ok || !shot.dataUrl) throw new Error(t('bridge.noShot'));
+    const pngBytes = dataUrlToBytes(shot.dataUrl);
+    if (!pngBytes) throw new Error(t('bridge.noShot'));
+    const stateText = await buildBridgeStateText();
+    const client = driveClient();
+    if (!client) throw new Error('Drive unavailable');
+    await client.showMumax({ screenPng: pngBytes, stateJson: stateText });
+    db.settings.bridgeLastShownAt = new Date().toISOString();
+    await Store.save(db);
+    bridgeState.lastError = null;
+    audit('bridge-show', 'Mumax-কে দেখাও — screen.png + state.json → Drive "CM Software"');
+    toast(t('bridge.done'));
+    if (view === 'settings') { const l = $('#bridgeLine'); if (l) l.textContent = bridgeLineText(); }
+    return true;
+  } catch (e) {
+    bridgeState.lastError = e;
+    toast(DriveUpdater.isTokenExpiredError(e) ? t('drive.tokenExpired') : t('bridge.failed') + (e.message ? ': ' + e.message : ''), true);
+    if (view === 'settings') { const l = $('#bridgeLine'); if (l) l.textContent = bridgeLineText(); }
+    return false;
+  } finally {
+    bridgeState.busy = false;
+  }
 }
 async function driveRestoreFromDrive() {
   if (!DriveUpdater) return;
@@ -1513,7 +1594,11 @@ async function viewSettings(v, top) {
     ${tplRows.map(([id, key, val]) => `<details class="tpl-item"><summary>${esc(t(key))} — <span class="muted">${tplPreview(val)}</span></summary><textarea id="${id}">${esc(val)}</textarea></details>`).join('')}
     <div class="row" style="margin-top:10px"><button class="btn sm" data-act="resetTpl">${esc(t('set.resetTpl'))}</button><span class="sp"></span><button class="btn pri" data-act="saveSettings">${esc(t('common.save'))}</button></div></section>
   <section class="card"><details><summary><b>${esc(t('diag.title'))}</b></summary><p class="muted" style="margin-top:10px;line-height:1.8" id="diagLine">${esc(diagLineText())}</p>
-    <div class="row"><button class="btn sm" data-act="testSave">${esc(t('diag.testSave'))}</button></div></details></section>
+    <div class="row"><button class="btn sm" data-act="testSave">${esc(t('diag.testSave'))}</button></div>
+    <div class="sect">${esc(t('bridge.title'))}</div>
+    <p class="muted" style="line-height:1.8">${esc(t('bridge.desc'))}</p>
+    <p class="muted" id="bridgeLine">${esc(bridgeLineText())}</p>
+    <div class="row"><button class="btn pri sm" data-act="showMumax">${esc(t('bridge.button'))}</button></div></details></section>
   <section class="card danger-zone span2"><h3>${esc(t('set.deleteAll'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.8">${t('set.deleteAllBody').split('<br>')[0]}</p>
     <div class="row"><button class="btn danger" data-act="resetAll">${esc(t('set.deleteAllBtn'))}</button></div></section>
@@ -2009,6 +2094,9 @@ const actions = {
   driveBackupNow: async () => { await driveBackupNow({ silent: false }); },
   driveRestore: async () => { await driveRestoreFromDrive(); },
   driveCheck: async () => { await refreshDriveSection(); },
+  /* v2.3.0 Phase 3b (D1) — "Mumax-কে দেখাও": শুধু এই বোতাম থেকেই
+     ডাকা হয়; কখনো স্বয়ংক্রিয়ভাবে নয়। */
+  showMumax: async () => { await showMumaxNow(); },
   driveAutoToggle: async () => {
     db.settings.driveAutoBackup = !driveAutoEnabled();
     await commit(t('set.savedSettings'));

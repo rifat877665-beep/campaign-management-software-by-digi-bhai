@@ -6,6 +6,11 @@
    DRIVE BACKUP (Google Drive appDataFolder — লুকানো অ্যাপ-ডাটা):
    - শুধু `drive.appdata` স্কোপ (sync-firebase.js-এ Google লগইনে
      provider.addScope() দিয়ে চাওয়া হয়)। পুরো Drive কখনো চাওয়া হয় না।
+   DRIVE BRIDGE (v2.3.0 Phase 3b — D1 "Mumax-কে দেখাও"):
+   - শুধু চাপ দিলে দৃশ্যমান "CM Software" ফোল্ডারে screen.png +
+     state.json লেখে — এজন্য `drive.file` স্কোপও লাগে (একই সাইন-ইনে
+     চাওয়া হয়)। state.json-এ কখনো গোপন কিছু যায় না (whitelist +
+     sanitizeBridgeValue + assertNoSecrets — নিচে দেখুন)।
    - ব্যাকআপের ভেতরের জিনিস লোকাল `.itcb` ব্যাকআপের মতোই এনভেলপ
      (app.js-এর makeEnvelopeWeb / main.js-এর makeEnvelope — একই ফরম্যাট:
      { app: 'CMS-DB', formatVersion: 1, createdAt, checksum, data }) —
@@ -36,6 +41,22 @@
   const RELEASES_API_URL = 'https://api.github.com/repos/' + GITHUB_REPO + '/releases/latest';
   const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
   const DRIVE_FILE_NAME = 'cm-software-backup.json';
+  /* v2.3.0 Phase 3b (D1) — Drive bridge "Mumax-কে দেখাও":
+     - শুধু চাপ দিলে (on tap) — কখনো স্বয়ংক্রিয় নয়, কখনো ব্যাকগ্রাউন্ডে নয়।
+     - ব্যবহারকারীর নিজের Drive-এ দৃশ্যমান "CM Software" ফোল্ডারে দুটো ফাইল:
+       screen.png (বর্তমান উইন্ডোর স্ক্রিনশট) + state.json (অবস্থার সারাংশ)।
+     - এজন্য Google সাইন-ইনে `drive.file` স্কোপও চাওয়া হয় (sync-firebase.js)
+       — appDataFolder-এর লুকানো ব্যাকআপের সঙ্গে এর কোনো সম্পর্ক নেই; এই
+       ফাইলগুলো সাধারণ দৃশ্যমান Drive ফাইল, যাতে ব্যবহারকারী নিজে আর
+       Mumax-এর Drive কানেক্টর সেগুলো পড়তে পারে।
+     - state.json-এ কখনো গোপন কিছু যায় না: সেটিংস শুধু whitelist-এর
+       নিরাপদ key, তার ওপরে sanitizeBridgeValue (MCP-র sanitizeOutput-এর
+       মতো) আর assertNoSecrets — দুই স্তর। */
+  const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+  const BRIDGE_FOLDER_NAME = 'CM Software';
+  const BRIDGE_SCREEN_NAME = 'screen.png';
+  const BRIDGE_STATE_NAME = 'state.json';
+  const BRIDGE_FOLDER_MIME = 'application/vnd.google-apps.folder';
   const DRIVE_API_BASE = 'https://www.googleapis.com';
   const DRIVE_UPLOAD_URL = DRIVE_API_BASE + '/upload/drive/v3/files?uploadType=multipart';
   const DRIVE_FILES_URL = DRIVE_API_BASE + '/drive/v3/files';
@@ -142,6 +163,25 @@
     return base + '/drive/v3/files/' + encodeURIComponent(String(fileId)) + '?alt=media';
   }
 
+  /* ---------- Drive bridge (D1): দৃশ্যমান ফোল্ডার + ফাইল ---------- */
+
+  // সাধারণ Drive-এর তালিকা — appDataFolder নয়, spaces=appDataFolder নয়।
+  function driveVisibleListUrl(apiBase, query) {
+    const base = (apiBase || DRIVE_API_BASE).replace(/\/+$/, '');
+    return base + '/drive/v3/files?q=' + encodeURIComponent(query) +
+      '&fields=files(id,name,mimeType,modifiedTime,size)&pageSize=10';
+  }
+
+  // "CM Software" নামের ফোল্ডার খোঁজার query (দৃশ্যমান Drive)।
+  function bridgeFolderQuery(name) {
+    return "name = '" + String(name || BRIDGE_FOLDER_NAME).replace(/'/g, "\\'") + "' and mimeType = '" + BRIDGE_FOLDER_MIME + "' and trashed = false";
+  }
+
+  // ফোল্ডারের ভেতরে নাম দিয়ে ফাইল খোঁজার query।
+  function bridgeFileQuery(folderId, name) {
+    return "name = '" + String(name).replace(/'/g, "\\'") + "' and '" + String(folderId) + "' in parents and trashed = false";
+  }
+
   // multipart/related বডি (নতুন ফাইল / overwrite — দুটোতেই একই বডি)।
   function buildDriveUploadBody(envelopeText) {
     const boundary = 'cmsdb-drive-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -176,6 +216,92 @@
     const last = o.lastBackupMs == null ? null : Number(o.lastBackupMs);
     if (last == null || !Number.isFinite(last)) return true;
     return (Number(o.nowMs || Date.now()) - last) >= DRIVE_AUTO_BACKUP_THROTTLE_MS;
+  }
+
+  /* ---------- Drive bridge (D1): state.json — গোপন কিছু কখনো নয় ---------- */
+
+  // MCP-র sanitizeOutput (mcp-server.js) যেই key-গুলো গোপন ধরে, এখানেও
+  // সেই একই তালিকা — renderer-এ mcp-server.js লোড করা যায় না (Node-only),
+  // তাই একই নিয়মের ছোট কপি এখানে। কোনো key মিললে পুরো key-টাই বাদ যায়।
+  const SECRET_KEY_RE = /apiKey|api_key|authToken|idToken|refreshToken|accessToken|password|passwd|secret|privateKey|firebase|firestore|metaSecret/i;
+
+  // গোপন-মতো key থাকা যেকোনো অবজেক্ট/অ্যারে থেকে সেগুলো ছেঁটে ফেলা —
+  // মূল অবজেক্ট বদলানো হয় না, নতুন কপি ফেরে।
+  function sanitizeBridgeValue(value) {
+    if (Array.isArray(value)) return value.map(sanitizeBridgeValue);
+    if (value && typeof value === 'object') {
+      const out = {};
+      for (const [k, v] of Object.entries(value)) {
+        if (SECRET_KEY_RE.test(k)) continue;
+        out[k] = sanitizeBridgeValue(v);
+      }
+      return out;
+    }
+    return value;
+  }
+
+  // সিরিয়াল করা JSON-এ গোপন-মতো key থাকলে throw — state.json লেখার
+  // আগে শেষ দরজা (MCP-র assertNoSecrets-এর মতো)।
+  function assertNoSecrets(value) {
+    const s = JSON.stringify(value);
+    const m = /"[^"]*(apiKey|api_key|authToken|idToken|refreshToken|accessToken|password|passwd|secret|privateKey|firebase|firestore)[^"]*"\s*:/i.exec(s);
+    if (m) throw new Error('refusing to build bridge state containing a secret-like field: ' + m[0].slice(0, 60));
+  }
+
+  // state.json-এ যাওয়া সেটিংসের whitelist — নিরাপদ key ছাড়া আর কিছু
+  // কখনো ঢুকতে পারে না (টোকেন/পাসওয়ার্ড/কনফিগ তো দূরের কথা,
+  // driveLastBackupAt-এর মতো অপ্রয়োজনীয় key-ও নয়)।
+  const BRIDGE_SETTINGS_KEYS = ['baseRate', 'marginPct', 'lowFundUsd', 'lowBalanceUsd', 'ownerName', 'theme', 'driveAutoBackup', 'mcpEnabled', 'reportTime'];
+
+  // ব্রিজের state.json অবজেক্ট বানানো (pure): শুধু সারাংশ — কোনো
+  // ফোন নম্বর নয়, কোনো নোট নয়, কোনো গোপন কিছু নয়। শেষে
+  // assertNoSecrets + sanitizeBridgeValue — দুই স্তরের পরীক্ষা।
+  function buildBridgeState(input) {
+    const i = input || {};
+    const srcSettings = (i.settings && typeof i.settings === 'object') ? i.settings : {};
+    const settings = {};
+    for (const k of BRIDGE_SETTINGS_KEYS) {
+      const v = srcSettings[k];
+      if (v === undefined) continue;
+      if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') settings[k] = v;
+    }
+    const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+    const f = (i.fund && typeof i.fund === 'object') ? i.fund : {};
+    const fund = {
+      loaded: num(f.loaded), cost: num(f.cost), used: num(f.used),
+      remaining: num(f.remaining), avgRate: num(f.avgRate), low: !!f.low
+    };
+    const customers = Array.isArray(i.customers) ? i.customers.map(c => ({
+      code: String((c && c.code) || ''),
+      name: String((c && c.name) || ''),
+      page: String((c && c.page) || ''),
+      remaining: num(c && c.remaining),
+      status: String((c && c.status) || ''),
+      dueBdt: num(c && c.dueBdt)
+    })) : [];
+    const sy = (i.sync && typeof i.sync === 'object') ? i.sync : {};
+    const sync = {
+      state: String(sy.state || ''),
+      pending: num(sy.pending),
+      lastSyncAt: sy.lastSyncAt ? String(sy.lastSyncAt) : null,
+      online: !!sy.online
+    };
+    const audit = Array.isArray(i.audit) ? i.audit.slice(0, 20).map(e => ({
+      ts: String((e && e.ts) || ''),
+      device: String((e && e.device) || '').slice(0, 64),
+      action: String((e && e.action) || '').slice(0, 64),
+      summary: String((e && e.summary) || '').slice(0, 500)
+    })) : [];
+    const out = {
+      app: 'CM Software',
+      feature: 'show-mumax',
+      version: String(i.version || ''),
+      view: String(i.view || ''),
+      generatedAt: String(i.generatedAt || new Date().toISOString()),
+      settings, fund, customers, sync, audit
+    };
+    assertNoSecrets(out);
+    return sanitizeBridgeValue(out);
   }
 
   /* ---------- Drive ক্লায়েন্ট (fetch ইনজেকশন) ---------- */
@@ -244,20 +370,105 @@
     }
 
     // ব্যাকআপ ডাউনলোড — এনভেলপের JSON টেক্সট ফেরে (app.js parse করে)।
+    // (যেকোনো দৃশ্যমান ফাইলের কনটেন্টও এই একই পথে নামে — ব্রিজের
+    //  round-trip টেস্টে এটাই ব্যবহৃত হয়।)
     async function downloadBackup(fileId) {
       const res = await authed(driveDownloadUrl(apiBase, fileId), { method: 'GET' });
       return await res.text();
     }
 
-    return { findBackup, uploadBackup, downloadBackup };
+    /* ----- Drive bridge (D1): দৃশ্যমান "CM Software" ফোল্ডার ----- */
+
+    // নামের ফোল্ডারটি আছে কি না (দৃশ্যমান Drive-এ)।
+    async function findFolder(name) {
+      const res = await authed(driveVisibleListUrl(apiBase, bridgeFolderQuery(name)), { method: 'GET' });
+      const json = await res.json();
+      const files = Array.isArray(json.files) ? json.files : [];
+      if (!files.length) return null;
+      const f = files[0];
+      return { id: String(f.id), name: String(f.name || name), mimeType: String(f.mimeType || BRIDGE_FOLDER_MIME) };
+    }
+
+    // দৃশ্যমান ফোল্ডার বানানো (মেটাডাটা POST — parents নেই: রুটে বসে)।
+    async function createFolder(name) {
+      const res = await authed(apiBase.replace(/\/+$/, '') + '/drive/v3/files', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+        body: JSON.stringify({ name: String(name), mimeType: BRIDGE_FOLDER_MIME })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!json.id) throw driveError(0, 'drive-error');
+      return { id: String(json.id), name: String(json.name || name), mimeType: BRIDGE_FOLDER_MIME };
+    }
+
+    // ব্রিজ ফোল্ডার: থাকলে সেটাই, না থাকলে বানানো — কখনো দুটো নয়।
+    async function ensureBridgeFolder() {
+      const found = await findFolder(BRIDGE_FOLDER_NAME);
+      if (found) return found;
+      return createFolder(BRIDGE_FOLDER_NAME);
+    }
+
+    // ফোল্ডারের ভেতরে নামের ফাইলটি আছে কি না।
+    async function findFileInFolder(folderId, name) {
+      const res = await authed(driveVisibleListUrl(apiBase, bridgeFileQuery(folderId, name)), { method: 'GET' });
+      const json = await res.json();
+      const files = Array.isArray(json.files) ? json.files : [];
+      if (!files.length) return null;
+      const f = files[0];
+      return { id: String(f.id), name: String(f.name || name), mimeType: String(f.mimeType || ''), modifiedTime: String(f.modifiedTime || '') };
+    }
+
+    // একটা ফাইলের কনটেন্ট ওঠানো (media upload): আগের ফাইল থাকলে
+    // overwrite (PATCH), না থাকলে মেটাডাটা POST → media PATCH।
+    // content: string / Buffer / Uint8Array / Blob — fetch যেটা নেয়।
+    async function uploadMediaFile(existingId, folderId, name, mimeType, content) {
+      if (existingId) {
+        const res = await authed(apiBase.replace(/\/+$/, '') + '/upload/drive/v3/files/' + encodeURIComponent(existingId) + '?uploadType=media', {
+          method: 'PATCH', headers: { 'Content-Type': mimeType }, body: content
+        });
+        const json = await res.json().catch(() => ({}));
+        return { ok: true, id: String(json.id || existingId), name: String(json.name || name), modifiedTime: String(json.modifiedTime || new Date().toISOString()) };
+      }
+      const metaRes = await authed(apiBase.replace(/\/+$/, '') + '/drive/v3/files', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+        body: JSON.stringify({ name, mimeType, parents: [folderId] })
+      });
+      const meta = await metaRes.json().catch(() => ({}));
+      if (!meta.id) throw driveError(0, 'drive-error');
+      return uploadMediaFile(String(meta.id), folderId, name, mimeType, content);
+    }
+
+    // ফোল্ডারের ভেতরে একটা ব্রিজ ফাইল লেখা (থাকলে overwrite)।
+    async function uploadBridgeFile(folderId, name, mimeType, content) {
+      const existing = await findFileInFolder(folderId, name);
+      return uploadMediaFile(existing ? existing.id : null, folderId, name, mimeType, content);
+    }
+
+    // "Mumax-কে দেখাও" — এক চাপে দুটো ফাইল: screen.png + state.json।
+    // শুধু এই ফাংশন ডাকলেই কিছু ওঠে — app.js একে শুধু বোতামের
+    // handler থেকে ডাকে, কখনো স্বয়ংক্রিয়ভাবে নয়।
+    async function showMumax(opts) {
+      const o = opts || {};
+      if (!o.screenPng || !o.stateJson) throw driveError(0, 'drive-error');
+      const folder = await ensureBridgeFolder();
+      const screen = await uploadBridgeFile(folder.id, BRIDGE_SCREEN_NAME, 'image/png', o.screenPng);
+      const state = await uploadBridgeFile(folder.id, BRIDGE_STATE_NAME, 'application/json', o.stateJson);
+      return { ok: true, folderId: folder.id, folderName: BRIDGE_FOLDER_NAME, screen, state };
+    }
+
+    return { findBackup, uploadBackup, downloadBackup, findFolder, createFolder, ensureBridgeFolder, findFileInFolder, uploadMediaFile, uploadBridgeFile, showMumax };
   }
 
   return {
     APP_VERSION, GITHUB_REPO, RELEASES_API_URL,
     DRIVE_SCOPE, DRIVE_FILE_NAME, DRIVE_API_BASE, DRIVE_AUTO_BACKUP_THROTTLE_MS,
+    DRIVE_FILE_SCOPE, BRIDGE_FOLDER_NAME, BRIDGE_SCREEN_NAME, BRIDGE_STATE_NAME, BRIDGE_FOLDER_MIME,
     parseVersion, compareVersions, isNewerVersion, isReleaseTag,
     parseRelease, pickUpdateAsset, checkForUpdate,
     driveListUrl, driveDownloadUrl, buildDriveUploadBody, driveCreateMetadata,
+    driveVisibleListUrl, bridgeFolderQuery, bridgeFileQuery,
+    sanitizeBridgeValue, assertNoSecrets, buildBridgeState, BRIDGE_SETTINGS_KEYS,
     isTokenExpiredError, shouldAutoBackup, createDriveClient
   };
 });

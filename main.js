@@ -441,6 +441,11 @@ ipcMain.handle('audit:clear', () => { try { fs.writeFileSync(auditLogFile(), '',
 /* Renderer তার বর্তমান পর্দার অবস্থা জানায় (get_screen_state টুলের
    জন্য) — শুধু view/counts/ব্যালেন্স সারাংশ; কোনো গোপন কিছু নয়, আর
    64 KB-র বেশি হলে ফেলে দেওয়া হয়। */
+/* v2.3.0 Phase 3b (D1) — "Mumax-কে দেখাও": স্ক্রিনশটের জন্য MCP
+   get_screen_image-এর একই handleMcpCommand({type:'shot'}) পথ —
+   win.webContents.capturePage() — দ্বিতীয় কোনো স্ক্রিনশট পথ
+   বানানো হয়নি। */
+ipcMain.handle('screen:capture', async () => handleMcpCommand({ type: 'shot' }));
 let screenStateTimer = null;
 ipcMain.handle('screen:report', (_e, state) => {
   if (!state || typeof state !== 'object') return false;

@@ -404,9 +404,15 @@
        মুছে যায়। পুরনো সেশনে (অ্যাপ আবার খুললে) Firebase ID টোকেন
        ফিরলেও Google OAuth টোকেন ফেরে না — তখন Drive বাক্স বলে
        আবার Google দিয়ে সাইন-ইন করতে (এক ট্যাপ)। Redirect-লগইনেও
-       একইভাবে টোকেন ধরা হয় (handleGoogleRedirectResult)। */
+       একইভাবে টোকেন ধরা হয় (handleGoogleRedirectResult)।
+     - v2.3.0 Phase 3b (D1) — Drive bridge "Mumax-কে দেখাও": একই
+       সাইন-ইনে `drive.file` স্কোপও চাওয়া হয়, যাতে অ্যাপ
+       ব্যবহারকারীর দৃশ্যমান Drive-এ "CM Software" ফোল্ডার বানিয়ে
+       screen.png + state.json লিখতে পারে। drive.file শুধু অ্যাপের
+       বানানো/খোলা ফাইলেই লেখার অনুমতি দেয় — পুরো Drive নয়। */
   let _googleAccessToken = null;
   const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+  const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
   function getGoogleAccessToken() { return _googleAccessToken; }
   function hasGoogleAccessToken() { return !!_googleAccessToken; }
   function clearGoogleAccessToken() { _googleAccessToken = null; }
@@ -428,7 +434,10 @@
     opts = opts || {};
     return ensureAuth(modules).then(async a => {
       const provider = new _authMod.GoogleAuthProvider();
-      if (typeof provider.addScope === 'function') provider.addScope(DRIVE_SCOPE);
+      if (typeof provider.addScope === 'function') {
+        provider.addScope(DRIVE_SCOPE);
+        provider.addScope(DRIVE_FILE_SCOPE); // v2.3.0 Phase 3b (D1): দৃশ্যমান "CM Software" ফোল্ডারে screen.png + state.json লেখার জন্য
+      }
       const useRedirect = opts.method ? opts.method === 'redirect' : isCapacitorEnv();
       if (useRedirect) {
         await _authMod.signInWithRedirect(a, provider);
@@ -489,7 +498,7 @@
     register, login, logout, sendPasswordReset,
     loginWithGoogle, handleGoogleRedirectResult, waitForAuthUser,
     getGoogleAccessToken, hasGoogleAccessToken, clearGoogleAccessToken,
-    _setGoogleAccessTokenForTest, DRIVE_SCOPE,
+    _setGoogleAccessTokenForTest, DRIVE_SCOPE, DRIVE_FILE_SCOPE,
     decideGate, readLocalAuthFlag, writeLocalAuthFlag, clearLocalAuthFlag,
     wasDeviceRegistered, markDeviceRegistered, clearDeviceRegisteredFlag,
     readDeviceLastWrite, writeDeviceLastWrite,

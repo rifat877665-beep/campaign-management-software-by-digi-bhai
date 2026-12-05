@@ -41,7 +41,10 @@ contextBridge.exposeInMainWorld('api', {
     clear: () => call('audit:clear')
   },
   screen: {
-    report: state => call('screen:report', state)
+    report: state => call('screen:report', state),
+    /* v2.3.0 Phase 3b (D1) — "Mumax-কে দেখাও": বর্তমান উইন্ডোর
+       স্ক্রিনশট (main-এ MCP get_screen_image-এর একই capturePage পথ) */
+    capture: () => call('screen:capture')
   },
   onExternalChange: cb => ipcRenderer.on('db:external-change', () => { try { cb(); } catch (e) {} })
 });
