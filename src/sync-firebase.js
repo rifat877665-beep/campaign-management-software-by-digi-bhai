@@ -769,6 +769,59 @@
     });
   }
 
+  // v2.4.1 (F1) — Drive টোকেন ফিরিয়ে আনা (bridge/ব্যাকআপ পথের জন্য)।
+  // সমস্যা (RC2/RC4): OAuth access token শুধু মেমরিতে থাকে — অ্যাপ
+  // রিস্টার্ট হলে বা সেশন restore হলে টোকেন null হয়ে যায়, আর PC-তে
+  // তখন ইন-অ্যাপে টোকেন ফেরানোর কোনো পথই ছিল না (requestDriveToken
+  // শুধু ফোনের নেটিভ প্লাগইনে চলে)। এখন:
+  // - ফোনে (নেটিভ প্লাগইন আছে): আগের মতো requestDriveToken()
+  //   (Google-এর consent স্ক্রিনসহ)।
+  // - PC/ওয়েবে (প্লাগইন নেই): তাজা Google পপ-আপ দিয়ে আবার টোকেন
+  //   নেওয়া হয় — ব্যবহারকারী সাইন-ইন করা থাকলে linkWithPopup
+  //   (একই uid থাকে, captureGoogleToken টোকেন ধরে), কেউ সাইন-ইন করা
+  //   না থাকলে signInWithPopup। account-exists এরর এলে ধরে রাখা
+  //   credential দিয়ে আগের linkGoogleWithPendingCredential পথেই
+  //   লিঙ্ক করা হয় (সাইন-ইন করা থাকলে)। টোকেন কখনো ডিস্কে/
+  //   localStorage-এ লেখা হয় না — আগের memory-only নকশাই থাকে;
+  //   আবার সাইন-ইন করাই সঠিক পদ্ধতি।
+  // ফেরায় টোকেন (string)। ব্যর্থ হলে আসল Firebase এরর (.code সহ)
+  // throw করে — কলার সেটাই দেখায়, জেনেরিক বার্তা নয়।
+  async function reauthGoogleForDrive(modules, opts) {
+    opts = opts || {};
+    if (opts.method === 'native' || (!opts.method && isNativeGoogleAuthAvailable())) {
+      return requestDriveToken();
+    }
+    const a = await ensureAuth(modules);
+    const provider = googleProvider();
+    const noTokenError = () => {
+      const e = new Error('no-drive-token');
+      e.code = 'auth/native-token-failed';
+      return e;
+    };
+    try {
+      if (a.currentUser) {
+        if (!_authMod.linkWithPopup || typeof _authMod.linkWithPopup !== 'function') {
+          const e = new Error('operation-not-supported'); e.code = 'auth/operation-not-supported'; throw e;
+        }
+        const res = await _authMod.linkWithPopup(a.currentUser, provider);
+        captureGoogleToken(res);
+        if (_googleAccessToken) { _driveTokenMissing = false; return _googleAccessToken; }
+        throw noTokenError();
+      }
+      const res = await _authMod.signInWithPopup(a, provider);
+      captureGoogleToken(res);
+      if (_googleAccessToken) { _driveTokenMissing = false; return _googleAccessToken; }
+      throw noTokenError();
+    } catch (e) {
+      if (e && e.code === 'auth/account-exists-with-different-credential' && e.credential && a.currentUser) {
+        await linkGoogleWithPendingCredential(e.credential, modules);
+        if (_googleAccessToken) { _driveTokenMissing = false; return _googleAccessToken; }
+        throw noTokenError();
+      }
+      throw e;
+    }
+  }
+
   // এই ইমেইলে কোন কোন লগইন পদ্ধতি আছে ('password' / 'google.com' / …)।
   // শুধু নির্দেশনার জন্য — ব্যর্থ হলে খালি তালিকা ফেরে, কখনো throw নয়।
   function fetchSignInMethods(email, modules) {
@@ -837,7 +890,7 @@
     loginWithGoogle, linkWithGoogle, linkGoogleWithPendingCredential,
     fetchSignInMethods, handleGoogleRedirectResult, waitForAuthUser,
     getGoogleAccessToken, hasGoogleAccessToken, clearGoogleAccessToken, isDriveTokenMissing,
-    describeNativeGoogleError, requestDriveToken,
+    describeNativeGoogleError, requestDriveToken, reauthGoogleForDrive,
     _setGoogleAccessTokenForTest, DRIVE_SCOPE, DRIVE_FILE_SCOPE,
     // v2.3.3 (A/B): নেটিভ Google লগইন + আপডেটের পর আবার লগইন।
     GOOGLE_WEB_CLIENT_ID, GOOGLE_SCOPES,

@@ -46,14 +46,14 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const APP_VERSION = '2.4.0';
+  const APP_VERSION = '2.4.1';
   /* v2.3.3 (B): Android versionCode — build.gradle-এর versionCode-এর
-     সঙ্গে মিলিয়ে রাখতে হবে (এখন 16, v2.4.0)। বুটে এই কোডের সঙ্গে
+     সঙ্গে মিলিয়ে রাখতে হবে (এখন 17, v2.4.1)। বুটে এই কোডের সঙ্গে
      localStorage-এর `cmsdb_last_version_code` মার্কার মেলানো হয় —
      না মিললে ফোনে একবার আবার লগইন করতে হয় (sync-firebase.js-এর
      shouldForceRelogin দেখুন)। শুধু ফোনের (Capacitor) পথে ব্যবহৃত হয়;
      PC (Electron) এই কোড দেখে না। */
-  const APP_VERSION_CODE = 16;
+  const APP_VERSION_CODE = 17;
   const GITHUB_REPO = 'rifat877665-beep/campaign-management-software-by-digi-bhai';
   const RELEASES_API_URL = 'https://api.github.com/repos/' + GITHUB_REPO + '/releases/latest';
   const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
@@ -90,6 +90,61 @@
   const DRIVE_UPLOAD_URL = DRIVE_API_BASE + '/upload/drive/v3/files?uploadType=multipart';
   const DRIVE_FILES_URL = DRIVE_API_BASE + '/drive/v3/files';
   const DRIVE_AUTO_BACKUP_THROTTLE_MS = 60 * 60 * 1000; // সফল সিঙ্কের পর ১ ঘণ্টায় সর্বোচ্চ ১ বার
+  /* v2.4.1 (F4) — Drive কলে টাইমআউট: ধীর লাইনে (২–৭ KB/s) বড়
+     স্ক্রিনশট আপলোড মিনিটের পর মিনিট ঝুলে "uploading…" দেখাত, কখনো
+     এরর আসত না (RC5)। এখন প্রতিটি Drive কলে AbortController-সহ
+     টাইমআউট আছে — মেটাডাটা/তালিকা ৬০ সেকেন্ড, মিডিয়া আপলোড
+     ১৮০ সেকেন্ড — আর নেটওয়ার্ক ব্যর্থতায় একবার retry। টাইমআউটে
+     আলাদা 'drive-timeout' এরর আসে (জেনেরিক drive-error নয়)।
+     POST মেটাডাটা-তৈরিতে (ফোল্ডার/ফাইল বানানো) retry নেই — সেটা
+     idempotent নয়, হারিয়ে যাওয়া উত্তরে retry করলে ডুপ্লিকেট
+     ফোল্ডার/ফাইল হতে পারে। */
+  const DRIVE_TIMEOUT_META_MS = 60 * 1000;
+  const DRIVE_TIMEOUT_MEDIA_MS = 180 * 1000;
+
+  function isTimeoutError(err) {
+    if (!err) return false;
+    if (err.code === 'drive-timeout') return true;
+    if (err.name === 'TimeoutError') return true;
+    return /timed out/i.test(String(err.message || ''));
+  }
+
+  function driveTimeoutError(ms) {
+    const e = new Error('drive-timeout: Drive request timed out after ' + Number(ms) + 'ms');
+    e.code = 'drive-timeout';
+    e.timeoutMs = Number(ms);
+    return e;
+  }
+
+  // টাইমআউটসহ fetch + নেটওয়ার্ক ব্যর্থতায় একবার retry (HTTP এররে
+  // নয় — 401/403/500-এ retry করে লাভ নেই)। মক fetch signal না
+  // মানলে AbortController-এর abort-এ promise ঝুলে থাকতে পারে — আসল
+  // fetch (ব্রাউজার/Electron/Node) signal মানেই, তাই প্রোডাকশনে
+  // টাইমআউটে সবসময় reject হয়।
+  async function fetchWithTimeout(fetchImpl, url, init, timeoutMs) {
+    const timeout = Number(timeoutMs) || DRIVE_TIMEOUT_META_MS;
+    let lastErr = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      let timer = null;
+      try {
+        if (ctrl) timer = setTimeout(() => { try { ctrl.abort(); } catch (e) { /* ignore */ } }, timeout);
+        const res = await fetchImpl(url, { ...(init || {}), ...(ctrl ? { signal: ctrl.signal } : {}) });
+        if (timer) clearTimeout(timer);
+        return res;
+      } catch (e) {
+        if (timer) clearTimeout(timer);
+        if (e && (e.name === 'AbortError' || (ctrl && ctrl.signal && ctrl.signal.aborted))) lastErr = driveTimeoutError(timeout);
+        else lastErr = e;
+        // POST মেটাডাটা-তৈরি ছাড়া বাকি সব কলে একবার retry।
+        const method = String((init && init.method) || 'GET').toUpperCase();
+        const isMetaCreate = method === 'POST' && String(url).indexOf('/drive/v3/files') >= 0 && String(url).indexOf('/upload/') < 0;
+        if (attempt === 0 && !isMetaCreate) continue;
+        throw lastErr;
+      }
+    }
+    throw lastErr;
+  }
 
   /* ---------- সংস্করণ তুলনা (সংখ্যায় — স্ট্রিং-তুলনা নয়) ---------- */
 
@@ -358,15 +413,18 @@
     const fetchImpl = o.fetchImpl || (typeof fetch !== 'undefined' ? fetch : null);
     const getToken = o.getToken || (() => null);
     const apiBase = o.apiBase || DRIVE_API_BASE;
+    // টেস্ট-ওভাররাইড (শুধু টেস্ট): প্রোডাকশনে ডিফল্ট 60s/180s-ই চলে।
+    const timeoutMeta = Number(o.timeoutMetaMs) || DRIVE_TIMEOUT_META_MS;
+    const timeoutMedia = Number(o.timeoutMediaMs) || DRIVE_TIMEOUT_MEDIA_MS;
     if (!fetchImpl) throw new Error('no fetch available');
 
-    async function authed(url, init) {
+    async function authed(url, init, timeoutMs) {
       const token = getToken();
       if (!token) throw driveError(401, 'drive-token-expired');
-      const res = await fetchImpl(url, {
+      const res = await fetchWithTimeout(fetchImpl, url, {
         ...(init || {}),
         headers: { ...(init && init.headers ? init.headers : {}), Authorization: 'Bearer ' + token }
-      });
+      }, timeoutMs || timeoutMeta);
       if (res.status === 401) throw driveError(401, 'drive-token-expired');
       if (!res.ok) throw driveError(res.status, 'drive-error');
       return res;
@@ -389,7 +447,7 @@
       if (existing) {
         const res = await authed(apiBase.replace(/\/+$/, '') + '/upload/drive/v3/files/' + encodeURIComponent(existing.id) + '?uploadType=multipart', {
           method: 'PATCH', headers: { 'Content-Type': contentType }, body
-        });
+        }, timeoutMedia);
         const json = await res.json().catch(() => ({}));
         return { ok: true, id: String(json.id || existing.id), modifiedTime: String(json.modifiedTime || new Date().toISOString()) };
       }
@@ -404,7 +462,7 @@
         '--' + boundary + '--';
       const res = await authed(DRIVE_UPLOAD_URL.replace(DRIVE_API_BASE, apiBase.replace(/\/+$/, '')), {
         method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + boundary }, body: createBody
-      });
+      }, timeoutMedia);
       const json = await res.json().catch(() => ({}));
       return { ok: true, id: String(json.id || ''), modifiedTime: String(json.modifiedTime || new Date().toISOString()) };
     }
@@ -465,7 +523,7 @@
       if (existingId) {
         const res = await authed(apiBase.replace(/\/+$/, '') + '/upload/drive/v3/files/' + encodeURIComponent(existingId) + '?uploadType=media', {
           method: 'PATCH', headers: { 'Content-Type': mimeType }, body: content
-        });
+        }, timeoutMedia);
         const json = await res.json().catch(() => ({}));
         return { ok: true, id: String(json.id || existingId), name: String(json.name || name), modifiedTime: String(json.modifiedTime || new Date().toISOString()) };
       }
@@ -476,7 +534,15 @@
       });
       const meta = await metaRes.json().catch(() => ({}));
       if (!meta.id) throw driveError(0, 'drive-error');
-      return uploadMediaFile(String(meta.id), folderId, name, mimeType, content);
+      try {
+        return await uploadMediaFile(String(meta.id), folderId, name, mimeType, content);
+      } catch (e) {
+        // মিডিয়া আপলোড ব্যর্থ হলে নতুন বানানো খালি ফাইলটি (husk) মুছে
+        // দেওয়া হয় — ব্যর্থ আপলোডের পেছনে খালি screen.png/state.json
+        // পড়ে থাকে না। মুছতে না পারলেও আসল এররটাই ওপরে যায়।
+        try { await deleteFile(String(meta.id)); } catch (e2) { /* best-effort cleanup */ }
+        throw e;
+      }
     }
 
     // ফোল্ডারের ভেতরে একটা ব্রিজ ফাইল লেখা (থাকলে overwrite)।
@@ -485,16 +551,28 @@
       return uploadMediaFile(existing ? existing.id : null, folderId, name, mimeType, content);
     }
 
-    // "Mumax-কে দেখাও" — এক চাপে দুটো ফাইল: screen.png + state.json।
-    // শুধু এই ফাংশন ডাকলেই কিছু ওঠে — app.js একে শুধু বোতামের
+    // "Mumax-কে দেখাও" — এক চাপে দুটো ফাইল: state.json + (PC-তে)
+    // screen.png। শুধু এই ফাংশন ডাকলেই কিছু ওঠে — app.js একে শুধু বোতামের
     // handler থেকে ডাকে, কখনো স্বয়ংক্রিয়ভাবে নয়।
+    // v2.4.1 (F2/F3): state.json এখন প্রথমে ওঠে — ছোট, দ্রুত, সবচেয়ে
+    // দরকারি ফাইলটি স্ক্রিনশটের পেছনে আটকে থাকে না (RC5)। screenPng
+    // না দিলে (ফোনের ট্যাপ) শুধু state.json লেখা হয় — সেটাই ফোনের
+    // পথ। screen.png আপলোড ব্যর্থ হলে state.json-এর লেখা নষ্ট হয় না:
+    // ফলাফলে screenError-সহ ok:true ফেরে (best-effort স্ক্রিনশট)।
     async function showMumax(opts) {
       const o = opts || {};
-      if (!o.screenPng || !o.stateJson) throw driveError(0, 'drive-error');
+      if (!o.stateJson) throw driveError(0, 'drive-error');
       const folder = await ensureBridgeFolder();
-      const screen = await uploadBridgeFile(folder.id, BRIDGE_SCREEN_NAME, 'image/png', o.screenPng);
       const state = await uploadBridgeFile(folder.id, BRIDGE_STATE_NAME, 'application/json', o.stateJson);
-      return { ok: true, folderId: folder.id, folderName: BRIDGE_FOLDER_NAME, screen, state };
+      let screen = null, screenError = null;
+      if (o.screenPng) {
+        try {
+          screen = await uploadBridgeFile(folder.id, BRIDGE_SCREEN_NAME, 'image/png', o.screenPng);
+        } catch (e) {
+          screenError = { code: (e && e.code) || 'drive-error', message: (e && e.message) || String(e) };
+        }
+      }
+      return { ok: true, folderId: folder.id, folderName: BRIDGE_FOLDER_NAME, screen, state, screenError };
     }
 
     /* ----- Drive bridge (v2.4.0): দ্বিমুখী কমান্ড ফাইল ----- */
@@ -550,6 +628,7 @@
     driveListUrl, driveDownloadUrl, buildDriveUploadBody, driveCreateMetadata,
     driveVisibleListUrl, bridgeFolderQuery, bridgeFileQuery, bridgeCommandListQuery,
     sanitizeBridgeValue, assertNoSecrets, buildBridgeState, BRIDGE_SETTINGS_KEYS,
-    isTokenExpiredError, shouldAutoBackup, createDriveClient
+    isTokenExpiredError, shouldAutoBackup, createDriveClient,
+    DRIVE_TIMEOUT_META_MS, DRIVE_TIMEOUT_MEDIA_MS, isTimeoutError
   };
 });

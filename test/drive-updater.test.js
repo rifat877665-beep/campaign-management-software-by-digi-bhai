@@ -478,11 +478,20 @@ function freshFirebase() {
   assert.strictEqual(shown2.state.id, shown.state.id, 'second tap overwrites state.json');
   assert.strictEqual(mockVisible.files.size, 3, 'still one folder + two files after second tap');
   assert.strictEqual(await bridgeClient.downloadBackup(shown.screen.id), 'FAKE-PNG-BYTES-5678');
-  // Missing inputs → refused before any call.
+  // Missing inputs → refused before any call. v2.4.1 (F2): screenPng is
+  // optional now — a phone tap writes state.json only; only a missing
+  // stateJson is refused.
   const callsBeforeBad = mockVisible.calls.length;
-  await assert.rejects(bridgeClient.showMumax({ screenPng: null, stateJson: stateText }), /drive-error/);
+  const stateOnly = await bridgeClient.showMumax({ stateJson: stateText });
+  assert.strictEqual(stateOnly.ok, true, 'state-only tap succeeds (phone path)');
+  assert.strictEqual(stateOnly.screen, null, 'no screenshot on a state-only tap');
+  assert.strictEqual(stateOnly.screenError, null);
+  assert.ok(mockVisible.calls.some(c => c.url.includes('state.json')), 'state.json was uploaded on the state-only tap');
+  assert.ok(!mockVisible.calls.slice(callsBeforeBad).some(c => c.url.includes('screen.png')), 'no screen.png call on a state-only tap');
+  const callsBeforeRejects = mockVisible.calls.length;
   await assert.rejects(bridgeClient.showMumax({ screenPng: fakePng, stateJson: '' }), /drive-error/);
-  assert.strictEqual(mockVisible.calls.length, callsBeforeBad, 'refused tap sends nothing');
+  await assert.rejects(bridgeClient.showMumax({}), /drive-error/);
+  assert.strictEqual(mockVisible.calls.length, callsBeforeRejects, 'refused tap sends nothing');
   // Bad token → 401 → drive-token-expired, never a silent success.
   const badBridge = DU.createDriveClient({ fetchImpl: fetch, getToken: () => 'expired-token', apiBase: visBase });
   await assert.rejects(badBridge.showMumax({ screenPng: fakePng, stateJson: stateText }), e => DU.isTokenExpiredError(e) && e.status === 401);

@@ -21,12 +21,23 @@ const Receipt = window.Receipt; /* v2.3.0 Phase 3 (Q1) — পেমেন্ট
    testDriveToken/testDriveFetch/testUpdaterFetch — শুধু headless smoke
    টেস্টের হুক (window.__CMSDB_TEST__ দিয়ে বসানো হয়); প্রোডাকশন
    কোড কখনো এগুলো বসায় না — আসল টোকেন FirebaseSync থেকে আসে। */
-let driveState = { checking: false, found: null, lastError: null };
+let driveState = { checking: false, found: null, lastError: null, lastReauthError: null };
 let updaterState = { status: 'idle', latest: null, notes: '', asset: null, downloadedPath: null, error: '' };
 /* v2.3.0 Phase 3b (D1) — Drive bridge "Mumax-কে দেখাও": শুধু এই
    সেশনের UI অবস্থা (কখনো db-তে নয় — শেষ দেখানোর সময়টুকু শুধু
    db.settings.bridgeLastShownAt-এ থাকে)। */
-let bridgeState = { busy: false, lastError: null };
+let bridgeState = { busy: false, lastError: null, lastErrorAt: null, lastCycleAt: null, lastCycleReason: '' };
+/* v2.4.1 (F6) — প্রথম bridge চক্র: ২ ঘণ্টার ইন্টারভালের প্রথম টিকের
+   জন্য অপেক্ষা নয় — বুট/লগইনের ~৬০ সেকেন্ড পর (টোকেন থাকলে) একবার
+   runBridgeCycle চলে, তারপর থেকে ইন্টারভালের চক্র। এক বুটে একবারই। */
+const BRIDGE_FIRST_CYCLE_MS = 60 * 1000;
+let firstBridgeCycleTimer = null, firstBridgeCycleDone = false, testFirstBridgeDelayMs = null;
+let testReauthImpl = null; // শুধু টেস্ট — ensureDriveToken-এ FirebaseSync.reauthGoogleForDrive-এর বদলে ডাকা হয়
+let testForcePhone = false; // শুধু টেস্ট — true হলে bridge পথ ফোনের মতো চলে (Electron-এ window.api থাকলেও), যাতে headless smoke-এ ফোনের ট্যাপ যাচাই করা যায়
+/* bridge পথে প্ল্যাটফর্ম: প্রোডাকশনে isElectron() — PC-তে স্ক্রিনশটসহ,
+   ফোনে শুধু state.json। টেস্ট-হুক (testForcePhone) শুধু smoke-এ ফোনের
+   পথ চালায়; প্রোডাকশন কোড কখনো এটা বসায় না। */
+function isElectronForBridge() { return !testForcePhone && isElectron(); }
 let testDriveToken = null, testDriveApiBase = null, testDriveFetch = null;
 let testUpdaterFetch = null, testUpdaterApiUrl = null;
 const t = (...a) => I18n.t(...a);
@@ -310,6 +321,7 @@ function setupFirebaseAuth() {
          করা না হয় (গার্ড: wasDeviceRegistered ফ্ল্যাগ)। */
       maybeRegisterDevice(true).then(() => checkOwnDeviceRecord()).catch(() => {});
       scheduleSync();
+      scheduleFirstBridgeCycle(); /* v2.4.1 (F6): লগইনের পর প্রথম bridge চক্র — ২ ঘণ্টা নয়, ~৬০ সেকেন্ডে */
     } else if (hadFirebaseUser) {
       /* আসল সাইন-আউট (লগআউট / অন্য ডিভাইস থেকে remove / সেশন শেষ):
          গেটে ফেরা হয়। প্রথমবারের null-এ (কখনো লগইনই হয়নি) কিছু করা
@@ -777,25 +789,76 @@ function driveClient() {
   });
 }
 /* v2.3.4 — Drive টোকেন না থাকলে (নেটিভ সাইন-ইনে টোকেন আসেনি — অনুমতি
-   দেওয়া হয়নি) ব্যাকআপ/রিস্টোরের সময় অনুমতিসহ চাওয়া হয়:
-   FirebaseSync.requestDriveToken() Java-র requestDriveToken() ডাকে —
-   Google-এর consent স্ক্রিন দেখায়। টোকেন পেলে মেমরিতে বসে, না পেলে
-   আগের মতোই notLinkedHint দেখিয়ে থামে — চুপচাপ কিছু হয় না। PC-তে
-   (প্লাগইন নেই) requestDriveToken অনুপলব্ধ — তখন কিছুই চাওয়া হয় না।
-   শুধু ব্যবহারকারী চাপ দিলেই ডাকা হয় — স্বয়ংক্রিয় ব্যাকআপে নয়। */
-async function ensureDriveToken() {
+   দেওয়া হয়নি) ব্যাকআপ/রিস্টোরের সময় অনুমতিসহ চাওয়া হয়।
+   v2.4.1 (F1) — PC-তেও এখন টোকেন ফেরানো যায়: FirebaseSync
+   .reauthGoogleForDrive() ফোনে আগের নেটিভ consent-UI পথেই যায়, PC-তে
+   তাজা Google পপ-আপ দিয়ে আবার টোকেন নেয় (সাইন-ইন করা থাকলে
+   linkWithPopup — একই uid; না থাকলে signInWithPopup)। টোকেন কখনো
+   ডিস্কে লেখা হয় না — memory-only নকশাই থাকে।
+   interactive:false হলে (স্বয়ংক্রিয় চক্র) কোনো পপ-আপ/consent UI
+   খোলা হয় না — ব্যবহারকারীর চাপ ছাড়া Google উইন্ডো খোলা যাবে না।
+   ফেরায় true (টোকেন আছে/পাওয়া গেছে) বা false; ব্যর্থতার আসল এরর
+   (code + message) driveState.lastReauthError-এ থাকে — কলার সেটাই
+   দেখায়, জেনেরিক টোস্ট নয়। */
+async function ensureDriveToken(opts) {
   if (driveToken()) return true;
-  if (!FirebaseSync || !FirebaseSync.requestDriveToken) return false;
-  if (!wasGoogleLogin()) return false;
+  const interactive = !(opts && opts.interactive === false);
+  driveState.lastReauthError = null;
+  if (!FirebaseSync) return false;
+  const hasUser = !!(FirebaseSync.getCurrentUser && FirebaseSync.getCurrentUser());
+  if (!wasGoogleLogin() && !hasUser) return false;
+  if (!interactive) return false; // স্বয়ংক্রিয় চক্র: পপ-আপ নয়, শুধু অবস্থা জানানো
   try {
-    const tok = await FirebaseSync.requestDriveToken();
-    return !!tok;
+    let tok = null;
+    if (testReauthImpl) {
+      tok = await testReauthImpl();
+    } else if (FirebaseSync.reauthGoogleForDrive) {
+      // ফোনে নেটিভ consent-UI; PC-তে তাজা Google পপ-আপ। ইমেইল-only
+      // লগইনে ফোনের নেটিভ টোকেন অন্য Google অ্যাকাউন্টের হতে পারে —
+      // তাই ফোনে wasGoogleLogin না থাকলে নেটিভ পথে যাওয়া হয় না।
+      const nativeAvailable = !!(FirebaseSync.isNativeGoogleAuthAvailable && FirebaseSync.isNativeGoogleAuthAvailable());
+      if (nativeAvailable && !wasGoogleLogin()) return false;
+      tok = await FirebaseSync.reauthGoogleForDrive();
+    } else if (FirebaseSync.requestDriveToken) {
+      // পুরনো fallback (reauthGoogleForDrive নেই এমন বিল্ড) — ফোনের
+      // নেটিভ পথ মাত্র; PC-তে requestDriveToken অনুপলব্ধ।
+      if (!wasGoogleLogin()) return false;
+      tok = await FirebaseSync.requestDriveToken();
+    } else {
+      return false;
+    }
+    if (tok) {
+      markGoogleLogin(true);
+      // F6: F1 দিয়ে টোকেন পাওয়ার পরপরই একবার bridge চক্র — ২ ঘণ্টা
+      // অপেক্ষা নয় (বুটের টাইমার আগেই বসে থাকলে এটা no-op)।
+      scheduleFirstBridgeCycle(5000);
+      return true;
+    }
+    return false;
   } catch (e) {
-    // consent বাতিল / নেটওয়ার্ক — ব্যাকআপ থামবে; কারণ নিচের
-    // notLinkedHint-এই জানানো হবে। অডিটে শুধু কোডটা থাকে।
-    audit('drive.tokenRequestFailed', String((e && (e.nativeCode || e.code)) || 'unknown'));
+    // consent বাতিল / পপ-আপ বন্ধ / নেটওয়ার্ক — আসল কোড+বার্তা
+    // রেখে দেওয়া হলো, যাতে কলার সেটাই দেখাতে পারে।
+    driveState.lastReauthError = e;
+    audit('drive.tokenRequestFailed', String((e && (e.nativeCode || e.code)) || 'unknown') + (e && e.message ? ' — ' + e.message : ''));
     return false;
   }
+}
+/* bridge এররের আসল কোড+সময় একসঙ্গে রাখা — bridgeStatusText() সেটা
+   দেখায়, এমনকি টোকেন না থাকলেও (F5)। */
+function setBridgeError(e) {
+  bridgeState.lastError = e || null;
+  bridgeState.lastErrorAt = e ? new Date().toISOString() : null;
+}
+function bridgeErrorSuffix() {
+  if (!bridgeState.lastError) return '';
+  const e = bridgeState.lastError;
+  return ' (' + String(e.code || e.message || 'error') + ')' +
+    (bridgeState.lastErrorAt ? ' · ' + new Date(bridgeState.lastErrorAt).toLocaleString() : '');
+}
+/* প্ল্যাটফর্ম অনুযায়ী সৎ বিবরণ (F2): ফোনে state.json মাত্র, স্ক্রিনশট
+   নয়; PC-তে দুটোই। */
+function bridgeDescText() {
+  return isElectronForBridge() ? t('bridge.desc') : t('bridge.descPhone');
 }
 function driveAutoEnabled() {
   if (db.settings.driveAutoBackup === undefined) return !!driveToken();
@@ -873,17 +936,25 @@ async function maybeAutoDriveBackup() {
 }
 /* ---------- Drive bridge "Mumax-কে দেখাও" (v2.3.0 Phase 3b — D1) ----------
    শুধু বোতাম চাপলে (on tap) — কখনো স্বয়ংক্রিয় নয়, কখনো সিঙ্কের সঙ্গে
-   নয়, কখনো ব্যাকগ্রাউন্ডে নয়। এক চাপে দুটো ফাইল ব্যবহারকারীর নিজের
-   Drive-এর দৃশ্যমান "CM Software" ফোল্ডারে যায়:
-   1. screen.png — main-এর screen:capture (MCP get_screen_image-এর
-      একই capturePage পথ) দিয়ে বর্তমান উইন্ডোর স্ক্রিনশট।
-   2. state.json — বর্তমান view, সংস্করণ, নিরাপদ সেটিংস, ফান্ডের সারাংশ,
+   নয়, কখনো ব্যাকগ্রাউন্ডে নয়। এক চাপে ব্যবহারকারীর নিজের Drive-এর
+   দৃশ্যমান "CM Software" ফোল্ডারে যায়:
+   1. state.json — বর্তমান view, সংস্করণ, নিরাপদ সেটিংস, ফান্ডের সারাংশ,
       প্রতি কাস্টমারের ব্যালেন্স, সিঙ্কের অবস্থা, সাম্প্রতিক অডিট, সময়।
       DriveUpdater.buildBridgeState() বানায় — whitelist + sanitizer +
       assertNoSecrets, তাই গোপন কিছু কখনো ঢুকতে পারে না।
+   2. screen.png (শুধু PC) — main-এর screen:capture (MCP get_screen_image-এর
+      একই capturePage পথ) দিয়ে বর্তমান উইন্ডোর স্ক্রিনশট।
    ফান্ড এখানে শুধু পড়া হয় (সারাংশের জন্য) — কখনো বদলানো হয় না।
-   Google লগইন না থাকলে সৎ বার্তা দেখিয়ে থেমে যায়, কিছুই লেখে না।
-   ফোনে (Capacitor) স্ক্রিনশট নেওয়া যায় না — সেখানেও সৎ বার্তা। */
+   v2.4.1 (F1/F2/F3/F5):
+   - ফোনের ট্যাপ আর pcOnly এররে থামে না (RC1) — ফোনে শুধু state.json
+     লেখা হয়, স্ক্রিনশট ছাড়া।
+   - টোকেন না থাকলে চাপ দিলেই F1 re-auth চলে (PC-তে তাজা Google পপ-আপ,
+     ফোনে নেটিভ consent) — এক চাপেই ঠিক কাজটা হয়, dead-end এরর নয়।
+     Re-auth ব্যর্থ হলে আসল কোড+বার্তা দেখানো হয়।
+   - state.json এখন screen.png-এর আগে ওঠে (F3); স্ক্রিনশট ব্যর্থ হলেও
+     state.json-এর লেখা থাকে (best-effort স্ক্রিনশট — নোটসহ জানানো হয়)।
+   - 401 এলে bridge-এর নিজের বার্তা (bridge.tokenExpired — "আবার চেষ্টা
+     করুন", ব্যাকআপের কথা নয়)। */
 function bridgeLineText() {
   const at = db && db.settings ? db.settings.bridgeLastShownAt : null;
   if (!at) return t('bridge.lastShown') + ': ' + t('bridge.never');
@@ -918,31 +989,53 @@ async function buildBridgeStateText() {
 }
 async function showMumaxNow() {
   if (bridgeState.busy) return false;
-  if (!isElectron()) { toast(t('bridge.pcOnly'), true); return false; }
   if (!DriveUpdater) { toast(t('bridge.failed'), true); return false; }
-  if (!driveToken()) { toast(t('bridge.notLoggedIn'), true); return false; }
+  /* F1: টোকেন না থাকলে চাপ দিলেই আবার Google সাইন-ইন (PC-তে পপ-আপ,
+     ফোনে consent) — তারপর লেখা চলবে। এক চাপেই ঠিক কাজটা হয়। */
+  if (!driveToken()) {
+    const recovered = await ensureDriveToken();
+    if (!recovered) {
+      const re = driveState.lastReauthError;
+      setBridgeError(re || Object.assign(new Error('not-logged-in'), { code: 'not-logged-in' }));
+      if (re) toast(t('bridge.reauthFailed') + ': ' + (re.code ? '[' + re.code + '] ' : '') + (re.message || ''), true);
+      else toast(t('bridge.notLoggedIn'), true);
+      if (view === 'settings') refreshBridgeLines();
+      return false;
+    }
+  }
   bridgeState.busy = true;
   toast(t('bridge.uploading'));
   try {
-    const shot = await window.api.screen.capture();
-    if (!shot || !shot.ok || !shot.dataUrl) throw new Error(t('bridge.noShot'));
-    const pngBytes = dataUrlToBytes(shot.dataUrl);
-    if (!pngBytes) throw new Error(t('bridge.noShot'));
     const stateText = await buildBridgeStateText();
     const client = driveClient();
     if (!client) throw new Error('Drive unavailable');
-    await client.showMumax({ screenPng: pngBytes, stateJson: stateText });
+    let result;
+    const onPc = isElectronForBridge();
+    if (onPc) {
+      const shot = await window.api.screen.capture();
+      if (!shot || !shot.ok || !shot.dataUrl) throw new Error(t('bridge.noShot'));
+      const pngBytes = dataUrlToBytes(shot.dataUrl);
+      if (!pngBytes) throw new Error(t('bridge.noShot'));
+      result = await client.showMumax({ screenPng: pngBytes, stateJson: stateText });
+    } else {
+      /* F2: ফোনে স্ক্রিনশট নেই — শুধু state.json লেখা হয়। */
+      result = await client.showMumax({ stateJson: stateText });
+    }
     db.settings.bridgeLastShownAt = new Date().toISOString();
     await Store.save(db);
-    bridgeState.lastError = null;
-    audit('bridge-show', 'Mumax-কে দেখাও — screen.png + state.json → Drive "CM Software"');
-    toast(t('bridge.done'));
-    if (view === 'settings') { const l = $('#bridgeLine'); if (l) l.textContent = bridgeLineText(); }
+    setBridgeError(null);
+    audit('bridge-show', onPc
+      ? 'Mumax-কে দেখাও — screen.png + state.json → Drive "CM Software"'
+      : 'Mumax-কে দেখাও (ফোন) — state.json → Drive "CM Software"');
+    if (!onPc) toast(t('bridge.donePhone'));
+    else if (result && result.screenError) toast(t('bridge.done') + ' ' + t('bridge.screenNote'));
+    else toast(t('bridge.done'));
+    if (view === 'settings') { const l = $('#bridgeLine'); if (l) l.textContent = bridgeLineText(); refreshBridgeLines(); }
     return true;
   } catch (e) {
-    bridgeState.lastError = e;
-    toast(DriveUpdater.isTokenExpiredError(e) ? t('drive.tokenExpired') : t('bridge.failed') + (e.message ? ': ' + e.message : ''), true);
-    if (view === 'settings') { const l = $('#bridgeLine'); if (l) l.textContent = bridgeLineText(); }
+    setBridgeError(e);
+    toast(DriveUpdater.isTokenExpiredError(e) ? t('bridge.tokenExpired') : t('bridge.failed') + (e.message ? ': ' + e.message : ''), true);
+    if (view === 'settings') { const l = $('#bridgeLine'); if (l) l.textContent = bridgeLineText(); refreshBridgeLines(); }
     return false;
   } finally {
     bridgeState.busy = false;
@@ -970,8 +1063,15 @@ function bridgeExecutedIds() {
   return BridgeCmd.loadExecutedIds(db.settings);
 }
 function bridgeStatusText() {
-  if (!driveToken()) return t('drive.notLinked');
-  if (bridgeState.lastError) return t('bridge.error') + (bridgeState.lastError.code ? ' (' + bridgeState.lastError.code + ')' : '');
+  /* F5: সত্যি অবস্থা দেখানো — Google লগইন ছিল কিন্তু টোকেন নেই
+     (সেশন restore/রিস্টার্ট) তখন "লিংক হয়নি" নয়, tokenGone; আর
+     শেষ এররের কোড+সময় টোকেন না থাকলেও লুকানো হয় না। */
+  if (!driveToken()) {
+    let base = wasGoogleLogin() ? t('drive.tokenGone') : t('drive.notLinked');
+    if (bridgeState.lastError) base += ' — ' + t('bridge.error') + bridgeErrorSuffix();
+    return base;
+  }
+  if (bridgeState.lastError) return t('bridge.error') + bridgeErrorSuffix();
   return t('bridge.ready');
 }
 function bridgeRefreshText() {
@@ -998,12 +1098,17 @@ function setBridgeLastCommand(id, kind, ok, error) {
   if (view === 'settings') refreshBridgeLines();
 }
 /* state.json শুধু (স্ক্রিনশট ছাড়া) তাজা করে লেখা — auto-refresh
-   আর get_state কমান্ড, দুটোই এই একই পথে যায়। Google লিংক না
-   থাকলে চুপচাপ false (কিছুই লেখা হয় না)। */
+   আর get_state কমান্ড, দুটোই এই একই পথে যায়। টোকেন না থাকলে F1
+   re-auth চেষ্টা করা হয় (interactive চাইলে — স্বয়ংক্রিয় চক্রে
+   পপ-আপ খোলা হয় না); তবুও না পেলে false — কিন্তু স্ট্যাটাস লাইনে
+   সেটা দেখিয়ে দেওয়া হয়, চুপচাপ নয় (F6)। */
 async function refreshBridgeStateFile(opts) {
   const silent = !!(opts && opts.silent);
   if (!DriveUpdater || !BridgeCmd) return false;
-  if (!driveToken()) return false;
+  if (!driveToken()) {
+    await ensureDriveToken({ interactive: !!(opts && opts.interactive) });
+    if (!driveToken()) { if (view === 'settings') refreshBridgeLines(); return false; }
+  }
   try {
     const stateText = await buildBridgeStateText();
     const client = driveClient();
@@ -1012,14 +1117,31 @@ async function refreshBridgeStateFile(opts) {
     await client.uploadBridgeFile(folder.id, DriveUpdater.BRIDGE_STATE_NAME, 'application/json', stateText);
     db.settings.bridgeLastStateAt = new Date().toISOString();
     await Store.save(db);
-    bridgeState.lastError = null;
+    setBridgeError(null);
     if (view === 'settings') refreshBridgeLines();
     return true;
   } catch (e) {
-    bridgeState.lastError = e;
-    if (!silent) toast(DriveUpdater.isTokenExpiredError(e) ? t('drive.tokenExpired') : t('bridge.failed') + (e.message ? ': ' + e.message : ''), true);
+    setBridgeError(e);
+    if (!silent) toast(DriveUpdater.isTokenExpiredError(e) ? t('bridge.tokenExpired') : t('bridge.failed') + (e.message ? ': ' + e.message : ''), true);
     return false;
   }
+}
+/* v2.4.1 (F6) — প্রথম bridge চক্র: বুট/লগইনের অল্প পরেই (ডিফল্ট
+   ৬০ সেকেন্ড — BRIDGE_FIRST_CYCLE_MS), ২ ঘণ্টার ইন্টারভালের প্রথম
+   টিকের অপেক্ষায় নয়। টোকেন তখনো না থাকলে চক্রটি not-linked হয়ে
+   স্ট্যাটাস লাইনে দেখায়; পরের চক্র ইন্টারভালেই চলবে। এক বুটে
+   একবারই চলে; delayMs দিলে (টেস্ট/F1) সেই দেরিতে চলে। */
+function scheduleFirstBridgeCycle(delayMs) {
+  try {
+    if (firstBridgeCycleDone || firstBridgeCycleTimer) return;
+    const delay = (typeof delayMs === 'number') ? delayMs : (testFirstBridgeDelayMs != null ? testFirstBridgeDelayMs : BRIDGE_FIRST_CYCLE_MS);
+    firstBridgeCycleTimer = setTimeout(async () => {
+      firstBridgeCycleTimer = null;
+      firstBridgeCycleDone = true;
+      if (!db) return;
+      try { await runBridgeCycle({ manual: false }); } catch (e) { /* চক্র নিজেই অডিট করে */ }
+    }, delay);
+  } catch (e) { /* টাইমার না বসলে মূল অ্যাপ থামবে না */ }
 }
 function bridgeDeps() {
   return {
@@ -1118,12 +1240,23 @@ async function processBridgeCommandFile(client, folderId, file) {
   return 'executed';
 }
 /* একটা সম্মিলিত bridge চক্র: কমান্ড দেখা + (টগল ON থাকলে)
-   state.json তাজা করা। অ্যাপ খোলা + Google লিংক থাকলেই চলে;
-   না থাকলে { ok:false, reason:'not-linked' } — চুপচাপ, কিছুই
-   লেখা হয় না। হাতে চাপলে (manual) কলার টোস্ট দেখায়। */
+   state.json তাজা করা। অ্যাপ খোলা + Google লিংক থাকলেই চলে।
+   টোকেন না থাকলে F1: হাতে চাপলে (manual) re-auth চেষ্টা হয়; স্বয়ংক্রিয়
+   চক্রে পপ-আপ খোলা হয় না — তখন { ok:false, reason:'not-linked' } ফেরে,
+   কিন্তু স্ট্যাটাস লাইনে সেটা দেখিয়ে দেওয়া হয় (F6 — আর চুপচাপ নয়)।
+   হাতে চাপলে (manual) কলার টোস্ট দেখায়। */
 async function runBridgeCycle(opts) {
   if (!db || !BridgeCmd || !DriveUpdater) return { ok: false, reason: 'unavailable' };
-  if (!driveToken()) return { ok: false, reason: 'not-linked' };
+  if (!driveToken()) {
+    await ensureDriveToken({ interactive: !!(opts && opts.manual) });
+    if (!driveToken()) {
+      bridgeState.lastCycleAt = new Date().toISOString();
+      bridgeState.lastCycleReason = 'not-linked';
+      if (view === 'settings') refreshBridgeLines();
+      const re = driveState.lastReauthError;
+      return { ok: false, reason: 'not-linked', error: re ? ((re.code || '') + (re.message ? ' — ' + re.message : '')) : '' };
+    }
+  }
   if (bridgeState.busy) return { ok: false, reason: 'busy' };
   bridgeState.busy = true;
   const summary = { received: 0, executed: 0, rejected: 0, duplicates: 0, errors: 0, refreshed: false };
@@ -1141,11 +1274,15 @@ async function runBridgeCycle(opts) {
       else summary.errors++;
     }
     if (bridgeAutoRefreshEnabled()) summary.refreshed = await refreshBridgeStateFile({ silent: true });
-    bridgeState.lastError = null;
+    setBridgeError(null);
+    bridgeState.lastCycleAt = new Date().toISOString();
+    bridgeState.lastCycleReason = 'ok';
     if (view === 'settings') refreshBridgeLines();
     return { ok: true, ...summary };
   } catch (e) {
-    bridgeState.lastError = e;
+    setBridgeError(e);
+    bridgeState.lastCycleAt = new Date().toISOString();
+    bridgeState.lastCycleReason = 'error';
     audit('bridge.cycleFailed', e.message || String(e));
     if (view === 'settings') refreshBridgeLines();
     return { ok: false, reason: 'error', error: e.message || String(e) };
@@ -1845,7 +1982,7 @@ async function viewSettings(v, top) {
   v.innerHTML = `<div class="set-stack">
   <section class="card span2"><h3>${esc(t('set.aboutTitle'))}</h3>
     <div class="about-logo"><img src="assets/cas/CAS-Primary-Horizontal-1200x617.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
-    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))} · ${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.4.0')}</p>
+    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))} · ${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.4.1')}</p>
     <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
     <details><summary>${esc(t('set.aboutMore'))}</summary><p class="muted" style="line-height:1.8">${esc(t('set.dataDesc'))}<br><span class="data-path-line" style="font-size:12.5px;word-break:break-all">${esc(t('set.dataPath'))} ${esc(meta.dataPath || '')}</span><span class="phone-only">${esc(t('set.dataLocalOnly'))}</span></p></details>
   </section>
@@ -1946,14 +2083,14 @@ async function viewSettings(v, top) {
     </div>
     <div class="row" style="margin-top:10px"><span>${esc(t('bridge.autoRefresh'))}</span><span class="sp"></span><button class="btn sm" id="bridgeAutoBtn" data-act="bridgeAutoToggle">${bridgeAutoRefreshEnabled() ? 'ON' : 'OFF'}</button></div>
     <p class="hint">${esc(t('bridge.autoRefreshHint'))}</p>
-    <div class="row" style="margin-top:10px"><button class="btn sm" data-act="checkBridge" ${driveToken() ? '' : 'disabled'}>${esc(t('bridge.checkCommands'))}</button></div>
+    <div class="row" style="margin-top:10px"><button class="btn sm" data-act="checkBridge">${esc(t('bridge.checkCommands'))}</button></div>
     <p class="hint">${esc(t('bridge.commandsHint'))}</p>
     <p class="hint">${esc(t('drive.onlyOneFile'))}</p>
     <p class="hint">${esc(t('drive.unverifiedNote'))}</p></section>
   <section class="card" id="updaterSection"><h3>${esc(t('upd.title'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('upd.desc'))}</p>
     <div class="list">
-      <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.4.0')}</b></div>
+      <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.4.1')}</b></div>
     </div>
     <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
     <div class="row" style="margin-top:12px"><button class="btn pri sm" data-act="updCheck">${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.downloadedPath && isElectron() ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>
@@ -1969,7 +2106,7 @@ async function viewSettings(v, top) {
   <section class="card"><details><summary><b>${esc(t('diag.title'))}</b></summary><p class="muted" style="margin-top:10px;line-height:1.8" id="diagLine">${esc(diagLineText())}</p>
     <div class="row"><button class="btn sm" data-act="testSave">${esc(t('diag.testSave'))}</button></div>
     <div class="sect">${esc(t('bridge.title'))}</div>
-    <p class="muted" style="line-height:1.8">${esc(t('bridge.desc'))}</p>
+    <p class="muted" style="line-height:1.8">${esc(bridgeDescText())}</p>
     <p class="muted" id="bridgeLine">${esc(bridgeLineText())}</p>
     <div class="row"><button class="btn pri sm" data-act="showMumax">${esc(t('bridge.button'))}</button></div></details></section>
   <section class="card danger-zone span2"><h3>${esc(t('set.deleteAll'))}</h3>
@@ -2202,6 +2339,7 @@ async function tryLinkPendingGoogle() {
     const u = await FirebaseSync.linkGoogleWithPendingCredential(cred);
     if (u) authUser = u;
     markGoogleLogin(true);
+    scheduleFirstBridgeCycle(); /* v2.4.1 (F6): Google লিংক হলো — প্রথম bridge চক্র ~৬০ সেকেন্ডে */
     toast(t('auth.linked'));
     return true;
   } catch (e) {
@@ -2526,6 +2664,7 @@ const actions = {
       authUser = u;
       FirebaseSync.writeLocalAuthFlag(u);
       markGoogleLogin(true); // Google লগইন — Drive টোকেন মেমরিতে আছে
+      scheduleFirstBridgeCycle(); /* v2.4.1 (F6): Google লগইন হলো — প্রথম bridge চক্র ~৬০ সেকেন্ডে */
       if (line) line.textContent = t('auth.loggedIn');
       toast(t('auth.loggedIn'));
       if (gateShown) openGate(); else render();
@@ -2565,6 +2704,7 @@ const actions = {
       }
       if (u && u.pendingRedirect) { toast(t('auth.googleRedirecting')); return; }
       markGoogleLogin(true);
+      scheduleFirstBridgeCycle(); /* v2.4.1 (F6): Google লিংক হলো — প্রথম bridge চক্র ~৬০ সেকেন্ডে */
       if (line) line.textContent = t('auth.linked');
       toast(t('auth.linked'));
       render();
@@ -2640,7 +2780,11 @@ const actions = {
   /* v2.4.0 — দ্বিমুখী Drive bridge: হাতে কমান্ড দেখা + auto-refresh টগল */
   checkBridge: async () => {
     const r = await runBridgeCycle({ manual: true });
-    if (!r.ok && r.reason === 'not-linked') { toast(t('bridge.notLoggedIn'), true); return; }
+    if (!r.ok && r.reason === 'not-linked') {
+      const re = driveState.lastReauthError;
+      toast(re ? (t('bridge.reauthFailed') + ': ' + (re.code ? '[' + re.code + '] ' : '') + (re.message || '')) : t('bridge.notLoggedIn'), true);
+      return;
+    }
     if (!r.ok) { toast(t('bridge.checkFailed') + (r.error ? ': ' + r.error : ''), true); return; }
     if (!r.received) { toast(t('bridge.checkedNone')); return; }
     toast(t('bridge.checkedDone').replace('{done}', String(r.executed)).replace('{dup}', String(r.duplicates)).replace('{rej}', String(r.rejected)));
@@ -2753,6 +2897,20 @@ window.__CMSDB_TEST__ = {
   runBridgeCycle: (opts) => runBridgeCycle(opts),
   refreshBridgeState: (opts) => refreshBridgeStateFile(opts),
   getBridgeState: () => bridgeState,
+  /* v2.4.1 — bridge F1/F2/F5/F6 smoke হুক (শুধু টেস্ট; প্রোডাকশন
+     কোড কখনো ডাকে না): re-auth stub বসানো, "Mumax-কে দেখাও" ট্যাপ
+     চালানো, প্রথম চক্রের টাইমার নিয়ন্ত্রণ ও শেষ re-auth এরর পড়া। */
+  setReauthForTest: (fn) => { testReauthImpl = fn || null; },
+  setForcePhoneForTest: (on) => { testForcePhone = !!on; },
+  ensureDriveToken: (opts) => ensureDriveToken(opts),
+  getLastReauthError: () => driveState.lastReauthError || null,
+  showMumaxNow: () => showMumaxNow(),
+  bridgeStatusText: () => bridgeStatusText(),
+  bridgeDescText: () => bridgeDescText(),
+  scheduleFirstBridgeCycle: (ms) => scheduleFirstBridgeCycle(ms),
+  cancelFirstBridgeCycle: () => { if (firstBridgeCycleTimer) { clearTimeout(firstBridgeCycleTimer); firstBridgeCycleTimer = null; } },
+  setFirstBridgeDelayForTest: (ms) => { testFirstBridgeDelayMs = (ms == null ? null : Number(ms)); },
+  getFirstBridgeState: () => ({ done: firstBridgeCycleDone, pending: !!firstBridgeCycleTimer }),
   getBridgeLastCommand: () => (db && db.settings ? db.settings.bridgeLastCommand || null : null),
   getBridgeExecutedIds: () => bridgeExecutedIds(),
   checkUpdate: () => checkUpdate(),
@@ -2860,6 +3018,7 @@ window.addEventListener('offline', () => updateSyncPill());
   render();
   scheduleDailyReport(); /* v2.3.0 Phase 2 (H1): নির্ধারিত সময়ে দৈনিক ব্যালেন্স রিপোর্ট — শুধু অ্যাপ খোলা থাকলে */
   scheduleIntervalCheck(); /* v2.3.1 (H1): প্রতি ইন্টারভালে লোকাল ব্যালেন্স চেক + $৫ সতর্কতা — শুধু অ্যাপ খোলা থাকলে */
+  scheduleFirstBridgeCycle(); /* v2.4.1 (F6): বুটের ~৬০ সেকেন্ড পর প্রথম bridge চক্র (টোকেন থাকলে) — ২ ঘণ্টার প্রথম টিকের অপেক্ষায় নয় */
   // "Follow system" থিম: সিস্টেমের থিম বদলালে অ্যাপও বদলাবে (শুধু
   // theme==='system' হলে; v2.2.0 Phase B)।
   try {

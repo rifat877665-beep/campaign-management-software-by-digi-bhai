@@ -47,7 +47,7 @@ const Bridge = require('./src/bridge-commands.js'); /* v2.4.0 â€” Drive bridge-à
 
 const APP_NAME = 'Campaign Management Software by Digi Bhai';
 const SERVER_NAME = 'cm-software-mcp';
-const SERVER_VERSION = '2.4.0';
+const SERVER_VERSION = '2.4.1';
 const PROTOCOL_VERSION = '2024-11-05';
 const SECRET_KEY_RE = /apiKey|api_key|authToken|idToken|refreshToken|accessToken|password|passwd|secret|privateKey|firebase|firestore|metaSecret/i;
 const WRITE_TIMEOUT_MS = 10000;
