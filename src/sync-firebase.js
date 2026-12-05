@@ -107,7 +107,7 @@
     }
     // বাতিল — অ্যাকাউন্ট পিকার বন্ধ করা (12501)।
     if (code === 'auth/popup-closed-by-user' || /cancel/i.test(msg)) {
-      return { key: 'auth.errPopupClosed', nativeCode: nativeCode, hintKey: 'auth.nativeHint12501' };
+      return { key: 'auth.errPopupClosed', nativeCode: nativeCode || (code === '12501' ? '12501' : ''), hintKey: 'auth.nativeHint12501' };
     }
     // ApiException — code ফিল্ডে সংখ্যা ("10")।
     const num = nativeCode || (/^\d+$/.test(code) ? code : '');
@@ -517,6 +517,8 @@
   function hasGoogleAccessToken() { return !!_googleAccessToken; }
   function isDriveTokenMissing() { return _driveTokenMissing; }
   function clearGoogleAccessToken() { _googleAccessToken = null; _driveTokenMissing = false; }
+  const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+  const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
   // টেস্ট-হুক: মক SDK-তে credentialFromResult না থাকলে টোকেন সরাসরি
   // বসানো যায় — প্রোডাকশন কোড কখনো ডাকে না।
   function _setGoogleAccessTokenForTest(token) { _googleAccessToken = token || null; }

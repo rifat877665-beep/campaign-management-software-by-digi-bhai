@@ -1,11 +1,13 @@
 'use strict';
 /* Campaign Management Software by Digi Bhai — native Google login + re-login
-   tests (v2.3.3, A + B). No real network, no real Google account, no real
-   Firebase user: a mocked Firebase SDK + a stubbed native GoogleAuth plugin.
-   The real Web Client ID is in the repo (set 5 Dec 2026 from Google Cloud
-   Console, project digi-bhai-campaign); the full native path is still tested
-   with the _setGoogleWebClientIdForTest hook and a fake ID, and the
-   placeholder guard is tested by explicitly setting '__WEB_CLIENT_ID__'. */
+   tests (v2.3.3, A + B; v2.3.4: real-error surfacing, idToken-only sign-in,
+   deferred Drive token with consent UI). No real network, no real Google
+   account, no real Firebase user: a mocked Firebase SDK + a stubbed native
+   GoogleAuth plugin. The real Web Client ID is in the repo (set 5 Dec 2026
+   from Google Cloud Console, project digi-bhai-campaign); the full native
+   path is still tested with the _setGoogleWebClientIdForTest hook and a fake
+   ID, and the placeholder guard is tested by explicitly setting
+   '__WEB_CLIENT_ID__'. */
 const assert = require('assert');
 
 const REAL_CLIENT_ID = '740436569688-s7mn0tsttepkgscl457idva7l2kpau0a.apps.googleusercontent.com';
@@ -67,16 +69,19 @@ function makeMockFirebase() {
 }
 
 function makePluginStub() {
-  const calls = { initialize: [], signIn: 0 };
+  const calls = { initialize: [], signIn: 0, requestDriveToken: 0 };
   let signInImpl = async () => ({
     id: 'google-id-1', email: 'g@example.com', name: 'Test User',
     authentication: { idToken: 'id-token-1', accessToken: 'acc-1', refreshToken: '' }
   });
+  let requestDriveTokenImpl = async () => ({ accessToken: 'drive-acc-1', expires: 9999999999, expiresIn: 3600 });
   return {
     calls,
     initialize: async (opts) => { calls.initialize.push(opts); },
     signIn: async () => { calls.signIn++; return signInImpl(); },
-    setSignInImpl(fn) { signInImpl = fn; }
+    requestDriveToken: async () => { calls.requestDriveToken++; return requestDriveTokenImpl(); },
+    setSignInImpl(fn) { signInImpl = fn; },
+    setRequestDriveTokenImpl(fn) { requestDriveTokenImpl = fn; }
   };
 }
 
@@ -101,22 +106,22 @@ function fakeStorage() {
   assert.ok(F0.GOOGLE_SCOPES.includes('https://www.googleapis.com/auth/drive.appdata'));
   assert.ok(F0.GOOGLE_SCOPES.includes('https://www.googleapis.com/auth/drive.file'));
 
-  // (2) Re-login decision matrix (B).
+  // (2) Re-login decision matrix (B) — current versionCode is 15 (v2.3.4).
   const F = F0;
-  assert.strictEqual(F.shouldForceRelogin({ storedCode: '14', currentCode: 14, hasSession: true, platform: 'capacitor' }), false, 'same code: no relogin');
-  assert.strictEqual(F.shouldForceRelogin({ storedCode: '13', currentCode: 14, hasSession: true, platform: 'capacitor' }), true, 'old code: relogin');
-  assert.strictEqual(F.shouldForceRelogin({ storedCode: null, currentCode: 14, hasSession: true, platform: 'capacitor' }), true, 'no marker + session (v2.3.2 updater): relogin once');
-  assert.strictEqual(F.shouldForceRelogin({ storedCode: null, currentCode: 14, hasSession: false, platform: 'capacitor' }), false, 'no marker + no session (fresh install): just store marker');
-  assert.strictEqual(F.shouldForceRelogin({ storedCode: '', currentCode: 14, hasSession: true, platform: 'capacitor' }), true, 'empty marker counts as missing');
-  assert.strictEqual(F.shouldForceRelogin({ storedCode: '13', currentCode: 14, hasSession: true, platform: 'electron' }), false, 'PC never force-relgoins');
-  assert.strictEqual(F.shouldForceRelogin({ storedCode: '13', currentCode: 14, hasSession: true, platform: 'web' }), false, 'web never force-relogins');
-  assert.strictEqual(F.shouldForceRelogin({ storedCode: '13', currentCode: null, hasSession: true, platform: 'capacitor' }), false, 'unknown current code: no relogin');
+  assert.strictEqual(F.shouldForceRelogin({ storedCode: '15', currentCode: 15, hasSession: true, platform: 'capacitor' }), false, 'same code: no relogin');
+  assert.strictEqual(F.shouldForceRelogin({ storedCode: '14', currentCode: 15, hasSession: true, platform: 'capacitor' }), true, 'old code: relogin');
+  assert.strictEqual(F.shouldForceRelogin({ storedCode: null, currentCode: 15, hasSession: true, platform: 'capacitor' }), true, 'no marker + session (v2.3.2 updater): relogin once');
+  assert.strictEqual(F.shouldForceRelogin({ storedCode: null, currentCode: 15, hasSession: false, platform: 'capacitor' }), false, 'no marker + no session (fresh install): just store marker');
+  assert.strictEqual(F.shouldForceRelogin({ storedCode: '', currentCode: 15, hasSession: true, platform: 'capacitor' }), true, 'empty marker counts as missing');
+  assert.strictEqual(F.shouldForceRelogin({ storedCode: '14', currentCode: 15, hasSession: true, platform: 'electron' }), false, 'PC never force-relgoins');
+  assert.strictEqual(F.shouldForceRelogin({ storedCode: '14', currentCode: 15, hasSession: true, platform: 'web' }), false, 'web never force-relogins');
+  assert.strictEqual(F.shouldForceRelogin({ storedCode: '14', currentCode: null, hasSession: true, platform: 'capacitor' }), false, 'unknown current code: no relogin');
 
   // (3) Version-code marker round-trip.
   const st = fakeStorage();
   assert.strictEqual(F.readLastVersionCode(st), null);
-  F.writeLastVersionCode(14, st);
-  assert.strictEqual(F.readLastVersionCode(st), '14');
+  F.writeLastVersionCode(15, st);
+  assert.strictEqual(F.readLastVersionCode(st), '15');
   assert.strictEqual(F.LAST_VERSION_CODE_KEY, 'cmsdb_last_version_code');
 
   // (4) Native login success path (fake client ID via test hook).
@@ -197,5 +202,123 @@ function fakeStorage() {
   await assert.rejects(FN7.loginWithGoogle(mock7.modules, { method: 'native' }),
     (e) => e.code === 'auth/account-exists-with-different-credential' && e.credential === pendingCred);
 
-  console.log('native-google-auth tests passed (11 groups: real client ID, relogin matrix, marker, native login/link/routing, token fallback, unavailable, cancel, account-exists)');
+  // (12) v2.3.4 — describeNativeGoogleError: the real code survives.
+  // Shape verified against the Capacitor bridge (native-bridge.js
+  // fromNative + PluginCall.java reject): Java call.reject(message, code)
+  // arrives in JS as an Error with .message = message, .code = code.
+  const D = F0.describeNativeGoogleError;
+  assert.deepStrictEqual(D({ message: 'Something went wrong', code: '10' }),
+    { key: 'auth.errNativeSigninFailed', nativeCode: '10', hintKey: 'auth.nativeHint10' });
+  assert.deepStrictEqual(D({ message: 'Something went wrong', code: '7' }),
+    { key: 'auth.errNativeSigninFailed', nativeCode: '7', hintKey: 'auth.nativeHint7' });
+  assert.deepStrictEqual(D({ message: 'Something went wrong', code: '8' }),
+    { key: 'auth.errNativeSigninFailed', nativeCode: '8', hintKey: 'auth.nativeHint8' });
+  assert.deepStrictEqual(D({ message: 'Something went wrong', code: '12500' }),
+    { key: 'auth.errNativeSigninFailed', nativeCode: '12500', hintKey: 'auth.nativeHint12500' });
+  // Token failure carries NO code (Java reject(msg, Exception)) — the
+  // message itself is the marker, and it must surface distinctly.
+  assert.deepStrictEqual(D({ message: 'Something went wrong while retrieving access token' }),
+    { key: 'auth.errNativeTokenFailed', nativeCode: '', hintKey: 'auth.nativeHintToken' });
+  assert.deepStrictEqual(D({ message: 'Something went wrong while retrieving access token', code: 'drive-consent-required' }),
+    { key: 'auth.errNativeTokenFailed', nativeCode: '', hintKey: 'auth.nativeHintToken' });
+  assert.deepStrictEqual(D('Something went wrong while retrieving access token'),
+    { key: 'auth.errNativeTokenFailed', nativeCode: '', hintKey: 'auth.nativeHintToken' });
+  // Cancel keeps the popup-closed key, with the 12501 code attached.
+  assert.deepStrictEqual(D({ message: 'The user canceled the sign-in flow.', code: '12501' }),
+    { key: 'auth.errPopupClosed', nativeCode: '12501', hintKey: 'auth.nativeHint12501' });
+  // Firebase errors are NOT native errors — describe returns null so
+  // app.js keeps the old authErrorKey path for them.
+  assert.strictEqual(D({ message: 'bad', code: 'auth/invalid-credential' }), null);
+  assert.strictEqual(D({ message: 'bad', code: 'auth/network-request-failed' }), null);
+  assert.strictEqual(D(null), null);
+  assert.strictEqual(D('plain string'), null);
+  // authErrorKey maps the new normalized codes.
+  assert.strictEqual(F0.authErrorKey('auth/native-signin-failed'), 'auth.errNativeSigninFailed');
+  assert.strictEqual(F0.authErrorKey('auth/native-token-failed'), 'auth.errNativeTokenFailed');
+  assert.strictEqual(F0.authErrorKey('auth/native-no-token'), 'auth.errNativeSigninFailed');
+
+  // (13) v2.3.4 — a code-10 ApiException rejection keeps its code all the
+  // way out of loginWithGoogleNative (this is the live v2.3.3 failure: the
+  // user only ever saw the generic message).
+  const plugin10 = makePluginStub();
+  plugin10.setSignInImpl(async () => { const e = new Error('Something went wrong'); e.code = '10'; throw e; });
+  const FN10 = freshFirebase(plugin10);
+  FN10._setGoogleWebClientIdForTest(TEST_CLIENT_ID);
+  await assert.rejects(FN10.loginWithGoogle(makeMockFirebase().modules, { method: 'native' }),
+    (e) => e.code === 'auth/native-signin-failed' && e.nativeCode === '10' &&
+      FN10.describeNativeGoogleError(e).hintKey === 'auth.nativeHint10');
+
+  // (14) v2.3.4 — Drive token missing at sign-in NO LONGER blocks login:
+  // the stub resolves idToken-only with driveTokenMissing=true (what the
+  // patched Java now does). Login succeeds; the missing token is flagged.
+  const pluginNoToken = makePluginStub();
+  pluginNoToken.setSignInImpl(async () => ({
+    id: 'google-id-1', email: 'g@example.com', name: 'Test User',
+    authentication: { idToken: 'id-token-1', accessToken: '', driveTokenMissing: true }
+  }));
+  const mockNoToken = makeMockFirebase();
+  mockNoToken.setCredentialFromResult(false); // no token from Firebase either
+  const FNNoToken = freshFirebase(pluginNoToken);
+  FNNoToken._setGoogleWebClientIdForTest(TEST_CLIENT_ID);
+  const uNoToken = await FNNoToken.loginWithGoogle(mockNoToken.modules, { method: 'native' });
+  assert.deepStrictEqual(uNoToken, { uid: 'uid-google', email: 'g@example.com' });
+  assert.strictEqual(mockNoToken.calls.signInWithCredential[0].idToken, 'id-token-1');
+  assert.strictEqual(FNNoToken.getGoogleAccessToken(), null, 'no Drive token in memory');
+  assert.strictEqual(FNNoToken.isDriveTokenMissing(), true, 'missing Drive token is flagged, not hidden');
+
+  // (15) v2.3.4 — requestDriveToken() fetches the deferred token afterwards.
+  const FNReq = freshFirebase(plugin);
+  FNReq._setGoogleWebClientIdForTest(TEST_CLIENT_ID);
+  assert.strictEqual(FNReq.isDriveTokenMissing(), false, 'fresh instance: nothing missing');
+  const tok = await FNReq.requestDriveToken();
+  assert.strictEqual(tok, 'drive-acc-1');
+  assert.strictEqual(FNReq.getGoogleAccessToken(), 'drive-acc-1');
+  assert.strictEqual(FNReq.hasGoogleAccessToken(), true);
+  assert.strictEqual(FNReq.isDriveTokenMissing(), false);
+  assert.strictEqual(plugin.calls.requestDriveToken, 1);
+  // No plugin -> native-unavailable; plugin without the method (old build)
+  // -> native-token-failed, never a crash.
+  const FNReq2 = freshFirebase(null);
+  FNReq2._setGoogleWebClientIdForTest(TEST_CLIENT_ID);
+  await assert.rejects(FNReq2.requestDriveToken(), (e) => e.code === 'auth/native-unavailable');
+  const pluginOld = makePluginStub();
+  delete pluginOld.requestDriveToken;
+  const FNReq3 = freshFirebase(pluginOld);
+  FNReq3._setGoogleWebClientIdForTest(TEST_CLIENT_ID);
+  await assert.rejects(FNReq3.requestDriveToken(), (e) => e.code === 'auth/native-token-failed');
+  // A consent-required rejection from requestDriveToken normalizes to the
+  // token-failed code so the UI can show the Drive hint.
+  const pluginConsent = makePluginStub();
+  pluginConsent.setRequestDriveTokenImpl(async () => { const e = new Error('Something went wrong while retrieving access token'); e.code = 'drive-consent-required'; throw e; });
+  const FNReq4 = freshFirebase(pluginConsent);
+  FNReq4._setGoogleWebClientIdForTest(TEST_CLIENT_ID);
+  await assert.rejects(FNReq4.requestDriveToken(), (e) => e.code === 'auth/native-token-failed' &&
+    FNReq4.describeNativeGoogleError(e).key === 'auth.errNativeTokenFailed');
+
+  // (16) v2.3.4 — link path with a missing Drive token also succeeds and flags it.
+  const mockLink = makeMockFirebase();
+  mockLink.auth.currentUser = { uid: 'uid-google', email: 'g@example.com' }; // link needs a logged-in user
+  mockLink.setCredentialFromResult(false);
+  const FNLink = freshFirebase(pluginNoToken);
+  FNLink._setGoogleWebClientIdForTest(TEST_CLIENT_ID);
+  const linkedNoToken = await FNLink.linkWithGoogle(mockLink.modules, { method: 'native' });
+  assert.strictEqual(linkedNoToken.uid, 'uid-google');
+  assert.strictEqual(FNLink.isDriveTokenMissing(), true);
+
+  // (17) v2.3.4 — i18n EN+BN parity for every new string (the i18n suite
+  // checks key-set equality, but the content matters here: the code and
+  // the hint must actually be present in both languages).
+  const I18n = require('../src/i18n.js');
+  for (const k of ['auth.errNativeSigninFailed', 'auth.errNativeTokenFailed',
+    'auth.nativeHint10', 'auth.nativeHint7', 'auth.nativeHint8',
+    'auth.nativeHint12500', 'auth.nativeHint12501', 'auth.nativeHintToken']) {
+    assert.ok(I18n.STRINGS.en[k] && I18n.STRINGS.en[k].length > 0, 'missing en: ' + k);
+    assert.ok(I18n.STRINGS.bn[k] && I18n.STRINGS.bn[k].length > 0, 'missing bn: ' + k);
+  }
+  assert.ok(!I18n.STRINGS.en['auth.googleTestUserHint'].includes('Testing mode'), 'hint must not claim Testing mode (en)');
+  assert.ok(!I18n.STRINGS.bn['auth.googleTestUserHint'].includes('Testing'), 'hint must not claim Testing mode (bn)');
+  assert.ok(I18n.STRINGS.en['auth.googleTestUserHint'].includes('Production'), 'hint must say Production (en)');
+  assert.ok(I18n.STRINGS.bn['auth.googleTestUserHint'].includes('Production'), 'hint must say Production (bn)');
+
+  console.log('native-google-auth tests passed (17 groups: real client ID, relogin matrix, marker, native login/link/routing, token fallback, unavailable, cancel, account-exists, native error surfacing, idToken-only login, deferred Drive token, i18n parity)');
 })().catch(e => { console.error(e); process.exit(1); });
