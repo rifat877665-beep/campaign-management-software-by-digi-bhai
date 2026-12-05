@@ -213,6 +213,22 @@ tbody tr:hover td.act{background:var(--card)}
 .hint{font-size:12.5px;color:var(--muted);margin-top:4px}
 .sect{margin:18px 0 8px;font-weight:700}
 
+/* ---------- v2.2.0 Phase C: login gate (full-screen, navy/blue/violet) ---------- */
+#gate{display:none}
+body.gated #gate{display:flex;position:fixed;inset:0;z-index:80;align-items:center;justify-content:center;padding:20px;overflow:auto;background:linear-gradient(160deg,#0B1F4E 0%,#0052cc 55%,#7A00FF 100%)}
+body.gated .app{display:none}
+.gate-card{background:var(--card);color:var(--ink);border-radius:20px;padding:28px 26px;width:min(420px,100%);box-shadow:var(--shadow-lg);text-align:center}
+.gate-logo{width:72px;height:72px;border-radius:18px;background:#fff;object-fit:contain;padding:6px;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.gate-card h1{margin:12px 0 4px;font-size:22px}
+.gate-card .form{text-align:left;margin-top:16px}
+.gate-or{display:flex;align-items:center;gap:10px;color:var(--muted);margin:18px 0 0;font-size:13px}
+.gate-or::before,.gate-or::after{content:"";flex:1;height:1px;background:var(--line)}
+.gate-google{width:100%;min-height:48px;margin-top:12px;background:#fff;color:#1f2937;border:1px solid var(--line);font-weight:700}
+.gate-google:hover{border-color:#4285F4;color:#1a73e8}
+.gate-card .btn{min-height:48px}
+.gate-card .linklike{padding:6px 0}
+.dev-badge{font-size:11.5px}
+
 /* ---------- v2.2.0 Phase B: phone cards / page actions (desktop: hidden) ---------- */
 .page-actions{display:none}
 .phone-cards{display:none}
@@ -368,6 +384,7 @@ tbody tr:hover td.act{background:var(--card)}
   .print-btn{display:none}
   /* Settings: single column, small logo, no raw path */
   .set-stack{display:flex;flex-direction:column;gap:12px}
+  .gate-card{padding:22px 18px}
   .about-logo img{max-width:64px}
   .data-path-line{display:none}
   .chip{min-height:36px;padding:6px 14px}

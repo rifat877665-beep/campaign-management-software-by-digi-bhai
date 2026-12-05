@@ -4,6 +4,52 @@
 
 ---
 
+## v2.2.0 Phase C — লগইন গেট + Google লগইন + ডিভাইস তালিকা (5 Dec 2026, Phase B-এর পর)
+
+**আগের সংস্করণ:** v2.2.0 Phase B। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **নাম:** CM Software (আগের মতোই)। **এই ফেজে কোনো নতুন বাইনারি (APK/EXE) বানানো হয়নি** — শুধু কোড + যাচাই।
+
+### লগইন গেট — লগইন ছাড়া আর মূল ইন্টারফেস নয়
+
+- অ্যাপ খুললেই প্রথমে পূর্ণ-পর্দার গেট আসে (লোগো, অ্যাপের নাম, ইমেইল+পাসওয়ার্ড + Google বোতাম, রেজিস্টার/লগইন/পাসওয়ার্ড-ভুলে-গেছেন)। রেজিস্টার বা লগইন হলেই মূল ইন্টারফেস খোলে — PC ও ফোন, দুটোতেই। গেটের ফর্মটাই Settings-এর লগইন ফর্ম (একই হ্যান্ডলার)।
+- **অফলাইনে:** Firebase Auth-এর স্থায়ী সেশন ফিরে এলে গেট ছাড়াই খোলে; SDK/নেট না থাকলেও আগে সফল লগইনের লোকাল ফ্ল্যাগ (`cmsdb_auth_uid` + ইমেইল, সফল লগইনে বসে, লগআউটে মুছে) থাকলে অ্যাপ খোলে — অর্থাৎ আগে লগইন করা ডিভাইস অফলাইনেও পুরোপুরি চলে। ফ্ল্যাগও নেই, SDK-ও লোড হয়নি — এমন হলে গেটের সঙ্গে পরিষ্কার অফলাইন নোটিশ দেখায়। নিয়মটি `src/sync-firebase.js`-এর `decideGate`-এ শুদ্ধ ফাংশন হিসেবে আছে ও ইউনিট-টেস্ট করা (লাইভ ব্যবহারকারী → খোলে; ফ্ল্যাগ → খোলে; দুটোই নেই → গেট; SDK ব্যর্থ → গেট+অফলাইন নোটিশ)।
+- Firebase কনফিগ না থাকলে (dev বিল্ড) গেট প্রযোজ্য নয় — নইলে কনফিগ ছাড়া বিল্ডে লগইন অসম্ভব বলে অ্যাপ চিরকাল আটকে যেত। ইনস্টল করা অ্যাপে কনফিগ শেয়ার করা প্রজেক্টসহ আসে, তাই সেখানে গেট প্রযোজ্য।
+
+### Google লগইন (ইমেইল+পাসওয়ার্ডের পাশে, বদলে নয়)
+
+- PC (Electron): `signInWithPopup`; ফোন (Capacitor/Android): `signInWithRedirect` — WebView-এ পপ-আপ চলে না বলে Google-এ গিয়ে অ্যাপে ফেরা হয়, ফেরার পর `getRedirectResult` লগইন ধরে। একই ইমেইল হলে একই Firebase ব্যবহারকারী (uid একই থাকে) — সিঙ্কে কিছু বদলায় না।
+- একই ইমেইলে আগে email/password অ্যাকাউন্ট থাকলে নতুন অ্যাকাউন্ট বানানো হয় না — বাংলায় জানানো হয় প্রথমে ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করতে (`auth/account-exists-with-different-credential`)।
+- **⚠️ ব্যবহারকারীকে Firebase Console-এ ১ মিনিটের কাজ করতে হবে (VM থেকে করা যায় না):** Firebase Console → `digi-bhai-campaign` প্রজেক্ট → Build > Authentication → Sign-in method → **Google → Enable** → support email দিয়ে Save। চালু না থাকলে অ্যাপ ভাঙে না — Google বোতাম চাপলে বাংলায় জানায় Google লগইন এখনো চালু হয়নি (`auth/operation-not-supported`), ইমেইল+পাসওয়ার্ড তখনো চলবে। ধাপটি SYNC-SETUP.md-এর ধাপ ৪খ-তে ও INSTALL-BINARIES.md-এ লেখা আছে।
+- **লাইভ যাচাই হয়নি:** Android-এ Google সাইন-ইন headless যাচাই করা যায় না — দুই পথই (popup/redirect) কোড করা হয়েছে ও মক দিয়ে ইউনিট-টেস্ট করা, কিন্তু আসল ফোনে Google বোতাম চেপে দেখা ব্যবহারকারীকে করতে হবে।
+
+### ডিভাইস তালিকা (Settings → সিঙ্ক বাক্স)
+
+- প্রতিটি ডিভাইস লগইনে ও প্রতিটি সফল সিঙ্কে (৫ মিনিটে সর্বোচ্চ ১ বার — throttle) `{deviceId, deviceName, platform, lastSeen}` লেখে `users/{uid}/meta/devices/{deviceId}`-এ। Settings-এ সব ডিভাইসের তালিকা দেখায় — নাম, প্ল্যাটফর্ম, শেষ দেখা (আপেক্ষিক সময়), "এই ডিভাইস" চিহ্ন।
+- **Firestore Rules-এ কোনো বদল লাগে না — যাচাই করা হয়েছে:** নিয়মটি `match /users/{userId}/{document=**}` (SYNC-SETUP.md ধাপ ৩), `{document=**}` পুনরাবৃত্ত wildcard বলে `meta/devices/…` সহ `users/{uid}/`-এর নিচের যেকোনো গভীরতার পথই ওই নিয়মের আওতায় পড়ে। ইউনিট-টেস্টে SYNC-SETUP.md-তে নিয়মটি থাকা যাচাই করা হয়।
+- অন্য ডিভাইসের পাশে **সরান** চাপলে (নিশ্চিতকরণসহ) সেই ডিভাইসের Firestore রেকর্ড মোছা হয়। সরানো ডিভাইস নিজে থেকে ধরে — লঞ্চে (নিজের রেকর্ড লেখার পরে) ও প্রতিটি সফল সিঙ্কের পরে নিজের রেকর্ড পড়া হয়; রেকর্ড না থাকলে + আগে রেজিস্টার করা থাকলে লোকাল সাইন-আউট হয়ে গেটে ফেরে (আবার আইডি/পাসওয়ার্ড দিয়ে লগইন করতে হবে)। **Remove = শুধু সাইন-আউট — ওই ডিভাইসের লোকাল ডাটা মোছা হয় না।** পড়তে ব্যর্থ হলে (অফলাইন/এরর) কখনো সাইন-আউট নয় — শুধু নিশ্চিত "নেই" হলেই। গার্ড: রেকর্ড অন্তত একবার লেখার আগেই (লগইনের ঠিক পরে) removed-চেক চলে না। ডিভাইস-সংখ্যার কোনো সীমা নেই। নিজের ডিভাইসে সরানোর বোতাম নেই।
+
+### বদলানো হয়েছে (Changed)
+
+- `src/sync-firebase.js` — `loginWithGoogle` (popup/redirect), `handleGoogleRedirectResult`, `waitForAuthUser` (প্রথম auth ইভেন্টই সিদ্ধান্তমূলক — persistence পুনরুদ্ধার শেষেই প্রথমবার ডাকে), `decideGate`, লোকাল ফ্ল্যাগ helpers (`cmsdb_auth_uid`/`cmsdb_auth_email`), ডিভাইস helpers (`deviceRecord`, `shouldWriteDevice` ৫ মিনিট, `isDeviceRemoved`, `sortDevices`, registered-ফ্ল্যাগ), অ্যাডাপ্টারে `registerDevice`/`listDevices`/`getDevice`/`removeDevice`; Google এরর ম্যাপিং (`operation-not-supported`, `account-exists-with-different-credential`, `popup-blocked`, `popup-closed-by-user`)।
+- `src/app.js` — গেট (`body.gated` + `renderGate`, `openGate`/`showGate`, `authFormValues` গেট/Settings দুই ফর্মেই চলে), `setupFirebaseAuth` (লগইনে ডিভাইস লেখা + removed-চেক; আসল সাইন-আউটেই গেটে ফেরা — প্রথমবারের null-এ নয়), `maybeRegisterDevice`/`checkOwnDeviceRecord`/`forceSignOut`/`refreshDeviceList`, Settings-এ Google বোতাম + আসল ডিভাইস তালিকা, সফল সিঙ্কে ডিভাইস-লেখা + removed-চেক; `window.__CMSDB_TEST__` (শুধু headless smoke টেস্টের হুক — প্রোডাকশন কোড কখনো ডাকে না)।
+- `src/index.html` — `body.gated` + `#gate` খোলস (লোড হওয়ার আগেও মূল ইন্টারফেস দেখা যায় না); `src/styles.css` — গেটের নেভি/নীল/ভায়োলেট ফুল-স্ক্রিন স্টাইল (ফোনেও)।
+- `src/i18n.js` — ২৪টি নতুন key (EN + BN, মোট ৪২৯টি); `set.devicesSoon` মুছে ফেলা হয়েছে (তালিকা এখন আসল)।
+- `test/auth-gate.test.js` (নতুন) + `package.json` test স্ক্রিপ্ট — গেট সিদ্ধান্ত, ফ্ল্যাগ round-trip, throttle, removed-সিদ্ধান্ত, সর্ট, Google popup/redirect/ব্যর্থতা, ডিভাইস অ্যাডাপ্টার, Rules-দাবির নথি-যাচাই।
+- `SYNC-SETUP.md` — গেটের আচরণ, ধাপ ৪খ (Google চালু করা, ১ মিনিট), Rules-এ `meta/devices` নোট, ডিভাইস তালিকা অংশ, ধাপ ৭/৮-এ গেটের উল্লেখ; `README.md`-এ v2.2 লাইন আপডেট (Google লগইন হয়েছে, Drive ব্যাকআপ + আপডেটার এখনো বাকি)।
+
+### যাচাই (Verification)
+
+- `npm test` পাস (core, i18n ৪২৯ key, sync, firebase-auth, auth-gate, proof)।
+- Headless Electron smoke test (xvfb + CDP, scratch `apk220/smoke220c.js`): ডেস্কটপ 1280×800 ও ফোন 390×844 — ০ console error; (a) নতুন প্রোফাইলে গেট দেখায়, মূল ইন্টারফেস লুকানো; (b) লোকাল ফ্ল্যাগ (mock লগইন) থাকলে পূর্ণ ইন্টারফেস খোলে; (c) ভুয়া অ্যাডাপ্টারে Settings-এ ডিভাইস তালিকা রেন্ডার হয় (নাম/প্ল্যাটফর্ম/শেষ দেখা/এই ডিভাইস চিহ্ন); (d) removed-প্রবাহ — রেকর্ড নেই + রেজিস্টার করা ছিল → সাইন-আউট + গেট। স্ক্রিনশটগুলো `apk220/phase-c-shots/`-এ।
+- **লাইভ যাচাই হয়নি:** আসল ফোনে Google সাইন-ইন (popup নয়, redirect পথ), আসল Firebase-এ দুই ডিভাইসের তালিকা ও remove → অন্য ডিভাইসে সাইন-আউট, এবং আসল অ্যাকাউন্টে গেট — ব্যবহারকারীকে করতে হবে। আসল Firebase অ্যাকাউন্ট বানানো বা Firestore-এ লেখা VM থেকে করা হয়নি (নিয়ম অনুযায়ী)।
+
+### বাদ দেওয়া হয়েছে (Deliberately left out)
+
+- MCP, Drive ব্যাকআপ, আপডেটার — পরের ফেজের কাজ (নির্দেশ অনুযায়ী বানানো হয়নি)।
+- নতুন বাইনারি (APK/EXE) বানানো হয়নি — এই ফেজ কোড-মাত্র; বিল্ড পরের ধাপে।
+- GitHub release / push করা হয়নি — কমিট শুধু লোকাল।
+
+---
+
 ## v2.2.0 Phase B — ফোন রিডিজাইন (5 Dec 2026, Phase A-এর পর)
 
 **আগের সংস্করণ:** v2.1.4 + Phase A (UI quick wins)। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **নাম:** CM Software (আগের মতোই)।

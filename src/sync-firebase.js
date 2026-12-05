@@ -7,6 +7,9 @@
    - PRIMARY সিঙ্ক (v2.1.0): Email + Password Auth। ব্যবহারকারী একবার রেজিস্টার করে,
      তারপর PC ও ফোনে একই অ্যাকাউন্টে লগইন করে — ডেটা users/{uid}/-এর নিচে আলাদা থাকে,
      Firestore security rules শুধু নিজের uid-তেই পড়া/লেখা দেয় (SYNC-SETUP.md দেখুন)।
+   - v2.2.0 Phase C: Google লগইনও আছে (loginWithGoogle — Electron-এ popup,
+     Capacitor/Android-এ redirect); লগইন গেটের শুদ্ধ নিয়ম (decideGate) ও
+     ডিভাইস রেকর্ড (users/{uid}/meta/devices/{deviceId}) এখানেই থাকে।
    - লোকাল-ফার্স্ট: অ্যাপের নিজের স্টোরই সবসময় অফলাইন কপি; Firestore শুধু ক্লাউড কপি।
    - পাসওয়ার্ড ভুলে গেলে Firebase নিজেই রিসেট ইমেইল পাঠায় (sendPasswordResetEmail)।
    - কোনো আসল কী এখানে নেই; সেটআপের জন্য SYNC-SETUP.md দেখুন।
@@ -46,8 +49,114 @@
       case 'auth/user-not-found': return 'auth.errUserNotFound';
       case 'auth/too-many-requests': return 'auth.errTooMany';
       case 'auth/network-request-failed': return 'auth.errNetwork';
+      // v2.2.0 Phase C — Google লগইন।
+      case 'auth/operation-not-supported': return 'auth.errGoogleNotEnabled';
+      case 'auth/account-exists-with-different-credential': return 'auth.errAccountExistsDifferent';
+      case 'auth/popup-blocked': return 'auth.errPopupBlocked';
+      case 'auth/popup-closed-by-user':
+      case 'auth/cancelled-popup-request': return 'auth.errPopupClosed';
       default: return 'auth.errUnknown';
     }
+  }
+
+  /* --- লগইন গেট + ডিভাইস: শুদ্ধ সহায়ক ফাংশন (v2.2.0 Phase C) ---
+     এগুলো Firebase লাগে না — ইউনিট-টেস্ট করা যায়।
+     গেটের নিয়ম (app.js-এও মন্তব্যে লেখা আছে):
+     - লাইভ Firebase ব্যবহারকারী থাকলে → অ্যাপ খোলে।
+     - না থাকলে, আগে সফল লগইনের লোকাল ফ্ল্যাগ (localStorage
+       `cmsdb_auth_uid`) থাকলে → অফলাইনেও অ্যাপ খোলে।
+     - দুটোই না থাকলে → গেট দেখায়; Firebase SDK-ই লোড না হলে (নেট নেই)
+       গেটের সঙ্গে অফলাইন নোটিশ দেখায়।
+     - Firebase কনফিগ না থাকলে (dev বিল্ড) গেট প্রযোজ্য নয় — অ্যাপ
+       আগের মতো লোকাল-অ্যাপ হিসেবে চলে (app.js-এ সিদ্ধান্ত)। */
+  const AUTH_FLAG_KEY = 'cmsdb_auth_uid';
+  const AUTH_FLAG_EMAIL_KEY = 'cmsdb_auth_email';
+  const DEVICE_REGISTERED_KEY = 'cmsdb_device_registered';
+  const DEVICE_LAST_WRITE_KEY = 'cmsdb_device_last_write';
+  const DEVICE_WRITE_THROTTLE_MS = 5 * 60 * 1000; // সিঙ্কের সময় লেখা: ৫ মিনিটে সর্বোচ্চ ১ বার
+
+  function defaultStorage() {
+    try { return (typeof localStorage !== 'undefined') ? localStorage : null; } catch (e) { return null; }
+  }
+  function storageGet(storage, key) {
+    try { const st = storage || defaultStorage(); return st ? st.getItem(key) : null; } catch (e) { return null; }
+  }
+  function storageSet(storage, key, value) {
+    try { const st = storage || defaultStorage(); if (st) st.setItem(key, value); } catch (e) { /* ignore */ }
+  }
+  function storageRemove(storage, key) {
+    try { const st = storage || defaultStorage(); if (st) st.removeItem(key); } catch (e) { /* ignore */ }
+  }
+
+  function readLocalAuthFlag(storage) {
+    const uid = storageGet(storage, AUTH_FLAG_KEY);
+    if (!uid) return null;
+    return { uid, email: storageGet(storage, AUTH_FLAG_EMAIL_KEY) || '' };
+  }
+  function writeLocalAuthFlag(user, storage) {
+    if (!user || !user.uid) return;
+    storageSet(storage, AUTH_FLAG_KEY, String(user.uid));
+    storageSet(storage, AUTH_FLAG_EMAIL_KEY, String(user.email || ''));
+  }
+  function clearLocalAuthFlag(storage) {
+    storageRemove(storage, AUTH_FLAG_KEY);
+    storageRemove(storage, AUTH_FLAG_EMAIL_KEY);
+  }
+
+  // এই ডিভাইসের রেকর্ড অন্তত একবার Firestore-এ লেখা হয়েছে কি না —
+  // removed-চেকের গার্ড: লেখার আগেই রেকর্ড না পেয়ে নিজেকে সাইন-আউট
+  // করা যাবে না (লগইনের ঠিক পরেই রেকর্ড তৈরি হয়)।
+  function wasDeviceRegistered(storage) { return storageGet(storage, DEVICE_REGISTERED_KEY) === '1'; }
+  function markDeviceRegistered(storage) { storageSet(storage, DEVICE_REGISTERED_KEY, '1'); }
+  function clearDeviceRegisteredFlag(storage) { storageRemove(storage, DEVICE_REGISTERED_KEY); }
+  function readDeviceLastWrite(storage) {
+    const v = storageGet(storage, DEVICE_LAST_WRITE_KEY);
+    const n = v == null ? NaN : Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  function writeDeviceLastWrite(ms, storage) { storageSet(storage, DEVICE_LAST_WRITE_KEY, String(ms)); }
+
+  function decideGate(opts) {
+    const o = opts || {};
+    if (o.firebaseUser) return 'open';
+    if (o.localFlag) return 'open';
+    if (o.sdkFailed) return 'gate-offline';
+    return 'gate';
+  }
+
+  function deviceRecord(deviceId, deviceName, platform, lastSeen) {
+    return {
+      deviceId: String(deviceId || ''),
+      deviceName: String(deviceName || ''),
+      platform: String(platform || ''),
+      lastSeen: lastSeen || new Date().toISOString()
+    };
+  }
+
+  // সিঙ্কের সময় ডিভাইস-রেকর্ড লেখা: শেষ লেখার ৫ মিনিট না পেরোলে নয়।
+  function shouldWriteDevice(nowMs, lastWriteMs) {
+    if (lastWriteMs == null) return true;
+    return (Number(nowMs) - Number(lastWriteMs)) >= DEVICE_WRITE_THROTTLE_MS;
+  }
+
+  // removed-সিদ্ধান্ত: রেকর্ড নেই + আগে রেজিস্টার করা ছিল → সরানো হয়েছে।
+  // রেকর্ড পড়তে ব্যর্থ হলে (নেট এরর) এই ফাংশন ডাকা হয় না — app.js-এ
+  // read-এর catch-এ false ফেরে, অর্থাৎ এররে কখনো সাইন-আউট নয়।
+  function isDeviceRemoved(opts) {
+    const o = opts || {};
+    return !!o.wasRegistered && !o.recordExists;
+  }
+
+  function sortDevices(devices, ownDeviceId) {
+    return (devices || []).slice().sort((a, b) => {
+      if (a.deviceId === ownDeviceId) return -1;
+      if (b.deviceId === ownDeviceId) return 1;
+      return String(b.lastSeen || '').localeCompare(String(a.lastSeen || ''));
+    });
+  }
+
+  function isCapacitorEnv() {
+    return typeof window !== 'undefined' && !!window.Capacitor;
   }
 
   function createAdapter(modules) {
@@ -161,10 +270,46 @@
       } catch (e) { return () => {}; }
     }
 
-    return { isConfigured, push, pull, pushSettings, subscribe, _init: init };
+    /* --- ডিভাইস তালিকা (v2.2.0 Phase C) ---
+       প্রতিটি ডিভাইস users/{uid}/meta/devices/{deviceId}-এ নিজের রেকর্ড
+       লেখে: { deviceId, deviceName, platform, lastSeen }।
+       Firestore Rules-এ কোনো বদল লাগে না — নিয়মটি
+       match /users/{userId}/{document=**} (SYNC-SETUP.md ধাপ ৩), আর
+       {document=**} পুনরাবৃত্ত (recursive) wildcard বলে meta/devices/…
+       সহ users/{uid}/-এর নিচের যেকোনো গভীরতার পথই ওই নিয়মের আওতায় পড়ে।
+       Remove = শুধু সাইন-আউট: এই রেকর্ড মুছলেই ওই ডিভাইস নিজে থেকে
+       সাইন-আউট হয়ে গেটে ফেরে; ওই ডিভাইসের লোকাল ডাটা মোছা হয় না। */
+    async function registerDevice(device) {
+      await init();
+      const rec = deviceRecord(device.deviceId, device.deviceName, device.platform, device.lastSeen);
+      await fns.setDoc(fns.doc(db, 'users', uid, 'meta', 'devices', String(rec.deviceId)), rec, { merge: true });
+      return rec;
+    }
+
+    async function listDevices() {
+      await init();
+      const snap = await fns.getDocs(fns.collection(db, 'users', uid, 'meta', 'devices'));
+      const out = [];
+      snap.forEach(d => out.push({ deviceId: d.id, ...d.data() }));
+      return out;
+    }
+
+    async function getDevice(deviceId) {
+      await init();
+      const snap = await fns.getDoc(fns.doc(db, 'users', uid, 'meta', 'devices', String(deviceId)));
+      if (!snap.exists()) return null;
+      return { deviceId: String(deviceId), ...snap.data() };
+    }
+
+    async function removeDevice(deviceId) {
+      await init();
+      await fns.deleteDoc(fns.doc(db, 'users', uid, 'meta', 'devices', String(deviceId)));
+    }
+
+    return { isConfigured, push, pull, pushSettings, subscribe, registerDevice, listDevices, getDevice, removeDevice, _init: init };
   }
 
-  /* --- Auth: শুধু Email + Password (Google sign-in নেই) --- */
+  /* --- Auth: Email + Password + Google (v2.2.0 Phase C-তে Google যোগ) --- */
 
   // বর্তমানে লগইন করা ব্যবহারকারী (SDK লোড না হলে null)। authMod ক্যাশ করা হয়।
   let _auth = null, _authMod = null, _authReady = null;
@@ -226,9 +371,87 @@
     return ensureAuth(modules).then(a => _authMod.sendPasswordResetEmail(a, em));
   }
 
+  /* --- Google লগইন (v2.2.0 Phase C) ---
+     - Electron (PC): signInWithPopup — ডেস্কটপ উইন্ডোতে পপ-আপ চলে।
+     - Capacitor/Android (ফোন): signInWithRedirect — WebView-এ পপ-আপ
+       চলে না, তাই Google-এ গিয়ে আবার অ্যাপে ফেরা হয়; ফেরার পর
+       handleGoogleRedirectResult() ব্যবহারকারীকে দেয়। Redirect-এর
+       ক্ষেত্রে এই ফাংশন { pendingRedirect: true } ফেরায় (পেজ তখন
+       Google-এর দিকে যাচ্ছে — ব্যবহারকারী এখানে আসে না)।
+     - একই ইমেইলে আগে email/password অ্যাকাউন্ট থাকলে Firebase
+       auth/account-exists-with-different-credential দেয় — তখন নতুন
+       অ্যাকাউন্ট বানানো হয় না; app.js বাংলায় বলে ইমেইল+পাসওয়ার্ডে
+       লগইন করতে (authErrorKey ম্যাপিং দেখুন)।
+     - Google provider Firebase Console-এ চালু না থাকলে
+       auth/operation-not-supported আসে — app.js বাংলায় জানায়;
+       চালু করা VM থেকে সম্ভব নয়, ব্যবহারকারীকে Console-এ করতে হয়
+       (CHANGELOG.md + SYNC-SETUP.md-এ ১ মিনিটের ধাপ আছে)।
+     - Google দিয়ে লগইন করলেও একই Firebase ব্যবহারকারী হয়, যখন
+       ইমেইল মেলে — তাই সিঙ্কের uid একই থাকে। */
+  function loginWithGoogle(modules, opts) {
+    opts = opts || {};
+    return ensureAuth(modules).then(async a => {
+      const provider = new _authMod.GoogleAuthProvider();
+      const useRedirect = opts.method ? opts.method === 'redirect' : isCapacitorEnv();
+      if (useRedirect) {
+        await _authMod.signInWithRedirect(a, provider);
+        return { pendingRedirect: true };
+      }
+      const cred = await _authMod.signInWithPopup(a, provider);
+      return { uid: cred.user.uid, email: cred.user.email || '' };
+    });
+  }
+
+  // Redirect-লগইনের পর অ্যাপে ফিরে এলে ডাকা হয়; redirect না থাকলে null।
+  // নেটওয়ার্ক/অন্য এররে null ফেরে — কখনো throw করে না।
+  function handleGoogleRedirectResult(modules) {
+    return ensureAuth(modules)
+      .then(a => _authMod.getRedirectResult(a))
+      .then(res => (res && res.user) ? { uid: res.user.uid, email: res.user.email || '' } : null)
+      .catch(() => null);
+  }
+
+  /* --- লগইন গেটের জন্য অপেক্ষা (v2.2.0 Phase C) ---
+     Firebase Auth-এর স্থায়ী সেশন (persistence) ফিরে আসা পর্যন্ত অপেক্ষা
+     করে। onAuthStateChanged-এর প্রথম ইভেন্টই সিদ্ধান্তমূলক — SDK
+     persistence পুনরুদ্ধার শেষ করেই প্রথমবার ডাকে, তাই প্রথম ইভেন্টে
+     user থাকলে তিনি লগইন করা, null হলে এই ডিভাইসে কোনো সেশন নেই।
+     ফেরায় { user, sdkFailed, timedOut }। SDK লোডই না হলে (CDN-এ নেট
+     নেই / কনফিগ নেই) sdkFailed=true। ইভেন্ট কখনো না এলে timeout-এ
+     user=null, timedOut=true — তখন app.js লোকাল ফ্ল্যাগ দেখে সিদ্ধান্ত
+     নেয়। */
+  function waitForAuthUser(modules, timeoutMs) {
+    const timeout = timeoutMs || 8000;
+    return new Promise(resolve => {
+      let done = false, unsub = null;
+      const finish = v => { if (!done) { done = true; resolve(v); } };
+      const timer = setTimeout(() => {
+        try { if (unsub) unsub(); } catch (e) { /* ignore */ }
+        finish({ user: null, sdkFailed: false, timedOut: true });
+      }, timeout);
+      ensureAuth(modules).then(a => {
+        unsub = _authMod.onAuthStateChanged(a, user => {
+          clearTimeout(timer);
+          try { if (unsub) unsub(); } catch (e) { /* ignore */ }
+          finish({ user: user ? { uid: user.uid, email: user.email || '' } : null, sdkFailed: false, timedOut: false });
+        });
+      }).catch(() => {
+        clearTimeout(timer);
+        finish({ user: null, sdkFailed: true, timedOut: false });
+      });
+    });
+  }
+
   return {
     SDK_VERSION, isConfigured, createAdapter,
     validateCredentials, authErrorKey, getCurrentUser, onAuthChanged,
-    register, login, logout, sendPasswordReset
+    register, login, logout, sendPasswordReset,
+    loginWithGoogle, handleGoogleRedirectResult, waitForAuthUser,
+    decideGate, readLocalAuthFlag, writeLocalAuthFlag, clearLocalAuthFlag,
+    wasDeviceRegistered, markDeviceRegistered, clearDeviceRegisteredFlag,
+    readDeviceLastWrite, writeDeviceLastWrite,
+    shouldWriteDevice, deviceRecord, sortDevices, isDeviceRemoved,
+    isCapacitorEnv, DEVICE_WRITE_THROTTLE_MS,
+    AUTH_FLAG_KEY, AUTH_FLAG_EMAIL_KEY, DEVICE_REGISTERED_KEY, DEVICE_LAST_WRITE_KEY
   };
 });

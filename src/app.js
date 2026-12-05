@@ -21,6 +21,14 @@ let marginVisible = false, lastView = 'dashboard';
 let syncAdapter = null, syncing = false, lastSyncError = null;
 let syncKind = null, lastSave = null;
 let authUser = null;
+/* v2.2.0 Phase C — লগইন গেট + ডিভাইস:
+   gateShown: true থাকলে মূল ইন্টারফেস লুকানো (body.gated) আর গেট দেখায়।
+   hadFirebaseUser: Firebase সেশন ছিল কি না — onAuthChanged-এ null এলে
+   শুধু তখনই গেটে ফেরা হয়, যখন আগে Firebase ব্যবহারকারী ছিল; নইলে
+   অফলাইনে লোকাল ফ্ল্যাগে খোলা অ্যাপ ভুল করে গেটে ফিরত।
+   devicePlatform: Store.load()-এর platform ('electron'/'capacitor'/'web')। */
+let gateShown = true, hadFirebaseUser = false, forceSigningOut = false;
+let devicePlatform = 'web', deviceListCache = [];
 const ui = { cust: { q: '', status: '' }, tx: { q: '', status: '', cust: '', from: '', to: '' }, rep: { preset: 'month', from: '', to: '' }, fund: { q: '' } };
 
 /* ---------- ছোট সহায়ক ফাংশন ---------- */
@@ -147,6 +155,12 @@ async function trySync(manual) {
     if (r.ok) {
       if (db.settings) { try { await syncAdapter.pushSettings(db.settings); } catch (e) { /* settings sync best-effort */ } }
       await Store.save(db);
+      /* v2.2.0 Phase C: সফল সিঙ্কে ডিভাইস-রেকর্ড লেখা (৫ মিনিটে ১ বার
+         পর্যন্ত — throttle) + removed-চেক। removed হলে এই ফাংশন গেটে
+         ফেরায়; তখন নিচের render()/toast আর মূল ইন্টারফেস দেখায় না
+         (গেটের আড়ালে থাকে)। */
+      await maybeRegisterDevice(false);
+      await checkOwnDeviceRecord();
       if (manual) toast(t('sync.done'));
       render();
       return true;
@@ -188,27 +202,180 @@ function syncStatusText() {
   }
 }
 
-/* ---------- Firebase Auth (একমাত্র সিঙ্ক): ইমেইল + পাসওয়ার্ড ----------
+/* ---------- Firebase Auth (একমাত্র সিঙ্ক): ইমেইল + পাসওয়ার্ড + Google ----------
    Firebase-ই একমাত্র সিঙ্ক পদ্ধতি (v2.1.2-এ GitHub সিঙ্ক তুলে দেওয়া
-   হয়েছে)। লগইন করা থাকলেই adapter তৈরি হয় — লগইন ছাড়া
-   সিঙ্ক বন্ধ থাকে, কিন্তু ডেটা এই ডিভাইসে ঠিকই চলতে থাকে। */
+   হয়েছে)। লগইন করা থাকলেই adapter তৈরি হয়। v2.2.0 Phase C-তে গেট যোগ
+   হয়েছে: লগইন ছাড়া মূল ইন্টারফেস দেখা যায় না — বিস্তারিত নিচে
+   "লগইন গেট" অংশে। */
 function setupFirebaseAuth() {
   if (!FirebaseSync || !FirebaseSync.isConfigured()) return false;
   syncKind = 'firebase';
   FirebaseSync.onAuthChanged(user => {
-    authUser = user;
     if (user) {
+      hadFirebaseUser = true;
+      authUser = user;
+      FirebaseSync.writeLocalAuthFlag(user);
       syncAdapter = FirebaseSync.createAdapter();
       subscribeToAdapter();
       updateSyncPill();
+      if (gateShown) openGate();
+      /* লগইনে ডিভাইস-রেকর্ড লেখা (force) + তারপর removed-চেক — চেকটি
+         শুধু লেখার পরেই চলে, যাতে লগইনের ঠিক পরেই নিজেকে সাইন-আউট
+         করা না হয় (গার্ড: wasDeviceRegistered ফ্ল্যাগ)। */
+      maybeRegisterDevice(true).then(() => checkOwnDeviceRecord()).catch(() => {});
       scheduleSync();
+    } else if (hadFirebaseUser) {
+      /* আসল সাইন-আউট (লগআউট / অন্য ডিভাইস থেকে remove / সেশন শেষ):
+         গেটে ফেরা হয়। প্রথমবারের null-এ (কখনো লগইনই হয়নি) কিছু করা
+         হয় না — গেট তখন আগেই দেখানো আছে, আর অফলাইনে লোকাল ফ্ল্যাগে
+         খোলা অ্যাপকে null ভুল করে গেটে ফেরানো যাবে না। */
+      hadFirebaseUser = false;
+      authUser = null; syncAdapter = null;
+      FirebaseSync.clearLocalAuthFlag();
+      FirebaseSync.clearDeviceRegisteredFlag();
+      updateSyncPill();
+      showGate();
     } else {
-      syncAdapter = null;
       updateSyncPill();
     }
     if (view === 'settings') render();
   }).catch(() => { /* SDK লোড হয়নি (অফলাইন): সিঙ্ক ছাড়াই চলবে */ });
   return true;
+}
+
+/* ---------- লগইন গেট (v2.2.0 Phase C) ----------
+   নিয়ম (sync-firebase.js-এর decideGate-এও আছে — একই নিয়ম দুই জায়গায়):
+   ১. লাইভ Firebase ব্যবহারকারী থাকলে → অ্যাপ খোলে (গেট নয়)।
+   ২. না থাকলে, আগে সফল লগইনের লোকাল ফ্ল্যাগ (localStorage
+      `cmsdb_auth_uid` + ইমেইল; সফল লগইনে বসে, লগআউটে মুছে) থাকলে →
+      অফলাইনেও অ্যাপ খোলে — Firebase Auth-এর persistence-ও একই কাজ
+      করে, তবে SDK/নেট না থাকলে ফ্ল্যাগই ভরসা।
+   ৩. দুটোই না থাকলে → গেট দেখায়। Firebase SDK-ই লোড না হলে (CDN-এ
+      নেট নেই) গেটের সঙ্গে অফলাইন নোটিশ দেখায়।
+   ৪. Firebase কনফিগ না থাকলে (dev বিল্ড) গেট প্রযোজ্য নয় — অ্যাপ
+      আগের মতো লোকাল-অ্যাপ হিসেবে চলে (init-এ সিদ্ধান্ত)।
+   গেটের ফর্মটাই Settings-এর লগইন ফর্ম — একই auth* অ্যাকশন দুই
+   জায়গাতেই চলে (authFormValues গেট/Settings দেখে ঠিক ইনপুট নেয়)। */
+function authFormValues() {
+  if (gateShown && $('#gateEmail')) {
+    return { email: $('#gateEmail').value.trim(), pass: $('#gatePass').value, line: $('#gateStatus') };
+  }
+  return { email: ($('#authEmail') || { value: '' }).value.trim(), pass: ($('#authPass') || { value: '' }).value, line: $('#authStatus') };
+}
+function openGate() {
+  gateShown = false;
+  document.body.classList.remove('gated');
+  render();
+}
+function showGate(notice) {
+  gateShown = true;
+  document.body.classList.add('gated');
+  renderGate(notice);
+}
+function renderGate(notice) {
+  const g = $('#gate'); if (!g) return;
+  const lang = I18n.getLanguage();
+  g.innerHTML = `<div class="gate-card">
+    <img class="gate-logo" src="assets/logo.png" alt="CM Software logo">
+    <h1>CM Software</h1>
+    <div class="muted" style="font-size:13.5px">${esc(t('app.full'))}</div>
+    <p style="line-height:1.7;margin:12px 0 0">${esc(t('gate.desc'))}</p>
+    ${notice === 'offline' ? `<div class="note" style="margin-top:14px;text-align:left">${esc(t('gate.offlineNotice'))}</div>` : ''}
+    ${notice === 'removed' ? `<div class="note" style="margin-top:14px;text-align:left">${esc(t('auth.removedDevice'))}</div>` : ''}
+    <div class="form" style="margin-top:16px">
+      <label class="full">${esc(t('auth.email'))}<input type="email" id="gateEmail" autocomplete="off"></label>
+      <label class="full">${esc(t('auth.password'))}<input type="password" id="gatePass" autocomplete="off"></label>
+    </div>
+    <div class="row" style="margin-top:14px"><button class="btn pri" style="flex:1" data-act="authLogin">${esc(t('auth.login'))}</button><button class="btn" style="flex:1" data-act="authRegister">${esc(t('auth.register'))}</button></div>
+    <div class="row" style="margin-top:10px;justify-content:center"><button class="linklike" data-act="authForgot">${esc(t('auth.forgot'))}</button></div>
+    <div class="gate-or">${esc(t('auth.or'))}</div>
+    <button class="btn gate-google" data-act="authGoogle"><span style="color:#4285F4;font-weight:800">G</span> ${esc(t('auth.google'))}</button>
+    <p class="hint" style="margin-top:10px">${esc(t('auth.googleSetupHint'))}</p>
+    <div class="hint" id="gateStatus" style="margin-top:8px">${esc(t('auth.notLoggedIn'))}</div>
+    <div class="row" style="margin-top:14px;justify-content:center"><button class="btn sm ${lang === 'en' ? 'pri' : ''}" data-act="gateLang" data-lang="en">English</button><button class="btn sm ${lang === 'bn' ? 'pri' : ''}" data-act="gateLang" data-lang="bn">বাংলা</button></div>
+  </div>`;
+  g.onkeydown = e => { if (e.key === 'Enter') { const b = g.querySelector('[data-act="authLogin"]'); if (b) b.click(); } };
+  const em = $('#gateEmail'); if (em) em.focus();
+}
+
+/* ---------- ডিভাইস (v2.2.0 Phase C) ----------
+   প্রতিটি ডিভাইস users/{uid}/meta/devices/{deviceId}-এ নিজের রেকর্ড লেখে
+   (deviceId: Store-এর স্থায়ী cms_device_id; নাম: Settings-এর ডিভাইসের
+   নাম, না থাকলে প্ল্যাটফর্ম অনুযায়ী PC/Phone/Web)।
+   - লগইনে force-লেখা; সফল সিঙ্কে throttle-সহ লেখা (৫ মিনিটে ১ বার)।
+   - removed-চেক: লঞ্চে (নিজের রেকর্ড লেখার পরে) ও প্রতিটি সফল সিঙ্কের
+     পরে নিজের রেকর্ড পড়া হয়; রেকর্ড না থাকলে + আগে রেজিস্টার করা
+     থাকলে → লোকাল সাইন-আউট + গেট (আবার লগইন করতে হবে)। পড়তে ব্যর্থ
+     হলে (অফলাইন/এরর) কখনো সাইন-আউট নয় — শুধু নিশ্চিত "নেই" হলেই।
+   - Remove = শুধু সাইন-আউট — ওই ডিভাইসের লোকাল ডাটা মোছা হয় না। */
+function ownDeviceId() { return (db && db.syncMeta && db.syncMeta.deviceId) || ''; }
+function deviceDisplayName() {
+  return (db.settings && db.settings.deviceName) || (devicePlatform === 'electron' ? 'PC' : devicePlatform === 'capacitor' ? 'Phone' : 'Web');
+}
+async function maybeRegisterDevice(force) {
+  if (!syncAdapter || !syncAdapter.registerDevice || !authUser || !FirebaseSync) return false;
+  try {
+    const last = FirebaseSync.readDeviceLastWrite();
+    if (!force && !FirebaseSync.shouldWriteDevice(Date.now(), last)) return false;
+    await syncAdapter.registerDevice(FirebaseSync.deviceRecord(ownDeviceId(), deviceDisplayName(), devicePlatform));
+    FirebaseSync.markDeviceRegistered();
+    FirebaseSync.writeDeviceLastWrite(Date.now());
+    return true;
+  } catch (e) { return false; }
+}
+async function registerAndVerifyDevice() {
+  await maybeRegisterDevice(true);
+  await checkOwnDeviceRecord();
+}
+async function checkOwnDeviceRecord() {
+  if (!syncAdapter || !syncAdapter.getDevice || !authUser || !FirebaseSync) return false;
+  if (!FirebaseSync.wasDeviceRegistered()) return false;
+  let rec = null;
+  try { rec = await syncAdapter.getDevice(ownDeviceId()); } catch (e) { return false; }
+  if (rec) return false;
+  if (FirebaseSync.isDeviceRemoved({ recordExists: false, wasRegistered: true })) {
+    await forceSignOut('removed');
+    return true;
+  }
+  return false;
+}
+async function forceSignOut(reason) {
+  if (forceSigningOut) return;
+  forceSigningOut = true;
+  try { if (FirebaseSync) await FirebaseSync.logout(); } catch (e) { /* ignore */ }
+  authUser = null; syncAdapter = null; hadFirebaseUser = false;
+  if (FirebaseSync) { FirebaseSync.clearLocalAuthFlag(); FirebaseSync.clearDeviceRegisteredFlag(); }
+  updateSyncPill();
+  showGate(reason === 'removed' ? 'removed' : null);
+  toast(t(reason === 'removed' ? 'auth.removedDevice' : 'auth.loggedOut'));
+  forceSigningOut = false;
+}
+async function refreshDeviceList() {
+  const box = $('#deviceList'); if (!box) return;
+  if (!syncAdapter || !syncAdapter.listDevices) {
+    box.innerHTML = `<p class="hint">${esc(t('devices.loginNeeded'))}</p>`;
+    return;
+  }
+  box.innerHTML = `<p class="hint">${esc(t('common.loading'))}</p>`;
+  try {
+    const rows = await syncAdapter.listDevices();
+    deviceListCache = FirebaseSync.sortDevices(rows.map(r => ({
+      deviceId: r.deviceId || r.id || '',
+      deviceName: r.deviceName || '',
+      platform: r.platform || '',
+      lastSeen: r.lastSeen || ''
+    })), ownDeviceId());
+    if (!deviceListCache.length) {
+      box.innerHTML = `<p class="hint">${esc(t('devices.empty'))}</p>`;
+      return;
+    }
+    box.innerHTML = `<div class="list">${deviceListCache.map(d => {
+      const isOwn = d.deviceId === ownDeviceId();
+      return `<div class="it"><span><b>${esc(d.deviceName || t('devices.unknown'))}</b>${isOwn ? ` <span class="badge b-Active dev-badge">${esc(t('devices.thisDevice'))}</span>` : ''}<br><small class="muted">${esc(d.platform || '')} · ${esc(t('devices.lastSeen'))}: ${esc(relTime(d.lastSeen))}</small></span>${isOwn ? '' : `<button class="btn sm danger" data-act="removeDevice" data-id="${esc(d.deviceId)}">${esc(t('devices.remove'))}</button>`}</div>`;
+    }).join('')}</div>`;
+  } catch (e) {
+    box.innerHTML = `<p class="hint">${esc(t('devices.loadFailed'))}</p>`;
+  }
 }
 function subscribeToAdapter() {
   if (!syncAdapter || !syncAdapter.subscribe) return;
@@ -833,7 +1000,10 @@ async function viewSettings(v, top) {
       <label>${esc(t('auth.email'))}<input type="email" id="authEmail" value="" autocomplete="off"></label>
       <label>${esc(t('auth.password'))}<input type="password" id="authPass" value="" autocomplete="off"></label>
     </div>
-    <div class="row" style="margin-top:10px"><button class="btn pri sm" data-act="authRegister">${esc(t('auth.register'))}</button><button class="btn sm" data-act="authLogin">${esc(t('auth.login'))}</button><button class="btn sm" data-act="authForgot">${esc(t('auth.forgot'))}</button></div>`}
+    <div class="row" style="margin-top:10px"><button class="btn pri sm" data-act="authRegister">${esc(t('auth.register'))}</button><button class="btn sm" data-act="authLogin">${esc(t('auth.login'))}</button><button class="btn sm" data-act="authForgot">${esc(t('auth.forgot'))}</button></div>
+    <div class="gate-or">${esc(t('auth.or'))}</div>
+    <button class="btn gate-google" data-act="authGoogle"><span style="color:#4285F4;font-weight:800">G</span> ${esc(t('auth.google'))}</button>
+    <p class="hint" style="margin-top:10px">${esc(t('auth.googleSetupHint'))}</p>`}
     <div class="hint" id="authStatus" style="margin-top:8px">${authUser ? esc(t('auth.loggedIn')) : esc(t('auth.notLoggedIn'))}</div>
   </section>
   <section class="card"><h3>${esc(t('set.syncTitle'))}</h3>
@@ -848,7 +1018,9 @@ async function viewSettings(v, top) {
     <p class="hint">${esc(t('sync.repairHint'))}</p>
     <p class="hint">${syncAdapter ? esc(t('sync.cloudOn')) : esc(t('sync.cloudHint'))}</p>
     <div class="sect">${esc(t('set.devicesTitle'))}</div>
-    <p class="hint" style="margin-top:0">${esc(t('set.devicesSoon'))}</p>
+    <div id="deviceList"><p class="hint">${esc(t('common.loading'))}</p></div>
+    <div class="row" style="margin-top:10px"><button class="btn sm" data-act="refreshDevices">${esc(t('devices.refresh'))}</button></div>
+    <p class="hint">${esc(t('devices.hint'))}</p>
     <div class="form" style="margin-top:10px"><label class="full">${esc(t('set.deviceLabel'))}<input id="sDevice" value="${esc(s.deviceName || '')}" placeholder="e.g. My PC / আমার ফোন"></label></div>
     <div class="row" style="margin-top:10px"><span class="sp"></span><button class="btn sm" data-act="saveDeviceName">${esc(t('common.save'))}</button></div>
   </section>
@@ -890,6 +1062,8 @@ async function viewSettings(v, top) {
   } else {
     const el = $('#bl'); if (el) el.innerHTML = '<span class="muted">' + esc(t('sync.cloudOff')) + ' — ' + esc(t('set.backupDesc')) + '</span>';
   }
+  /* v2.2.0 Phase C: ডিভাইস তালিকা লোড (লগইন থাকলে Firestore থেকে)। */
+  refreshDeviceList();
 }
 
 /* ---------- ব্যাকআপ এনভেলপ (.itcb) — ফোন/ওয়েবে main.js ছাড়া ---------- */
@@ -1101,20 +1275,32 @@ const actions = {
     s.templates = { update: $('#tUp').value, due: $('#tDue').value, paused: $('#tPa').value, lowbalance: $('#tLow').value, complete: $('#tCom').value, payment: $('#tPay').value };
     commit(t('set.savedSettings'));
   },
-  saveDeviceName: () => { db.settings.deviceName = $('#sDevice').value.trim(); commit(t('set.savedSettings')); },
+  saveDeviceName: () => { db.settings.deviceName = $('#sDevice').value.trim(); commit(t('set.savedSettings')); maybeRegisterDevice(true); },
+  refreshDevices: () => refreshDeviceList(),
+  removeDevice: async d => {
+    if (!syncAdapter || !syncAdapter.removeDevice) return toast(t('devices.loadFailed'), true);
+    if (!d.id || d.id === ownDeviceId()) return; // নিজের ডিভাইসে Remove বাটনই নেই
+    if (!(await confirmBox(esc(t('devices.removeConfirm')), t('devices.remove')))) return;
+    try {
+      await syncAdapter.removeDevice(d.id);
+      toast(t('devices.removed'));
+      await refreshDeviceList();
+    } catch (e) { toast(t('devices.removeFailed'), true); }
+  },
+  gateLang: async d => { applyLanguage(d.lang); await Store.save(db).catch(() => {}); renderGate(); renderLangSwitch(); },
   setLang: async d => { applyLanguage(d.lang); await Store.save(db); render(); },
   syncNow: () => trySync(true),
   repairSync: async () => { if (await confirmBox(esc(t('sync.repairConfirm')), t('sync.repair'))) await repairSync(); },
   authRegister: async () => {
     if (!FirebaseSync || !FirebaseSync.isConfigured()) return toast(t('auth.notConfigured'), true);
-    const email = $('#authEmail').value.trim(), pass = $('#authPass').value;
-    const line = $('#authStatus');
+    const { email, pass, line } = authFormValues();
     try {
       const u = await FirebaseSync.register(email, pass);
       authUser = u;
+      FirebaseSync.writeLocalAuthFlag(u);
       if (line) line.textContent = t('auth.registered');
       toast(t('auth.registered'));
-      render();
+      if (gateShown) openGate(); else render();
     } catch (e) {
       const key = e.code === 'auth/validation' ? e.message : FirebaseSync.authErrorKey(e.code || '');
       const msg = t(key);
@@ -1124,14 +1310,14 @@ const actions = {
   },
   authLogin: async () => {
     if (!FirebaseSync || !FirebaseSync.isConfigured()) return toast(t('auth.notConfigured'), true);
-    const email = $('#authEmail').value.trim(), pass = $('#authPass').value;
-    const line = $('#authStatus');
+    const { email, pass, line } = authFormValues();
     try {
       const u = await FirebaseSync.login(email, pass);
       authUser = u;
+      FirebaseSync.writeLocalAuthFlag(u);
       if (line) line.textContent = t('auth.loggedIn');
       toast(t('auth.loggedIn'));
-      render();
+      if (gateShown) openGate(); else render();
     } catch (e) {
       const key = e.code === 'auth/validation' ? e.message : FirebaseSync.authErrorKey(e.code || '');
       const msg = t(key);
@@ -1139,17 +1325,37 @@ const actions = {
       toast(msg, true);
     }
   },
+  authGoogle: async () => {
+    if (!FirebaseSync || !FirebaseSync.isConfigured()) return toast(t('auth.notConfigured'), true);
+    const line = gateShown ? $('#gateStatus') : $('#authStatus');
+    try {
+      const u = await FirebaseSync.loginWithGoogle();
+      /* Android redirect: পেজ এখন Google-এর দিকে যাচ্ছে — ফিরে এলে
+         handleGoogleRedirectResult + onAuthChanged লগইন ধরবে। */
+      if (u && u.pendingRedirect) { toast(t('auth.googleRedirecting')); return; }
+      authUser = u;
+      FirebaseSync.writeLocalAuthFlag(u);
+      if (line) line.textContent = t('auth.loggedIn');
+      toast(t('auth.loggedIn'));
+      if (gateShown) openGate(); else render();
+    } catch (e) {
+      const key = FirebaseSync.authErrorKey(e.code || '');
+      const msg = t(key);
+      if (line) line.textContent = msg;
+      toast(msg, true);
+    }
+  },
   authLogout: async () => {
     try { if (FirebaseSync) await FirebaseSync.logout(); } catch (e) { /* ignore */ }
-    authUser = null; syncAdapter = null;
+    authUser = null; syncAdapter = null; hadFirebaseUser = false;
+    if (FirebaseSync) { FirebaseSync.clearLocalAuthFlag(); FirebaseSync.clearDeviceRegisteredFlag(); }
     toast(t('auth.loggedOut'));
     updateSyncPill();
-    render();
+    showGate();
   },
   authForgot: async () => {
     if (!FirebaseSync || !FirebaseSync.isConfigured()) return toast(t('auth.notConfigured'), true);
-    const email = $('#authEmail').value.trim();
-    const line = $('#authStatus');
+    const { email, line } = authFormValues();
     try {
       await FirebaseSync.sendPasswordReset(email);
       if (line) line.textContent = t('auth.resetSent');
@@ -1229,6 +1435,22 @@ $('#langSwitch').addEventListener('click', e => {
   const b = e.target.closest('[data-lang]'); if (!b) return;
   applyLanguage(b.dataset.lang); Store.save(db).catch(() => {}); render();
 });
+/* গেটের বাটনগুলো #view-এর বাইরে থাকে বলে আলাদা delegation লাগে
+   (Settings-এর ফর্ম #view-এর ভেতরে, সেটা আগের listener-এই চলে)। */
+$('#gate').addEventListener('click', e => { const a = e.target.closest('[data-act]'); if (a && actions[a.dataset.act]) actions[a.dataset.act](a.dataset, a); });
+
+/* Smoke-test hook (শুধু headless যাচাইয়ের জন্য): Phase C-র smoke স্ক্রিপ্ট
+   এখান দিয়ে ভুয়া sync adapter বসিয়ে ডিভাইস তালিকা ও removed-ডিভাইস
+   প্রবাহ চালাতে পারে — আসল Firebase অ্যাকাউন্ট ছাড়াই। প্রোডাকশন
+   কোড কখনো এটা ডাকে না। */
+window.__CMSDB_TEST__ = {
+  isGateShown: () => gateShown,
+  getAuthUser: () => authUser,
+  setTestAdapter(a) { syncAdapter = a; },
+  refreshDevices: () => refreshDeviceList(),
+  checkOwnDevice: () => checkOwnDeviceRecord(),
+  openGateForTest: () => openGate()
+};
 window.addEventListener('online', () => { updateSyncPill(); scheduleSync(); });
 window.addEventListener('offline', () => updateSyncPill());
 
@@ -1238,6 +1460,7 @@ window.addEventListener('offline', () => updateSyncPill());
     const r = await Store.load(); meta = r;
     db = C.ensure(r.db);
     Store.ensureSyncMeta(db);
+    devicePlatform = (r && r.platform) || (window.Capacitor ? 'capacitor' : 'web');
     if (!db.settings.language) db.settings.language = 'bn';
     applyLanguage(db.settings.language);
     if (!r.db) await Store.save(db);
@@ -1246,6 +1469,41 @@ window.addEventListener('offline', () => updateSyncPill());
   } catch (e) {
     db = C.ensure(null); Store.ensureSyncMeta(db); applyLanguage('bn');
     toast(t('msg.loadFailed') + e.message, true);
+  }
+  /* লগইন গেট (v2.2.0 Phase C): ইনস্টলের পর লগইন ছাড়া মূল ইন্টারফেস
+     নয় — body.gated আগেই দেওয়া আছে (index.html), এখানে সিদ্ধান্ত
+     নিয়ে খোলা/বন্ধ করা হয়।
+     - Firebase কনফিগ থাকলে: লাইভ ব্যবহারকারী বা লোকাল ফ্ল্যাগ থাকলে
+       খোলে; না থাকলে গেট (SDK লোড না হলে অফলাইন নোটিশসহ)।
+     - কনফিগ না থাকলে (dev বিল্ড): গেট ছাড়াই লোকাল-অ্যাপ হিসেবে চলে —
+       নইলে কনফিগ ছাড়া বিল্ডে লগইন করা অসম্ভব বলে অ্যাপ চিরকাল আটকে
+       যেত (এই বিল্ডে কনফিগ শেয়ার করা প্রজেক্টসহ আসে, তাই ইনস্টল করা
+       অ্যাপে গেট প্রযোজ্য)। */
+  const localFlag = (FirebaseSync && FirebaseSync.readLocalAuthFlag) ? FirebaseSync.readLocalAuthFlag() : null;
+  if (FirebaseSync && FirebaseSync.isConfigured()) {
+    let fbUser = null, sdkFailed = false;
+    try {
+      const ru = await FirebaseSync.handleGoogleRedirectResult();
+      if (ru) fbUser = ru;
+    } catch (e) { /* redirect নেই / SDK লোড হয়নি — নিচে waitForAuthUser দেখবে */ }
+    if (!fbUser) {
+      try {
+        const w = await FirebaseSync.waitForAuthUser(null, 8000);
+        fbUser = w.user; sdkFailed = !!w.sdkFailed;
+      } catch (e) { sdkFailed = true; }
+    }
+    const decision = FirebaseSync.decideGate({ firebaseUser: fbUser, localFlag, sdkFailed });
+    if (decision === 'open') {
+      if (fbUser) { authUser = fbUser; FirebaseSync.writeLocalAuthFlag(fbUser); }
+      else if (localFlag) { authUser = localFlag; }
+      gateShown = false;
+      document.body.classList.remove('gated');
+    } else {
+      showGate(decision === 'gate-offline' ? 'offline' : null);
+    }
+  } else {
+    gateShown = false;
+    document.body.classList.remove('gated');
   }
   // সিঙ্ক অ্যাডাপ্টার: Firebase-ই একমাত্র সিঙ্ক পদ্ধতি।
   try {
