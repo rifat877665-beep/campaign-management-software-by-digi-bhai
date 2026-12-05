@@ -74,7 +74,7 @@ async function unitProtocol() {
   const init = await Mcp.handleRequest('/nonexistent-dir', { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '0' } } });
   assert.strictEqual(init.result.protocolVersion, '2024-11-05');
   assert.strictEqual(init.result.serverInfo.name, 'cm-software-mcp');
-  assert.strictEqual(init.result.serverInfo.version, '2.3.4');
+  assert.strictEqual(init.result.serverInfo.version, '2.4.0');
   assert.ok(init.result.capabilities.tools);
 
   const ping = await Mcp.handleRequest('/nonexistent-dir', { jsonrpc: '2.0', id: 2, method: 'ping' });
@@ -219,7 +219,7 @@ async function unitNewTools() {
     assert.ok(k in appState, 'get_app_state must include ' + k);
   }
   assert.strictEqual(appState.mcp.tools, 8);
-  assert.strictEqual(appState.mcp.serverVersion, '2.3.4');
+  assert.strictEqual(appState.mcp.serverVersion, '2.4.0');
   assert.strictEqual(appState.mcp.enabled, false, 'MCP off by default in seed db');
   assert.strictEqual(appState.customers.length, 2);
   assert.ok(Math.abs(appState.customers[0].remainingUsd - 46.41) < 0.01);

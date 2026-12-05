@@ -11,6 +11,16 @@
      state.json লেখে — এজন্য `drive.file` স্কোপও লাগে (একই সাইন-ইনে
      চাওয়া হয়)। state.json-এ কখনো গোপন কিছু যায় না (whitelist +
      sanitizeBridgeValue + assertNoSecrets — নিচে দেখুন)।
+   TWO-WAY BRIDGE (v2.4.0 — দ্বিমুখী কমান্ড):
+   - একই "CM Software" ফোল্ডারে Mumax cmd-<id>.json ফাইল লেখে,
+     অ্যাপ সিঙ্ক-চক্রে সেটা পড়ে চালায় (শুধু নিরাপদ কমান্ড — খরচ,
+     কাস্টমার, নিরাপদ সেটিংস, state তাজা করা), cmd-<id>.result.json
+     ফাইলে ফল লেখে, তারপর কমান্ড ফাইলটি মুছে ফেলে। কমান্ডের
+     যাচাই/allow-list/execute লজিক src/bridge-commands.js-এ — MCP-র
+     সঙ্গে ভাগ করা, এই ফাইলে শুধু Drive-এর list/download/upload/
+     delete। state.json এখন সিঙ্ক-চক্রে নিজে থেকেও তাজা হয়
+     (ডিফল্ট ON, Settings-এ বন্ধ করা যায়); screen.png আগের মতোই
+     শুধু চাপ দিলে। বিস্তারিত: DRIVE-BRIDGE.md।
    - ব্যাকআপের ভেতরের জিনিস লোকাল `.itcb` ব্যাকআপের মতোই এনভেলপ
      (app.js-এর makeEnvelopeWeb / main.js-এর makeEnvelope — একই ফরম্যাট:
      { app: 'CMS-DB', formatVersion: 1, createdAt, checksum, data }) —
@@ -36,14 +46,14 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const APP_VERSION = '2.3.4';
+  const APP_VERSION = '2.4.0';
   /* v2.3.3 (B): Android versionCode — build.gradle-এর versionCode-এর
-     সঙ্গে মিলিয়ে রাখতে হবে (এখন 15, v2.3.4)। বুটে এই কোডের সঙ্গে
+     সঙ্গে মিলিয়ে রাখতে হবে (এখন 16, v2.4.0)। বুটে এই কোডের সঙ্গে
      localStorage-এর `cmsdb_last_version_code` মার্কার মেলানো হয় —
      না মিললে ফোনে একবার আবার লগইন করতে হয় (sync-firebase.js-এর
      shouldForceRelogin দেখুন)। শুধু ফোনের (Capacitor) পথে ব্যবহৃত হয়;
      PC (Electron) এই কোড দেখে না। */
-  const APP_VERSION_CODE = 15;
+  const APP_VERSION_CODE = 16;
   const GITHUB_REPO = 'rifat877665-beep/campaign-management-software-by-digi-bhai';
   const RELEASES_API_URL = 'https://api.github.com/repos/' + GITHUB_REPO + '/releases/latest';
   const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
@@ -63,6 +73,18 @@
   const BRIDGE_FOLDER_NAME = 'CM Software';
   const BRIDGE_SCREEN_NAME = 'screen.png';
   const BRIDGE_STATE_NAME = 'state.json';
+  /* v2.4.0 — দ্বিমুখী bridge: কমান্ড ফাইল (Mumax লেখে, অ্যাপ পড়ে)।
+     একই দৃশ্যমান "CM Software" ফোল্ডার, একই টোকেন — নতুন auth নয়।
+     - কমান্ড: cmd-<id>.json (body: { id, kind, args, requestedAt, requestedBy })
+     - ফল: cmd-<id>.result.json (body: { id, ok, result|error, executedAt })
+     - চালানোর পর কমান্ড ফাইলটি মুছে ফেলা হয় (deleteFile) — ফল
+       ফাইলটাই রেকর্ড হিসেবে থাকে। ফাইলের নামের id আর body-র id
+       না মিললে কমান্ড চলবে না (app.js যাচাই করে)।
+     - .result.json ফাইল কখনো কমান্ড নয় — listCommandFiles সেগুলো
+       বাদ দেয়। বিস্তারিত: DRIVE-BRIDGE.md (রিপোর মূল ফোল্ডার)। */
+  const BRIDGE_COMMAND_PREFIX = 'cmd-';
+  const BRIDGE_COMMAND_SUFFIX = '.json';
+  const BRIDGE_RESULT_SUFFIX = '.result.json';
   const BRIDGE_FOLDER_MIME = 'application/vnd.google-apps.folder';
   const DRIVE_API_BASE = 'https://www.googleapis.com';
   const DRIVE_UPLOAD_URL = DRIVE_API_BASE + '/upload/drive/v3/files?uploadType=multipart';
@@ -176,15 +198,23 @@
   /* ---------- Drive bridge (D1): দৃশ্যমান ফোল্ডার + ফাইল ---------- */
 
   // সাধারণ Drive-এর তালিকা — appDataFolder নয়, spaces=appDataFolder নয়।
-  function driveVisibleListUrl(apiBase, query) {
+  function driveVisibleListUrl(apiBase, query, pageSize) {
     const base = (apiBase || DRIVE_API_BASE).replace(/\/+$/, '');
     return base + '/drive/v3/files?q=' + encodeURIComponent(query) +
-      '&fields=files(id,name,mimeType,modifiedTime,size)&pageSize=10';
+      '&fields=files(id,name,mimeType,modifiedTime,size)&pageSize=' + (pageSize || 10);
   }
 
   // "CM Software" নামের ফোল্ডার খোঁজার query (দৃশ্যমান Drive)।
   function bridgeFolderQuery(name) {
     return "name = '" + String(name || BRIDGE_FOLDER_NAME).replace(/'/g, "\\'") + "' and mimeType = '" + BRIDGE_FOLDER_MIME + "' and trashed = false";
+  }
+
+  // v2.4.0 — কমান্ড ফাইল খোঁজার query: নামে 'cmd-' আছে এমন ফাইল,
+  // ব্রিজ ফোল্ডারের ভেতরে। Drive-এর q-তে startsWith নেই, তাই
+  // 'contains' দিয়ে আনা হয় — .result.json বাদ দেওয়া আর সঠিক
+  // নাম যাচাই ক্লায়েন্ট-পাশে (listCommandFiles) হয়।
+  function bridgeCommandListQuery(folderId) {
+    return "name contains '" + BRIDGE_COMMAND_PREFIX + "' and '" + String(folderId) + "' in parents and trashed = false";
   }
 
   // ফোল্ডারের ভেতরে নাম দিয়ে ফাইল খোঁজার query।
@@ -467,17 +497,58 @@
       return { ok: true, folderId: folder.id, folderName: BRIDGE_FOLDER_NAME, screen, state };
     }
 
-    return { findBackup, uploadBackup, downloadBackup, findFolder, createFolder, ensureBridgeFolder, findFileInFolder, uploadMediaFile, uploadBridgeFile, showMumax };
+    /* ----- Drive bridge (v2.4.0): দ্বিমুখী কমান্ড ফাইল ----- */
+
+    // ব্রিজ ফোল্ডারের কমান্ড ফাইলগুলোর তালিকা — শুধু cmd-*.json,
+    // .result.json কখনো নয় (সেগুলো ফল, কমান্ড নয়)। পুরনো আগে
+    // (modifiedTime অনুযায়ী) — এক চক্রে একাধিক কমান্ড এলে
+    // আসার ক্রমেই চলবে।
+    async function listCommandFiles(folderId) {
+      const res = await authed(driveVisibleListUrl(apiBase, bridgeCommandListQuery(folderId), 100), { method: 'GET' });
+      const json = await res.json();
+      const files = Array.isArray(json.files) ? json.files : [];
+      return files
+        .filter(f => {
+          const n = String(f.name || '');
+          return n.startsWith(BRIDGE_COMMAND_PREFIX) && n.endsWith(BRIDGE_COMMAND_SUFFIX) && !n.endsWith(BRIDGE_RESULT_SUFFIX);
+        })
+        .map(f => ({ id: String(f.id), name: String(f.name), modifiedTime: String(f.modifiedTime || '') }))
+        .sort((a, b) => String(a.modifiedTime || '').localeCompare(String(b.modifiedTime || '')));
+    }
+
+    // কমান্ড ফাইলের কনটেন্ট (JSON টেক্সট) নামানো — ব্যাকআপ
+    // ডাউনলোডের একই পথ (downloadBackup), শুধু যেকোনো ফাইলের id।
+    async function downloadCommandFile(fileId) {
+      const res = await authed(driveDownloadUrl(apiBase, fileId), { method: 'GET' });
+      return await res.text();
+    }
+
+    // ফল ফাইল লেখা (থাকলে overwrite) — ব্রিজ ফাইলের একই পথ।
+    async function uploadResultFile(folderId, name, content) {
+      return uploadBridgeFile(folderId, name, 'application/json', content);
+    }
+
+    // কমান্ড ফাইল মুছে ফেলা (চালানোর পর — আর কখনো চলবে না)।
+    // ফল ফাইলটাই রেকর্ড হিসেবে থেকে যায়। মুছতে না পারলে throw —
+    // app.js তখন ফাইলটি রেখে দেয়; পরের চক্রে executed-id স্মৃতি
+    // (bridgeExecutedIds) ডুপ্লিকেট হিসেবে ধরে আবার চালাবে না।
+    async function deleteFile(fileId) {
+      await authed(apiBase.replace(/\/+$/, '') + '/drive/v3/files/' + encodeURIComponent(String(fileId)), { method: 'DELETE' });
+      return { ok: true };
+    }
+
+    return { findBackup, uploadBackup, downloadBackup, findFolder, createFolder, ensureBridgeFolder, findFileInFolder, uploadMediaFile, uploadBridgeFile, showMumax, listCommandFiles, downloadCommandFile, uploadResultFile, deleteFile };
   }
 
   return {
     APP_VERSION, APP_VERSION_CODE, GITHUB_REPO, RELEASES_API_URL,
     DRIVE_SCOPE, DRIVE_FILE_NAME, DRIVE_API_BASE, DRIVE_AUTO_BACKUP_THROTTLE_MS,
     DRIVE_FILE_SCOPE, BRIDGE_FOLDER_NAME, BRIDGE_SCREEN_NAME, BRIDGE_STATE_NAME, BRIDGE_FOLDER_MIME,
+    BRIDGE_COMMAND_PREFIX, BRIDGE_COMMAND_SUFFIX, BRIDGE_RESULT_SUFFIX,
     parseVersion, compareVersions, isNewerVersion, isReleaseTag,
     parseRelease, pickUpdateAsset, checkForUpdate,
     driveListUrl, driveDownloadUrl, buildDriveUploadBody, driveCreateMetadata,
-    driveVisibleListUrl, bridgeFolderQuery, bridgeFileQuery,
+    driveVisibleListUrl, bridgeFolderQuery, bridgeFileQuery, bridgeCommandListQuery,
     sanitizeBridgeValue, assertNoSecrets, buildBridgeState, BRIDGE_SETTINGS_KEYS,
     isTokenExpiredError, shouldAutoBackup, createDriveClient
   };

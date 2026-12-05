@@ -43,10 +43,11 @@ const path = require('path');
 const readline = require('readline');
 const Core = require('./src/core.js');
 const SpendImport = require('./src/spend-import.js'); /* v2.3.1 — তারিখ-সহ খরচের নির্ধারিত লেখা (applyDatedSpend) */
+const Bridge = require('./src/bridge-commands.js'); /* v2.4.0 — Drive bridge-এর সঙ্গে ভাগ করা কমান্ড লজিক (allow-list + executors) */
 
 const APP_NAME = 'Campaign Management Software by Digi Bhai';
 const SERVER_NAME = 'cm-software-mcp';
-const SERVER_VERSION = '2.3.4';
+const SERVER_VERSION = '2.4.0';
 const PROTOCOL_VERSION = '2024-11-05';
 const SECRET_KEY_RE = /apiKey|api_key|authToken|idToken|refreshToken|accessToken|password|passwd|secret|privateKey|firebase|firestore|metaSecret/i;
 const WRITE_TIMEOUT_MS = 10000;
@@ -390,28 +391,51 @@ function handleIpcCmdResult(msg) {
   else p.reject(toolError(msg.error || 'command failed'));
 }
 
-/* ---------- update_setting rules (v2.2.2 — safe settings only) ---------- */
+/* ---------- update_setting rules (v2.2.2 — safe settings only) ----------
+   একটাই সত্য: bridge-commands.js-এর allow-list — MCP আর Drive bridge
+   দুই পথই একই তালিকা ব্যবহার করে, তাই নিয়ম কখনো আলাদা হতে পারে না। */
 const MCP_VIEWS = ['dashboard', 'customers', 'tx', 'fund', 'reports', 'settings'];
-const TEMPLATE_KEYS = ['update', 'due', 'paused', 'lowbalance', 'complete', 'payment', 'started']; /* v2.3.0 Phase 3 (W1): 7th template — campaign started */
-const SETTING_VALIDATORS = {
-  language: v => (v === 'bn' || v === 'en') ? v : null,
-  theme: v => (['light', 'dark', 'system'].includes(v)) ? v : null,
-  lowBalanceUsd: v => (typeof v === 'number' && isFinite(v) && v >= 0 && v <= 10000) ? v : null,
-  lowFundUsd: v => (typeof v === 'number' && isFinite(v) && v >= 0 && v <= 100000) ? v : null,
-  marginPct: v => (typeof v === 'number' && isFinite(v) && v >= 0 && v <= 99) ? v : null,
-  ownerName: v => (typeof v === 'string' && v.trim().length > 0 && v.trim().length <= 100) ? v.trim() : null
-};
-const FORBIDDEN_SETTINGS = {
-  baseRate: 'the dollar rate (baseRate) can only be changed by hand in the app — never via MCP',
-  mcpEnabled: 'MCP itself cannot be switched on or off through MCP',
-  deviceName: 'device name is set by hand in the app',
-  token: 'secrets are never handled through MCP'
-};
-function forbiddenSettingReason(key) {
-  if (FORBIDDEN_SETTINGS[key]) return key + ' — ' + FORBIDDEN_SETTINGS[key];
-  if (/fund/i.test(key)) return key + ' — fund can only be changed by hand in the app — never via MCP';
-  if (/token|secret|password|apiKey/i.test(key)) return key + ' — secrets are never handled through MCP';
-  return key + ' — not an allowed setting';
+const TEMPLATE_KEYS = Bridge.TEMPLATE_KEYS;
+const SETTING_VALIDATORS = Bridge.SETTING_VALIDATORS;
+const FORBIDDEN_SETTINGS = Bridge.FORBIDDEN_SETTINGS;
+function forbiddenSettingReason(key) { return Bridge.forbiddenSettingReason(key); }
+
+/* ---------- shared command execution (v2.4.0) ----------
+   add_daily_spend / add_customer / update_setting — তিনটেই
+   bridge-commands.js-এর executeCommand দিয়ে চলে (MCP-র নিজের
+   customer-resolver সহ), যাতে MCP আর Drive bridge-এর গণিত আর
+   allow-list হুবহু এক থাকে। Bridge-এর error (code-সহ) এখানে
+   toolError-এ বদলে দেওয়া হয় — বার্তা আর extra একই থাকে। */
+function bridgeDeps(now) {
+  return { Core, SpendImport, resolveSpendCustomer: resolveSpendCustomerMcp, nowISO: now };
+}
+function runSharedCommand(db, kind, args, now) {
+  try {
+    return Bridge.executeCommand(db, { kind, args }, bridgeDeps(now));
+  } catch (e) {
+    if (e && e.isBridgeError) throw toolError(e.message, e.extra);
+    throw e;
+  }
+}
+/* MCP-র customer-resolver: customerId / code / name দিয়ে কাস্টমার,
+   transactionId দিলে সেই লেনদেন, না দিলে সর্বশেষ Running লেনদেন।
+   Bridge-এর Page-নামের resolver (bridge-commands.js) থেকে আলাদা —
+   গণিত (dedup/delta/overspend) দুই পথে একটাই। */
+function resolveSpendCustomerMcp(db, args) {
+  const c = findCustomer(db, args);
+  if (!c) throw toolError('add_daily_spend needs a customer: pass customerId, code or name');
+  let tx = null;
+  if (args.transactionId) {
+    tx = db.tx.find(t => t.id === String(args.transactionId));
+    if (!tx) throw toolError('transaction not found: ' + args.transactionId);
+    if (tx.customerId !== c.id) throw toolError('transaction ' + args.transactionId + ' does not belong to customer ' + c.code);
+  } else {
+    const running = db.tx.filter(t => t.customerId === c.id && t.status === 'Running')
+      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    tx = running[0] || null;
+    if (!tx) throw toolError('customer ' + c.code + ' (' + c.name + ') has no Running transaction — add a transaction in the app first, then add spend to it');
+  }
+  return { customer: c, tx };
 }
 
 function readScreenState(dir) {
@@ -440,89 +464,36 @@ async function callTool(dir, name, args) {
   }
 
   if (name === 'add_daily_spend') {
-    const amount = Math.round((+args.amount || 0) * 100) / 100;
-    if (!isFinite(amount) || amount <= 0) throw toolError('amount must be a number greater than 0 (got: ' + JSON.stringify(args.amount) + ')');
-    /* v2.3.1 — তারিখ: বৈধ YYYY-MM-DD হলে সেটাই, না হলে আজ (লোকাল)।
-       নির্ধারিত পরিচয় {date, source:'mcp'} — একই দিনের খরচ দুইবার
-       লেখা হলেও (চক্র আবার চললে, বা Firestore মোডেও লেখা হলে)
-       টাকা দুইবার যোগ হয় না; অঙ্ক বদলালে শুধু পার্থক্যটুকু যোগ হয়। */
-    const date = (typeof args.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.date)) ? args.date : Core.todayISO();
-    const c = findCustomer(db, args);
-    if (!c) throw toolError('add_daily_spend needs a customer: pass customerId, code or name');
-    let tx = null;
-    if (args.transactionId) {
-      tx = db.tx.find(t => t.id === String(args.transactionId));
-      if (!tx) throw toolError('transaction not found: ' + args.transactionId);
-      if (tx.customerId !== c.id) throw toolError('transaction ' + args.transactionId + ' does not belong to customer ' + c.code);
-    } else {
-      const running = db.tx.filter(t => t.customerId === c.id && t.status === 'Running')
-        .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
-      tx = running[0] || null;
-      if (!tx) throw toolError('customer ' + c.code + ' (' + c.name + ') has no Running transaction — add a transaction in the app first, then add spend to it');
-    }
-    const before = Core.calcTx(tx);
-    /* ওভারস্পেন্ড যাচাই পার্থক্যের (delta) ওপর — আগের এন্ট্রি থাকলে
-       পুরো অঙ্ক নয়, শুধু বাড়তি অংশটুকু বাকির সঙ্গে মেলানো হয়।
-       ডুপ্লিকেট (delta ০) হলে কিছুই লেখা হয় না — সফলভাবে ফেরে। */
-    const prevEntry = (tx.spendLog || []).find(e => e && e.date === date && String(e.source || '') === 'mcp');
-    const prevAmt = prevEntry ? (+prevEntry.amount || 0) : 0;
-    const delta = Math.round((amount - prevAmt) * 100) / 100;
-    if (delta === 0 && prevEntry) {
-      const dup = sanitizeOutput({
-        customer: { code: c.code, name: c.name },
-        transactionId: tx.id, date: date, amountAddedUsd: 0,
-        usedUsd: r2(before.used), remainingUsd: r2(before.remaining),
-        status: before.status, dueBdt: r2(Math.max(0, -before.remaining) * Core.customerRate(db.settings)),
-        overspend: before.remaining < -Core.EPS, duplicate: true
-      });
-      assertNoSecrets(dup);
-      return dup;
-    }
-    if (delta > before.remaining + Core.EPS && !args.allowOverspend) {
-      throw toolError(
-        'spend $' + r2(delta).toFixed(2) + ' for ' + date + ' exceeds the remaining balance $' + r2(before.remaining).toFixed(2) +
-        ' for ' + c.code + ' (' + c.name + '). Pass allowOverspend:true to record it anyway (it will create a Due).',
-        { code: 'overspend', customerCode: c.code, transactionId: tx.id, amount: r2(delta), remainingUsd: r2(before.remaining) }
-      );
-    }
-    const applied = SpendImport.applyDatedSpend(tx, date, amount, 'mcp');
-    if (!applied.applied) throw toolError('could not record spend for ' + date + ' (invalid date or amount)');
-    tx.updatedAt = now;
-    markOutbox(db, 'tx', tx.id);
-    const after = Core.calcTx(tx);
-    const result = sanitizeOutput({
-      customer: { code: c.code, name: c.name },
-      transactionId: tx.id, date: date, amountAddedUsd: r2(applied.delta),
-      usedUsd: r2(after.used), remainingUsd: r2(after.remaining),
-      status: after.status, dueBdt: r2(Math.max(0, -after.remaining) * Core.customerRate(db.settings)),
-      overspend: after.remaining < -Core.EPS, duplicate: false
-    });
+    /* v2.4.0 — গণিত + dedup + overspend যাচাই bridge-commands.js-এর
+       executeCommand-এ (MCP resolver: code/name/transactionId) —
+       Drive bridge-এর সঙ্গে একই পথ, কখনো আলাদা হয় না। changed=false
+       মানে ডুপ্লিকেট (একই তারিখ+অঙ্ক) — কিছুই লেখা হয় না, সফলভাবে
+       ফেরে (আগের মতোই)। */
+    const out = runSharedCommand(db, name, args, now);
+    const result = sanitizeOutput(out.result);
     assertNoSecrets(result);
-    await persistDb(dir, db, {
-      ts: now, tool: name, source,
-      args: { customerCode: c.code, transactionId: tx.id, date: date, amount: r2(amount), allowOverspend: !!args.allowOverspend },
-      result: { usedUsd: result.usedUsd, remainingUsd: result.remainingUsd, status: result.status }
-    });
+    if (out.changed) {
+      markOutbox(db, 'tx', out.outbox[0].id);
+      await persistDb(dir, db, {
+        ts: now, tool: name, source,
+        args: { customerCode: result.customer.code, transactionId: result.transactionId, date: result.date, amount: r2(args.amount), allowOverspend: !!args.allowOverspend },
+        result: { usedUsd: result.usedUsd, remainingUsd: result.remainingUsd, status: result.status }
+      });
+    }
     return result;
   }
 
   if (name === 'add_customer') {
-    const custName = String(args.name || '').trim();
-    if (!custName) throw toolError('add_customer needs a name');
-    const dup = db.customers.find(x => (x.name || '').toLowerCase() === custName.toLowerCase());
-    if (dup) throw toolError('a customer named "' + custName + '" already exists (' + dup.code + ') — use that customer instead of adding a duplicate', { code: 'duplicate', existingCode: dup.code });
-    const nc = {
-      id: Core.uid(), code: Core.nextCustId(db), name: custName,
-      page: String(args.page || '').trim(), phone: String(args.phone || '').trim()
-    };
-    db.customers.push(nc);
-    markOutbox(db, 'customers', nc.id);
-    const result = sanitizeOutput({ code: nc.code, id: nc.id, name: nc.name, page: nc.page, phone: nc.phone });
+    /* v2.4.0 — bridge-commands.js-এর executeCommand (নামে ডুপ্লিকেট
+       যাচাই + CUST-xxx কোড — আগের মতোই)। */
+    const out = runSharedCommand(db, name, args, now);
+    const result = sanitizeOutput(out.result);
     assertNoSecrets(result);
+    markOutbox(db, 'customers', result.id);
     await persistDb(dir, db, {
       ts: now, tool: name, source,
-      args: { code: nc.code, name: nc.name, page: nc.page, phone: nc.phone },
-      result: { code: nc.code }
+      args: { code: result.code, name: result.name, page: result.page, phone: result.phone },
+      result: { code: result.code }
     });
     return result;
   }
@@ -613,58 +584,19 @@ async function callTool(dir, name, args) {
   }
 
   if (name === 'update_setting') {
-    const incoming = args.settings;
-    if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) throw toolError('update_setting needs a {settings: {...}} object');
-    const keys = Object.keys(incoming);
-    if (!keys.length) throw toolError('update_setting: nothing to change — pass settings to update');
-    const rejected = keys.filter(k => !(k in SETTING_VALIDATORS) && k !== 'templates');
-    if (rejected.length) {
-      throw toolError('refused to change: ' + rejected.map(forbiddenSettingReason).join('; '), { rejected });
-    }
-    const changes = {};
-    for (const k of keys) {
-      if (k === 'templates') {
-        const tpls = incoming.templates;
-        if (!tpls || typeof tpls !== 'object' || Array.isArray(tpls)) throw toolError('templates must be an object of template texts');
-        const bad = Object.keys(tpls).filter(x => !TEMPLATE_KEYS.includes(x));
-        if (bad.length) throw toolError('unknown template(s): ' + bad.join(', ') + ' — allowed: ' + TEMPLATE_KEYS.join(', '));
-        const applied = {};
-        for (const [tk, tv] of Object.entries(tpls)) {
-          if (typeof tv !== 'string' || !tv.trim() || tv.length > 1000) throw toolError('template "' + tk + '" must be text of 1–1000 characters');
-          applied[tk] = tv;
-        }
-        changes.templates = applied;
-        continue;
-      }
-      const v = SETTING_VALIDATORS[k](incoming[k]);
-      if (v === null || v === undefined) throw toolError('invalid value for "' + k + '": ' + JSON.stringify(incoming[k]));
-      changes[k] = v;
-    }
-    if (!db.settings.templates) db.settings.templates = {};
-    for (const [k, v] of Object.entries(changes)) {
-      if (k === 'templates') {
-        for (const [tk, tv] of Object.entries(v)) db.settings.templates[tk] = tv;
-      } else {
-        db.settings[k] = v;
-      }
-    }
-    /* সিঙ্ক: trySync সফল চক্রে db.settings হুবহু push করে (app.js),
-       তাই outbox-এ কিছু যোগ করতে হয় না — বরং যোগ করা যাবে না:
+    /* v2.4.0 — allow-list যাচাই + প্রয়োগ bridge-commands.js-এর
+       executeCommand-এ — Drive bridge-এর সঙ্গে একই নিয়ম। সিঙ্ক:
+       trySync সফল চক্রে db.settings হুবহু push করে (app.js), তাই
+       outbox-এ কিছু যোগ করতে হয় না — বরং যোগ করা যাবে না:
        pruneOutbox() outbox type-কে array collection ধরে নেয়, আর
        'settings' type দিলে সেটা crash করবে। */
-    const result = sanitizeOutput({
-      changed: changes,
-      settings: {
-        language: db.settings.language, theme: db.settings.theme,
-        lowBalanceUsd: db.settings.lowBalanceUsd, lowFundUsd: db.settings.lowFundUsd,
-        marginPct: db.settings.marginPct, ownerName: db.settings.ownerName
-      }
-    });
+    const out = runSharedCommand(db, name, args, now);
+    const result = sanitizeOutput(out.result);
     assertNoSecrets(result);
     await persistDb(dir, db, {
       ts: now, tool: name, source,
-      args: { changed: changes },
-      result: { changed: Object.keys(changes) }
+      args: { changed: out.result.changed },
+      result: { changed: Object.keys(out.result.changed) }
     });
     return result;
   }
