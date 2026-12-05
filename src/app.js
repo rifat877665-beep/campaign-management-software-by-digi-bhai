@@ -59,6 +59,7 @@ const custName = id => (custById(id) || { name: t('cust.deletedName') }).name;
 const isElectron = () => !!(window.api && window.api.load);
 const Proofs = window.Proofs;
 const Audit = window.Audit;
+const Report = window.Report; /* v2.3.0 Phase 2 — দৈনিক ব্যালেন্স রিপোর্ট + সকালের সারাংশ (pure লজিক, src/report.js) */
 
 /* ---------- পেমেন্ট প্রুফ 📎 (LOCAL-ONLY v1, v2.2.0 Phase B) ----------
    প্রুফ কখনো db-তে ঢোকে না, কখনো সিঙ্ক/ব্যাকআপে যায় না।
@@ -610,6 +611,28 @@ function reportScreenState() {
   }, 500);
 }
 
+/* ---------- দৈনিক ব্যালেন্স রিপোর্টের সময়-ট্রিগার (v2.3.0 Phase 2 — H1) ----------
+   লোকাল-ফার্স্ট: ব্যাকগ্রাউন্ড শিডিউল নেই — নির্ধারিত সময়ে (ডিফল্ট
+   12:00, Settings-এ বদলানো যায়) অ্যাপ খোলা থাকলে টাইমার ফায়ার করে
+   Reports ভিউতে নিয়ে যায় আর ব্যানার দেখায়। আজকের সময় পেরিয়ে
+   গেলে পরের দিনের জন্য আবার বসে। রিপোর্ট তৈরি নিজে শুধু পড়ে —
+   কোনো মিউটেশন নয়, তাই অডিট লাগে না। */
+let dailyReportTimer = null, dailyReportAt = null, dailyReportAuto = false;
+function scheduleDailyReport() {
+  try {
+    if (dailyReportTimer) { clearTimeout(dailyReportTimer); dailyReportTimer = null; }
+    if (!db || !db.settings) return;
+    dailyReportTimer = setTimeout(fireDailyReport, Report.msUntilReportTime(new Date(), Report.reportTime(db)));
+  } catch (e) { /* টাইমার না বসলে মূল অ্যাপ থামবে না */ }
+}
+function fireDailyReport() {
+  dailyReportAt = new Date().toISOString();
+  dailyReportAuto = true;
+  scheduleDailyReport();
+  if (view !== 'reports') go('reports'); else render();
+  toast(t('rep.reportDueToast'));
+}
+
 /* ---------- বাইরের বদল (v2.2.0 Phase D — standalone MCP লিখেছে) ----------
    main.js data.json-এর বদল ধরে 'db:external-change' পাঠায়। মোডাল খোলা
    থাকলে (ফর্মে লেখা চলছে) এখনই reload নয় — মোডাল বন্ধ হলে হবে
@@ -857,9 +880,15 @@ function viewDashboard(v, top) {
   const st = { Running: 0, Completed: 0, Pending: 0, Due: 0 };
   db.tx.forEach(tx => { const k = C.calcTx(tx); if (k.status === 'Due') st.Due++; else if (tx.status in st) st[tx.status]++; else st.Running++; });
   const dues = sums.filter(x => x.s.remaining < -C.EPS).sort((a, b) => a.s.remaining - b.s.remaining);
-  const low = sums.filter(x => x.s.remaining >= -C.EPS && x.s.remaining < s.lowBalanceUsd && x.s.count && x.s.status !== 'Settled');
   const recent = [...db.tx].sort((a, b) => (b.date || '').localeCompare(a.date || '')).slice(0, 6);
   const empty = !db.customers.length && !db.tx.length;
+  /* v2.3.0 Phase 2 (Q4) — সকালের সারাংশ: আগের "Attention needed"
+     কিউ-এরই বর্ধিত রূপ (Due / কম ব্যালেন্স / খরচ হয়নি / দ্রুত শেষ
+     হচ্ছে — একটাই তালিকা, সবচেয়ে জরুরি আগে)। দ্বিতীয় কোনো তালিকা
+     নেই — নিচের তিন-কলাম থেকে পুরনো alerts কার্ড তুলে দেওয়া হয়েছে। */
+  const morn = Report.morningItems(db, C, C.todayISO());
+  const mornReason = it => it.kind === 'due' ? t('status.Due') : it.kind === 'low' ? t('dash.lowBalance') : it.kind === 'pacing' ? t('dash.reasonPacing') : t('dash.reasonStalled');
+  const mornAmt = it => it.kind === 'due' ? `<b class="neg">${usd(-it.s.remaining)}</b>` : it.kind === 'stalled' ? `<span class="muted">${fdate(it.detail)}</span>` : `<b>${usd(it.s.remaining)}</b>`;
   v.innerHTML = `
   ${empty ? `<div class="card" style="margin-bottom:14px"><h3>${esc(t('dash.welcome'))}</h3><p class="muted" style="margin-top:0">${esc(t('dash.welcomeDesc'))}</p><div class="row"><button class="btn pri" data-act="importXlsx">${esc(t('dash.importExcel'))}</button><button class="btn" data-act="newCust">+ ${esc(t('cust.new'))}</button><button class="btn" data-act="restoreFile">${esc(t('dash.restoreBackup'))}</button></div></div>` : ''}
   ${pageActions(`<button class="btn pri" data-act="goTx">+ ${esc(t('tx.new'))}</button><button class="btn" data-act="newCust">+ ${esc(t('cust.new'))}</button>`)}
@@ -870,8 +899,13 @@ function viewDashboard(v, top) {
     <div class="card kpi ${dueUsd > C.EPS ? 'bad' : 'ok'}"><small>${esc(t('dash.totalDue'))}</small><b>${usd(dueUsd)}</b><div class="sub">${dues.length} ${esc(t('dash.totalDueSub'))}</div></div>
     <div class="card kpi ok"><div class="kpi-head"><small class="lbl-full">${esc(t('dash.margin'))}</small><small class="lbl-short">${esc(t('dash.marginShort'))}</small><button class="eye-btn" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈 ' + esc(t('dash.hideMargin')) : '👁️ ' + esc(t('dash.showMargin'))}</button></div><b class="${marginVisible ? '' : 'masked-val'}">${marginVisible ? bdt(all.margin) : '•••'}</b><div class="sub">${esc(t('dash.marginSub'))} ${marginVisible ? bdt(all.estProfit) : '•••'}</div></div>
   </div>
+  <div class="card" style="margin-bottom:14px"><h3>${esc(t('dash.morningTitle'))}</h3>
+    <p class="muted" style="margin-top:0">${esc(t('dash.morningSub'))} · ${fdate(C.todayISO())}</p>
+    ${morn.length ? `<div class="list">${morn.map(it => `<div class="it"><span>${esc(it.c.name)} <small class="muted">${esc(mornReason(it))}</small></span><span>${mornAmt(it)} ${it.c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${it.c.id}" data-kind="${Report.waKindForItem(it)}">WhatsApp</button>` : ''}</span></div>`).join('')}</div>` : '<div class="muted">' + esc(t('dash.noAlerts')) + '</div>'}
+    ${dues.length ? `<div class="muted" style="margin-top:10px">${esc(t('dash.collectFrom'))}: <b>${dues.map(x => esc(x.c.name) + ' ' + usd(-x.s.remaining)).join(', ')}</b> · ${esc(t('dash.totalDue'))} ${usd(dueUsd)}</div>` : ''}
+    <div class="row" style="margin-top:12px"><button class="btn sm" data-act="copyMorning">${esc(t('dash.copySummary'))}</button><button class="btn sm" data-act="shareMorning">${esc(t('dash.shareSummary'))}</button></div></div>
   <div class="card dash-donut" style="margin-bottom:14px"><h3>${esc(t('dash.statusTitle'))}</h3>${donut([{ l: t('dash.statusRunning'), v: st.Running, c: '#12a150' }, { l: t('dash.statusCompleted'), v: st.Completed, c: '#6d63ff' }, { l: t('dash.statusPending'), v: st.Pending, c: '#d98a00' }, { l: t('dash.statusDue'), v: st.Due, c: '#d92d20' }])}</div>
-  <div class="grid three" style="margin-bottom:14px">
+  <div class="grid two" style="margin-bottom:14px">
     <div class="card dash-rate"><h3>${esc(t('dash.rateTitle'))}</h3>
       <div class="form">
         <label>${esc(t('dash.baseRate'))}<input type="number" step="any" id="dBase" value="${s.baseRate}"></label>
@@ -883,10 +917,6 @@ function viewDashboard(v, top) {
       <div class="list"><div class="it"><span>${esc(t('dash.fundLoaded'))}</span><b>${usd(f.loaded)}</b></div><div class="it"><span>${esc(t('dash.fundUsed'))}</span><b>${usd(f.used)}</b></div><div class="it"><span>${esc(t('dash.fundRemaining'))}</span><b>${usd(f.remaining)}</b></div>
       <div class="it"><span>${esc(t(fundState === 'extra' ? 'dash.fundExtra' : fundState === 'needed' ? 'dash.fundNeed' : 'dash.fundBalanced'))}</span><b class="${fundState === 'extra' ? 'pos' : fundState === 'needed' ? 'neg' : ''}">${usd(fundState === 'balanced' ? 0 : Math.abs(fundDiff))}</b></div></div>
       <div class="alert ${f.low ? 'bad' : 'ok'}" style="margin-top:10px">${f.low ? esc(t('dash.fundLow')) : esc(t('dash.fundOk'))}</div></div>
-    <div class="card dash-alerts"><h3>${esc(t('dash.alertsTitle'))}</h3>
-      ${dues.length || low.length ? '' : '<div class="muted">' + esc(t('dash.noAlerts')) + '</div>'}
-      <div class="list">${dues.slice(0, 4).map(x => `<div class="it"><span>${esc(x.c.name)}</span><span><b class="neg">${usd(x.s.remaining)}</b> ${x.c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${x.c.id}" data-kind="due">WhatsApp</button>` : ''}</span></div>`).join('')}
-      ${low.slice(0, 4).map(x => `<div class="it"><span>${esc(x.c.name)} <small class="muted">${esc(t('dash.lowBalance'))}</small></span><span><b>${usd(x.s.remaining)}</b> ${x.c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${x.c.id}" data-kind="lowbalance">WhatsApp</button>` : ''}</span></div>`).join('')}</div></div>
   </div>
   <div class="card"><h3>${esc(t('dash.recentTx'))}</h3>${recent.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.date'))}</th><th>${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th>${esc(t('common.status'))}</th></tr></thead><tbody>${recent.map(tx => { const k = C.calcTx(tx); return `<tr><td>${fdate(tx.date)}</td><td>${esc(custName(tx.customerId))}</td><td>${esc(tx.page)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${usd(k.dollars)}</td><td>${badge(k.status)}</td></tr>`; }).join('')}</tbody></table></div>
   <div class="phone-list">${recent.map(tx => { const k = C.calcTx(tx); return `<div class="pr-row"><div class="pr-main"><div class="pr-date">${fdate(tx.date)}</div><div class="pr-name">${esc(custName(tx.customerId))}</div></div><div class="pr-money"><b class="amt">${usd(k.remaining)}</b><small class="muted">${esc(t('tx.left'))}</small></div><button class="btn sm" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button></div>`; }).join('')}</div>
@@ -1309,6 +1339,13 @@ function repRange() {
 function viewReports(v, top) {
   top.innerHTML = `<button class="btn" data-act="exportRep">⬇ ${esc(t('rep.title'))} CSV</button><button class="btn sm eye-btn" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈 ' + esc(t('dash.hideMargin')) : '👁️ ' + esc(t('dash.showMargin'))}</button>`;
   const [from, to] = repRange();
+  /* v2.3.0 Phase 2 (H1) — দৈনিক ব্যালেন্স রিপোর্ট: প্রত্যেক কাস্টমার
+     (fund − spend = অবশিষ্ট), $৫-এর নিচে ফ্ল্যাগ, days-left শুধু
+     আসল তারিখ-সহ খরচ থাকলে — নইলে "—" (অ্যাপে সেই লগ নেই বলে
+     Report.datedSpendEvents() খালি; আন্দাজি সংখ্যা কখনো নয়)। */
+  const balRows = Report.balanceRows(db, C);
+  const balFlag = r => r.due ? `<span class="badge b-Due">${esc(t('status.Due'))}</span>` : r.low ? `<span class="badge b-Pending">${esc(t('dash.lowBalance'))}</span>` : '<span class="muted">—</span>';
+  const balRowCls = r => r.due ? 'bal-due' : r.low ? 'bal-low' : '';
   const txs = db.tx.filter(tx => tx.date >= from && tx.date <= to);
   const funds = db.fund.filter(f => f.date >= from && f.date <= to);
   const P = C.profitOf(db, txs);
@@ -1323,6 +1360,12 @@ function viewReports(v, top) {
   const st = { Running: 0, Completed: 0, Pending: 0, Due: 0 };
   db.tx.forEach(tx => { const k = C.calcTx(tx); if (k.status === 'Due') st.Due++; else if (tx.status in st) st[tx.status]++; else st.Running++; });
   v.innerHTML = `${pageActions(`<button class="btn sm eye-btn" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈 ' + esc(t('dash.hideMargin')) : '👁️ ' + esc(t('dash.showMargin'))}</button>`, `<button class="btn" data-act="exportRep">⬇ ${esc(t('rep.title'))} CSV</button>`)}
+  <div class="card" style="margin-bottom:14px"><h3>${esc(t('rep.dailyTitle'))}</h3>
+  ${dailyReportAuto ? `<div class="alert bad" style="margin-bottom:10px">${esc(t('rep.autoBanner'))}</div>` : ''}
+  <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('rep.dailyDesc'))}<br>${esc(t('rep.dailyLocalNote'))}</p>
+  <div class="row" style="margin-bottom:12px"><button class="btn pri sm" data-act="genDailyReport">${esc(t('rep.generateNow'))}</button><button class="btn sm" data-act="copyDailyReport">${esc(t('rep.copyAll'))}</button>${dailyReportAt ? `<span class="muted">${esc(t('rep.generatedAt'))}: ${esc(new Date(dailyReportAt).toLocaleString())}</span>` : ''}</div>
+  ${balRows.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.name'))}</th><th class="r">${esc(t('cust.received'))}</th><th class="r">${esc(t('cust.used'))}</th><th class="r">${esc(t('cust.remaining'))}</th><th class="r">${esc(t('rep.daysLeft'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>${balRows.map(r => `<tr class="${balRowCls(r)}"><td><b>${esc(r.c.name)}</b></td><td class="r">${usd(r.received)}</td><td class="r">${usd(r.used)}</td><td class="r ${negCls(r.remaining)}">${usd(r.remaining)}</td><td class="r">${r.daysLeft == null ? '—' : r.daysLeft}</td><td>${balFlag(r)}</td><td class="act">${r.c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${r.c.id}" data-kind="${Report.waKindForRow(r)}">WhatsApp</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+  <div class="phone-cards">${balRows.map(r => `<article class="pcard ${balRowCls(r)}"><div class="pc-row1"><b class="pc-name">${esc(r.c.name)}</b>${balFlag(r)}</div><div class="pc-money"><div class="pc-amounts"><span>${esc(t('cust.received'))} ${usd(r.received)}</span><span class="muted">${esc(t('cust.used'))} ${usd(r.used)} · ${esc(t('rep.daysLeft'))} ${r.daysLeft == null ? '—' : r.daysLeft}</span></div><div class="pc-remaining"><small class="muted">${esc(t('cust.remaining'))}</small><br><b class="amt ${negCls(r.remaining)}">${usd(r.remaining)}</b></div></div>${r.c.phone ? `<div class="pc-actions"><button class="btn wa" data-act="wa" data-id="${r.c.id}" data-kind="${Report.waKindForRow(r)}">💬 WhatsApp</button></div>` : ''}</article>`).join('')}</div>` : '<div class="empty">' + esc(t('rep.noClients')) + '</div>'}</div>
   <div class="card rep-donut" style="margin-bottom:14px"><h3>${esc(t('dash.statusTitle'))}</h3>${donut([{ l: t('dash.statusRunning'), v: st.Running, c: '#12a150' }, { l: t('dash.statusCompleted'), v: st.Completed, c: '#6d63ff' }, { l: t('dash.statusPending'), v: st.Pending, c: '#d98a00' }, { l: t('dash.statusDue'), v: st.Due, c: '#d92d20' }])}</div>
   <div class="toolbar"><select id="rp"><option value="month">${esc(t('rep.presetMonth'))}</option><option value="last">${esc(t('rep.presetLast'))}</option><option value="30">${esc(t('rep.preset30'))}</option><option value="all">${esc(t('rep.presetAll'))}</option><option value="custom">${esc(t('rep.presetCustom'))}</option></select>
   <span id="rc" class="row ${ui.rep.preset === 'custom' ? '' : 'hidden'}"><input type="date" id="rf" value="${ui.rep.from}"> — <input type="date" id="rt" value="${ui.rep.to}"></span></div>
@@ -1340,6 +1383,7 @@ function viewReports(v, top) {
   $('#rp').onchange = e => { ui.rep.preset = e.target.value; render(); };
   const rf = $('#rf'), rt = $('#rt'); if (rf) { rf.onchange = e => { ui.rep.from = e.target.value; render(); }; rt.onchange = e => { ui.rep.to = e.target.value; render(); }; }
   viewReports.rows = { byC, mrows };
+  dailyReportAuto = false; /* অটো-ব্যানার শুধু ট্রিগারের পরের এক রেন্ডারে দেখায় */
 }
 
 /* ---------- সেটিংস ও ব্যাকআপ ---------- */
@@ -1424,8 +1468,10 @@ async function viewSettings(v, top) {
     <label>${esc(t('dash.baseMargin'))}<input type="number" step="any" id="sMargin" value="${s.marginPct}"></label>
     <label>${esc(t('set.lowFundLabel'))}<input type="number" step="any" id="sLow" value="${s.lowFundUsd}"></label>
     <label>${esc(t('set.lowBalLabel'))}<input type="number" step="any" id="sLowB" value="${s.lowBalanceUsd}"></label>
+    <label>${esc(t('set.reportTimeLabel'))}<input type="time" id="sReportTime" value="${esc(Report.reportTime(db))}"></label>
     <label>${esc(t('set.ownerLabel'))}<input id="sOwner" value="${esc(s.ownerName)}"></label>
     <label>${esc(t('set.themeLabel'))}<select id="sTheme"><option value="light" ${s.theme === 'light' ? 'selected' : ''}>${esc(t('set.themeLight'))}</option><option value="dark" ${s.theme === 'dark' ? 'selected' : ''}>${esc(t('set.themeDark'))}</option><option value="system" ${s.theme === 'system' ? 'selected' : ''}>${esc(t('set.themeSystem'))}</option></select></label></div>
+    <p class="hint">${esc(t('set.reportTimeHint'))}</p>
     <div class="row" style="margin-top:12px"><span class="sp"></span><button class="btn pri" data-act="saveSettings">${esc(t('set.saveSettings'))}</button></div></section>
   <section class="card"><h3>${esc(t('set.backupTitle'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${t('set.backupDesc')}</p>
@@ -1638,6 +1684,36 @@ const actions = {
     if (isElectron()) window.api.openWhatsApp(url);
     else window.open(url, '_blank');
   },
+  /* v2.3.0 Phase 2 (H1 + Q4) — রিপোর্ট তৈরি/কপি/শেয়ার: শুধু পড়ে,
+     কোনো মিউটেশন নয় (অডিট লাগে না)। WhatsApp শেয়ার ফোনের শেয়ার
+     শিট দিয়ে যায়; না থাকলে ক্লিপবোর্ডে কপি হয়। */
+  genDailyReport: () => {
+    dailyReportAt = new Date().toISOString();
+    dailyReportAuto = false;
+    if (view !== 'reports') go('reports'); else render();
+    toast(t('rep.reportDueToast'));
+  },
+  copyDailyReport: async () => {
+    const text = Report.reportShareText(db, Report.balanceRows(db, C), new Date().toLocaleDateString());
+    try { await navigator.clipboard.writeText(text); toast(t('rep.copiedAll')); }
+    catch (e) { toast(t('rep.copyFailed'), true); }
+  },
+  copyMorning: async () => {
+    const text = Report.morningShareText(db, Report.morningItems(db, C, C.todayISO()), new Date().toLocaleDateString());
+    try { await navigator.clipboard.writeText(text); toast(t('dash.morningCopied')); }
+    catch (e) { toast(t('rep.copyFailed'), true); }
+  },
+  shareMorning: async () => {
+    const text = Report.morningShareText(db, Report.morningItems(db, C, C.todayISO()), new Date().toLocaleDateString());
+    try {
+      if (navigator.share) await navigator.share({ text });
+      else { await navigator.clipboard.writeText(text); toast(t('dash.morningCopied')); }
+    } catch (e) {
+      if (e && e.name === 'AbortError') return; /* ব্যবহারকারী শেয়ার বাতিল করেছে */
+      try { await navigator.clipboard.writeText(text); toast(t('dash.morningCopied')); }
+      catch (e2) { toast(t('rep.copyFailed'), true); }
+    }
+  },
   newTx: () => txForm(null), editTx: d => txForm(db.tx.find(tx => tx.id === d.id)), addUse: d => addUse(d.id), setBalance: d => setBalance(d.id), viewNote: d => viewNote(d.id),
   toggleFilters: () => { ui.tx.filtersOpen = !ui.tx.filtersOpen; const f = $('#txFilters'); if (f) f.classList.toggle('collapsed', !ui.tx.filtersOpen); },
   toggleCustFilters: () => { ui.cust.filtersOpen = !ui.cust.filtersOpen; const f = $('#custFilters'); if (f) f.classList.toggle('collapsed', !ui.cust.filtersOpen); },
@@ -1703,15 +1779,17 @@ const actions = {
   saveSettings: () => {
     const s = db.settings, b = +$('#sBase').value, m = +$('#sMargin').value;
     if (!(b > 0) || m < 0 || m >= 100) return toast(t('set.invalidRate'), true);
-    const old = { baseRate: s.baseRate, marginPct: s.marginPct, lowFundUsd: s.lowFundUsd, lowBalanceUsd: s.lowBalanceUsd, ownerName: s.ownerName, theme: s.theme, templates: JSON.stringify(s.templates || {}) };
-    Object.assign(s, { baseRate: b, marginPct: m, lowFundUsd: +$('#sLow').value || 0, lowBalanceUsd: +$('#sLowB').value || 0, ownerName: $('#sOwner').value.trim(), theme: $('#sTheme').value });
+    const old = { baseRate: s.baseRate, marginPct: s.marginPct, lowFundUsd: s.lowFundUsd, lowBalanceUsd: s.lowBalanceUsd, ownerName: s.ownerName, theme: s.theme, reportTime: Report.reportTime(db), templates: JSON.stringify(s.templates || {}) };
+    Object.assign(s, { baseRate: b, marginPct: m, lowFundUsd: +$('#sLow').value || 0, lowBalanceUsd: +$('#sLowB').value || 0, ownerName: $('#sOwner').value.trim(), theme: $('#sTheme').value, reportTime: Report.parseReportTime($('#sReportTime').value) });
     s.templates = { update: $('#tUp').value, due: $('#tDue').value, paused: $('#tPa').value, lowbalance: $('#tLow').value, complete: $('#tCom').value, payment: $('#tPay').value };
     commit(t('set.savedSettings'));
+    scheduleDailyReport(); /* v2.3.0 Phase 2 (H1): রিপোর্টের সময় বদলালে টাইমার আবার বসে */
     const ch = [];
     if (old.baseRate !== s.baseRate) ch.push('baseRate ' + old.baseRate + ' → ' + s.baseRate);
     if (old.marginPct !== s.marginPct) ch.push('margin ' + old.marginPct + '% → ' + s.marginPct + '%');
     if (old.lowFundUsd !== s.lowFundUsd) ch.push('lowFund $' + old.lowFundUsd + ' → $' + s.lowFundUsd);
     if (old.lowBalanceUsd !== s.lowBalanceUsd) ch.push('lowBalance $' + old.lowBalanceUsd + ' → $' + s.lowBalanceUsd);
+    if (old.reportTime !== s.reportTime) ch.push('reportTime ' + old.reportTime + ' → ' + s.reportTime);
     if (old.ownerName !== s.ownerName) ch.push('owner ' + (old.ownerName || '—') + ' → ' + (s.ownerName || '—'));
     if (old.theme !== s.theme) ch.push('theme ' + old.theme + ' → ' + s.theme);
     if (old.templates !== JSON.stringify(s.templates)) ch.push('WhatsApp templates');
@@ -2004,6 +2082,7 @@ window.addEventListener('offline', () => updateSyncPill());
     // লগইন হলেই adapter বসবে (onAuthChanged callback)।
   } catch (e) { /* সিঙ্ক ছাড়াই চলবে */ }
   render();
+  scheduleDailyReport(); /* v2.3.0 Phase 2 (H1): নির্ধারিত সময়ে দৈনিক ব্যালেন্স রিপোর্ট — শুধু অ্যাপ খোলা থাকলে */
   // "Follow system" থিম: সিস্টেমের থিম বদলালে অ্যাপও বদলাবে (শুধু
   // theme==='system' হলে; v2.2.0 Phase B)।
   try {

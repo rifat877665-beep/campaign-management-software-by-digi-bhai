@@ -80,7 +80,7 @@
     "cap:sync": "npx cap sync android",
     "dist": "electron-builder --win nsis portable --x64",
     "start": "electron .",
-    "test": "node test/core.test.js && node test/i18n.test.js && node test/sync.test.js && node test/audit.test.js && node test/firebase-auth.test.js && node test/auth-gate.test.js && node test/proof.test.js && node test/mcp.test.js && node test/drive-updater.test.js"
+    "test": "node test/core.test.js && node test/i18n.test.js && node test/sync.test.js && node test/audit.test.js && node test/report.test.js && node test/firebase-auth.test.js && node test/auth-gate.test.js && node test/proof.test.js && node test/mcp.test.js && node test/drive-updater.test.js"
   },
   "version": "2.2.2"
 }
