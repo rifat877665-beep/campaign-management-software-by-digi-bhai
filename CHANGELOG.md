@@ -32,8 +32,8 @@
 ### যাচাই (Verification)
 
 - **টেস্ট:** `npm test` — সব স্যুট পাস (নতুন `test/drive-bridge-244.test.js` 24/24: দুই OAuth পথে স্কোপ, permission চেক + স্কোপ সারফেসিং, দৃশ্যমান skip, watchdog, ৯০ সেকেন্ড timeout, নির্দিষ্ট টোস্ট, MCP অপসারণ, bridge-commands থাকে, আপডেটার rate-limit/not-found/fallback, ডায়াগনস্টিক, i18n parity, সংস্করণ 2.4.4/code 20; পুরনো স্যুটগুলো v2.4.4 চুক্তি অনুযায়ী হালনাগাদ — drive-bridge-241 19/19, drive-bridge-242 43/43)।
-- **Smoke (headless Electron, scratch প্রোফাইল + DEMO ডাটা, 0 JS console error):** PACKAGED `app.asar` থেকে লোড করে মক Drive-এ কমান্ড ফাইল দিয়ে পূর্ণ চক্র চালানো হয়েছে — কমান্ড প্রসেস হয়, result ফাইল লেখা হয়, ব্যালেন্স আপডেট হয়। আসল ব্যবহারকারীর `data.json` অপরিবর্তিত (SHA-256 `a2d2cc8a…e9325`, 10,372 বাইট)।
-- **রিলিজ:** GitHub Release v2.4.4 — ৬টি ফাইল (Setup.exe, APK, Portable, Windows zip, source zip, INSTALL-BINARIES.md)। aapt2: versionCode 20, versionName 2.4.4, minSdk 29, targetSdk 34; apksigner OK, একই সার্টিফিকেট (SHA-1 `35e1d6e5…`)।
+- **Smoke (headless Electron, scratch প্রোফাইল + DEMO ডাটা, 0 JS console error):** src মোড 46/46 + PACKAGED `app.asar` মোড 46/46 — মক Drive-এ কমান্ড ফাইল দিয়ে পূর্ণ চক্র চালানো হয়েছে (কমান্ড প্রসেস হয়, result ফাইল লেখা হয়, ব্যালেন্স আপডেট হয়; স্কোপ-নেই ধরা পড়ে + এক চাপে আবার লিংক, দৃশ্যমান skip, busy watchdog, ৯০ সেকেন্ড re-auth ক্যাপ, আপডেটার rate-limit + fallback — সব যাচাই করা)। আসল ব্যবহারকারীর `data.json` অপরিবর্তিত (SHA-256 `a2d2cc8a…e9325`, 10,372 বাইট)।
+- **রিলিজ:** GitHub Release v2.4.4 — https://github.com/rifat877665-beep/campaign-management-software-by-digi-bhai/releases/tag/v2.4.4 — ৬টি ফাইল (Setup.exe, APK, Portable, Windows zip, source zip, INSTALL-BINARIES.md)। aapt2: versionCode 20, versionName 2.4.4, minSdk 29, targetSdk 34; apksigner OK, একই সার্টিফিকেট (SHA-1 `35e1d6e5…`)। রিলিজ থেকে নামানো APK + Setup.exe staging ফাইলের সঙ্গে byte-identical (SHA-256 মিলেছে)।
 
 ## v2.4.3 — মোট খরচে ডিউ লেখা যায় + আধুনিক ON/OFF সুইচ (6 Dec 2026)
 
