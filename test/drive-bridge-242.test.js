@@ -621,11 +621,12 @@ function makeFsMod() {
     assert.strictEqual(BridgeCmd.isAutoRefreshEnabled(null), true);
   });
 
-  await check('D2 the toggle + the one-tap enable are the ONLY writers of bridgeAutoRefresh — no default, no migration ever sets it', async () => {
+  await check('D2 the toggle + the one-tap enable + delete-all OFF are the ONLY writers of bridgeAutoRefresh — no default, no migration ever sets it', async () => {
     const assigns = (appSrc.match(/bridgeAutoRefresh\s*=/g) || []).length;
-    assert.strictEqual(assigns, 2, 'exactly two assignments (toggle flip + bridgeAutoEnable), got ' + assigns);
+    assert.strictEqual(assigns, 3, 'exactly three assignments (toggle flip + bridgeAutoEnable + delete-all OFF), got ' + assigns);
     assert.ok(appSrc.includes('db.settings.bridgeAutoRefresh = !bridgeAutoRefreshEnabled();'), 'toggle flips the current value');
     assert.ok(appSrc.includes('db.settings.bridgeAutoRefresh = true;'), 'one-tap enable sets it true (a user tap, never silent)');
+    assert.ok(appSrc.includes('st.bridgeAutoRefresh = false;'), 'delete-all switches auto-refresh OFF (v2.4.6, a user-confirmed wipe)');
     assert.ok(!/bridgeAutoRefresh\s*:/.test(fs.readFileSync(path.join(SRC, 'core.js'), 'utf8')), 'no default in core.js');
     assert.ok(!/bridgeAutoRefresh\s*:/.test(fs.readFileSync(path.join(SRC, 'store.js'), 'utf8')), 'no default in store.js');
   });
@@ -798,15 +799,15 @@ function makeFsMod() {
     assert.strictEqual(DriveUpdater.driveErrorText({ message: 'Popup closed', code: 'auth/popup-closed-by-user' }), '[auth/popup-closed-by-user] Popup closed', 'non-Drive errors keep their real code, v2.4.1-style');
   });
 
-  await check('F7 version is 2.4.5 / code 21 everywhere it matters', async () => {
-    assert.strictEqual(DriveUpdater.APP_VERSION, '2.4.5');
-    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 21);
+  await check('F7 version is 2.4.6 / code 22 everywhere it matters', async () => {
+    assert.strictEqual(DriveUpdater.APP_VERSION, '2.4.6');
+    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 22);
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-    assert.strictEqual(pkg.version, '2.4.5');
+    assert.strictEqual(pkg.version, '2.4.6');
     const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-    assert.ok(gradle.includes('versionCode 21'), 'gradle versionCode 21');
-    assert.ok(gradle.includes('versionName "2.4.5"'), 'gradle versionName 2.4.5');
-    assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.4.5'"), 'app.js fallback version 2.4.5');
+    assert.ok(gradle.includes('versionCode 22'), 'gradle versionCode 22');
+    assert.ok(gradle.includes('versionName "2.4.6"'), 'gradle versionName 2.4.5');
+    assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.4.6'"), 'app.js fallback version 2.4.5');
   });
 
   await check('F8 F1/F6 UI: Settings has the permission check + OFF visibility wired to actions', async () => {

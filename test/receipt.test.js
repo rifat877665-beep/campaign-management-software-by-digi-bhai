@@ -43,8 +43,7 @@ function freshDb() {
   assert.strictEqual(r.rate, k.rate, 'rate is the tx rate actually charged');
   assert.strictEqual(r.dollars, k.dollars, 'dollars equal calcTx');
   assert.strictEqual(r.used, k.used, 'used equals calcTx');
-  assert.strictEqual(r.txRemaining, k.remaining, 'tx remaining equals calcTx');
-  assert.strictEqual(r.remaining, C.customerSummary(db, c).remaining, 'remaining is the customer balance after this payment');
+    assert.strictEqual(r.remaining, C.customerSummary(db, c).remaining, 'remaining is the customer balance after this payment');
   assert.strictEqual(r.avgPurchaseRate, 135, 'avg purchase rate is the Phase 1 weighted average (130+140)/2');
   assert.strictEqual(r.avgPurchaseRate, C.purchaseAvgRate(db), 'same source Phase 1 built');
 
@@ -63,8 +62,8 @@ function freshDb() {
   const EXPECTED = "আসসালামু আলাইকুম {name}, আপনার '{page}' পেইজের ক্যাম্পেইনটি চালু হয়েছে — {date} {time}। আশা করি আপনার ক্যাম্পেইনটি খুব ভালো রেজাল্ট করবে। শুভকামনা রইলো! ধন্যবাদ।";
   assert.strictEqual(C.DEFAULT_TEMPLATES.started, EXPECTED, 'started template text is exact');
   assert.deepStrictEqual(Object.keys(C.DEFAULT_TEMPLATES).sort(),
-    ['complete', 'due', 'lowbalance', 'paused', 'payment', 'started', 'update'],
-    '7 templates in DEFAULT_TEMPLATES');
+    ['due', 'lowbalance', 'paused', 'started', 'update'],
+    '5 templates in DEFAULT_TEMPLATES (v2.4.6: complete + payment removed)');
   const db2 = freshDb();
   const c2 = { id: C.uid(), code: 'CUST-001', name: 'Karim Mia', page: 'Karim Store', phone: '01822222222' };
   db2.customers.push(c2);
@@ -101,13 +100,13 @@ function freshDb() {
   const merged = C.ensure(oldDb);
   assert.strictEqual(merged.settings.templates.started, EXPECTED, 'existing users get the started template automatically');
 
-  // 4. Bridge allow-list — ৭টি টেমপ্লেটই (v2.4.4: MCP তুলে দেওয়া হয়েছে)।
+  // 4. Bridge allow-list — ৫টি টেমপ্লেটই (v2.4.6: complete + payment নেই)।
   assert.deepStrictEqual(Bridge.TEMPLATE_KEYS,
-    ['update', 'due', 'paused', 'lowbalance', 'complete', 'payment', 'started'],
-    'bridge update_setting allow-list covers all 7 templates');
-  // সাতটি টেমপ্লেট একসঙ্গে যাচাইয়ে পাস করে (started-সহ)।
-  const all7 = Bridge.validateSettingsUpdate({ templates: { update: 'a', due: 'b', paused: 'c', lowbalance: 'd', complete: 'e', payment: 'f', started: 'g' } });
-  assert.ok(all7 && all7.templates && all7.templates.started === 'g', 'all 7 templates validate together');
+    ['update', 'due', 'paused', 'lowbalance', 'started'],
+    'bridge update_setting allow-list covers all 5 templates');
+  // পাঁচটি টেমপ্লেট একসঙ্গে যাচাইয়ে পাস করে (started-সহ)।
+  const all5 = Bridge.validateSettingsUpdate({ templates: { update: 'a', due: 'b', paused: 'c', lowbalance: 'd', started: 'g' } });
+  assert.ok(all5 && all5.templates && all5.templates.started === 'g', 'all 5 templates validate together');
 
   console.log('receipt tests passed (receipt values + started template + bridge allow-list)');
 })();

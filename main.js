@@ -1,7 +1,8 @@
 'use strict';
 /* Campaign Management Software by Digi Bhai — Electron main process (v2.1.0)
    v1 (ITC-CB Tracker) থেকে: নিরাপদ লেখা (tmp → rename → .bak), .itcb ব্যাকআপ
-   এনভেলপ (checksum), স্বয়ংক্রিয় ব্যাকআপ, Excel ইমপোর্ট, CSV এক্সপোর্ট।
+   এনভেলপ (checksum), স্বয়ংক্রিয় ব্যাকআপ। (v2.4.6: Excel ইমপোর্ট ও CSV
+   এক্সপোর্ট তুলে দেওয়া হয়েছে।)
    নতুন: নাম/পাথ বদল; .itcb রিস্টোরে পুরনো "ITC-CB" আইডিও গৃহীত হয়;
    v1 থেকে আপগ্রেডে পুরনো ডাটা ফাইল একবার কপি করে আনা হয়।
    v2.1.0: Firebase Email/Password Auth + Firestore সিঙ্ক। */
@@ -9,7 +10,6 @@ const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron')
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { readLegacy } = require('./src/xlsxReader');
 
 const APP_NAME = 'Campaign Management Software by Digi Bhai';
 // v2.1.2: user-facing display name. APP_NAME must NOT change — it is the
@@ -149,26 +149,6 @@ ipcMain.handle('backup:safety', () => autoBackup('before-change-'));
 ipcMain.handle('backup:list', () => listBackups());
 ipcMain.handle('backup:openFolder', () => { fs.mkdirSync(backupDir(), { recursive: true }); shell.openPath(backupDir()); return true; });
 
-ipcMain.handle('import:xlsx', async () => {
-  const r = await dialog.showOpenDialog(win, {
-    title: 'পুরনো Excel / Google Sheet ফাইল বেছে নিন', properties: ['openFile'],
-    filters: [{ name: 'Excel', extensions: ['xlsx', 'xlsm'] }]
-  });
-  if (r.canceled || !r.filePaths[0]) return { canceled: true };
-  try { return { ok: true, sheets: readLegacy(r.filePaths[0]) }; }
-  catch (e) { return { error: 'ফাইলটি পড়া যায়নি: ' + e.message }; }
-});
-
-ipcMain.handle('export:csv', async (_e, name, text) => {
-  const r = await dialog.showSaveDialog(win, {
-    title: 'CSV সংরক্ষণ', defaultPath: path.join(app.getPath('documents'), name),
-    filters: [{ name: 'CSV (Excel এ খোলে)', extensions: ['csv'] }]
-  });
-  if (r.canceled || !r.filePath) return { canceled: true };
-  fs.writeFileSync(r.filePath, '﻿' + text, 'utf8'); // BOM: Excel এ বাংলা ঠিকমতো দেখাতে
-  return { ok: true, path: r.filePath };
-});
-
 ipcMain.handle('wa:open', (_e, url) => {
   if (typeof url === 'string' && url.startsWith('https://wa.me/')) { shell.openExternal(url); return true; }
   return false;
@@ -286,7 +266,6 @@ ipcMain.handle('proof:delete', (_e, txId, proofId) => {
    db.settings.mcpEnabled পুরনো ডাটায় থাকতে পারে — সেটা আর কিছু চালায়
    না, শুধু পড়া হয় না। */
 const auditLogFile = () => path.join(app.getPath('userData'), 'audit.log');
-const screenStateFile = () => path.join(app.getPath('userData'), 'screen-state.json');
 let suppressWatchUntil = 0;
 function appendAuditLog(entry) {
   try { fs.mkdirSync(path.dirname(auditLogFile()), { recursive: true }); fs.appendFileSync(auditLogFile(), JSON.stringify(entry) + '\n', 'utf8'); } catch (e) { /* উপেক্ষা */ }
@@ -337,21 +316,6 @@ ipcMain.handle('audit:clear', () => { try { fs.writeFileSync(auditLogFile(), '',
    handleScreenCommand({type:'shot'}) পথ — win.webContents.capturePage()
    — দ্বিতীয় কোনো স্ক্রিনশট পথ বানানো হয়নি। */
 ipcMain.handle('screen:capture', async () => handleScreenCommand({ type: 'shot' }));
-let screenStateTimer = null;
-ipcMain.handle('screen:report', (_e, state) => {
-  if (!state || typeof state !== 'object') return false;
-  clearTimeout(screenStateTimer);
-  screenStateTimer = setTimeout(() => {
-    try {
-      const s = JSON.stringify(state);
-      if (s.length > 64 * 1024) return;
-      fs.mkdirSync(path.dirname(screenStateFile()), { recursive: true });
-      fs.writeFileSync(screenStateFile(), s, 'utf8');
-    } catch (e) { /* উপেক্ষা */ }
-  }, 400);
-  return true;
-});
-
 /* ---------- লোকাল স্ট্যাটিক সার্ভার (v2.4.0, PC Google লগইন) ----------
    Firebase-এর signInWithPopup শুধু http/https (বা chrome-extension)
    origin থেকে চলে — file:// থেকে নয়। PC Google লগইন দুটো কারণে

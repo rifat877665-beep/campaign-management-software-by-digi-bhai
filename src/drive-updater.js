@@ -58,14 +58,14 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const APP_VERSION = '2.4.5';
+  const APP_VERSION = '2.4.6';
   /* v2.3.3 (B): Android versionCode — build.gradle-এর versionCode-এর
      সঙ্গে মিলিয়ে রাখতে হবে (এখন 21, v2.4.5)। বুটে এই কোডের সঙ্গে
      localStorage-এর `cmsdb_last_version_code` মার্কার মেলানো হয় —
      না মিললে ফোনে একবার আবার লগইন করতে হয় (sync-firebase.js-এর
      shouldForceRelogin দেখুন)। শুধু ফোনের (Capacitor) পথে ব্যবহৃত হয়;
      PC (Electron) এই কোড দেখে না। */
-  const APP_VERSION_CODE = 21;
+  const APP_VERSION_CODE = 22;
   const GITHUB_REPO = 'rifat877665-beep/campaign-management-software-by-digi-bhai';
   const RELEASES_API_URL = 'https://api.github.com/repos/' + GITHUB_REPO + '/releases/latest';
   const RELEASES_PAGE_URL = 'https://github.com/' + GITHUB_REPO + '/releases/latest';
@@ -442,7 +442,7 @@
   // state.json-এ যাওয়া সেটিংসের whitelist — নিরাপদ key ছাড়া আর কিছু
   // কখনো ঢুকতে পারে না (টোকেন/পাসওয়ার্ড/কনফিগ তো দূরের কথা,
   // driveLastBackupAt-এর মতো অপ্রয়োজনীয় key-ও নয়)।
-  const BRIDGE_SETTINGS_KEYS = ['baseRate', 'marginPct', 'lowFundUsd', 'lowBalanceUsd', 'ownerName', 'theme', 'driveAutoBackup', 'mcpEnabled', 'reportTime'];
+  const BRIDGE_SETTINGS_KEYS = ['baseRate', 'marginPct', 'lowFundUsd', 'lowBalanceUsd', 'ownerName', 'theme', 'driveAutoBackup', 'mcpEnabled', 'reportTime', 'dailyReportEnabled', 'lowBalanceAlertsEnabled'];
 
   // ব্রিজের state.json অবজেক্ট বানানো (pure): শুধু সারাংশ — কোনো
   // ফোন নম্বর নয়, কোনো নোট নয়, কোনো গোপন কিছু নয়। শেষে

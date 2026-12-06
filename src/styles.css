@@ -132,6 +132,7 @@ textarea{width:100%;min-height:78px;resize:vertical}
 .btn.danger{color:var(--bad)}.btn.danger:hover{border-color:var(--bad);color:var(--bad)}
 .btn.sm{padding:5px 9px;font-size:13px;font-weight:600}
 .btn:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
+.btn.pri:disabled{background:#9aa3b2;color:#fff;opacity:.65;cursor:not-allowed;box-shadow:none}
 .btn.wa{background:#e8f9ee;color:#0b7a3b;border-color:#bfe9cf}
 
 /* ---------- Pressed / active states (touch-এও রং বদলাতে হবে) ---------- */
@@ -221,7 +222,7 @@ tr.bal-due td{background:rgba(217,45,32,.08)}
 .form label input,.form label select{color:var(--ink);font-weight:400}
 .preview{background:var(--grad-soft);border:1px dashed var(--brand);border-radius:12px;padding:12px 14px;display:grid;grid-template-columns:repeat(4,1fr);gap:10px;text-align:center}
 .preview small{display:block;color:var(--muted);font-size:12px}.preview b{font-size:16px}
-.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#101736;color:#fff;padding:11px 20px;border-radius:11px;z-index:99;box-shadow:0 8px 24px rgba(0,0,0,.3);max-width:90vw;text-align:center}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#101736;color:#fff;padding:11px 20px;border-radius:11px;z-index:99;box-shadow:0 8px 24px rgba(0,0,0,.3);max-width:90vw;text-align:center;overflow-wrap:break-word;word-break:break-word}
 .toast.err{background:var(--bad)}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .muted{color:var(--muted)}.sp{flex:1}
@@ -448,7 +449,6 @@ body.gated .app{display:none}
 }
 
 /* v2.2.0 Phase D — Settings → MCP: সংযোগের JSON ব্লক (থিম-সচেতন)। */
-.mcp-conn{font-family:ui-monospace,Consolas,"Courier New",monospace;font-size:12px;line-height:1.6;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px;overflow:auto;max-height:220px;white-space:pre-wrap;word-break:break-all;margin:8px 0 0}
 
 /* ---------- v2.4.3: আধুনিক ON/OFF সুইচ (ট্র্যাক + স্লাইডিং নব) ----------
    অবস্থা তিনভাবে বোঝা যায় — নবের জায়গা (ডানে = চালু, বামে = বন্ধ),

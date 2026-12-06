@@ -51,7 +51,7 @@ const s = C.customerSummary(db243, db243.customers[0]);
 assert.ok(Math.abs(s.received - 80.77) < 0.01, 'received must be $80.77, got ' + s.received);
 assert.strictEqual(s.used, 82, 'used must be $82');
 assert.ok(Math.abs(s.remaining - (-1.23)) < 0.01, 'remaining must be -$1.23, got ' + s.remaining);
-assert.strictEqual(s.status, 'Running with Due', 'status must be Running with Due, got ' + s.status);
+assert.strictEqual(s.status, 'Due', 'status must be Due (v2.4.6 unification), got ' + s.status);
 assert.ok(s.dueBdt > 0, 'dueBdt must be > 0, got ' + s.dueBdt);
 // A settled (non-running) tx over-spent -> plain 'Due'.
 const db243b = JSON.parse(JSON.stringify(db243));
@@ -80,11 +80,11 @@ assert.ok(cssSrc.includes('.sw-knob'), 'styles.css must define .sw-knob');
 assert.ok(cssSrc.includes('.switch.on .sw-knob'), 'ON state must slide the knob (transform)');
 assert.ok(cssSrc.includes('.switch.on .sw-track'), 'ON state must recolour the track');
 assert.ok(cssSrc.includes('min-height:44px'), 'switch must have a 44px tap target');
-assert.ok(/function switchHtml\(on, id, act\)/.test(appSrc), 'app.js must define switchHtml(on, id, act)');
+assert.ok(/function switchHtml\(on, id, act, disabled\)/.test(appSrc), 'app.js must define switchHtml(on, id, act, disabled) (v2.4.6: disabled flag)');
 assert.ok(/function setSwitchState\(btn, on\)/.test(appSrc), 'app.js must define setSwitchState(btn, on)');
-assert.ok(appSrc.includes("switchHtml(driveAutoEnabled(), 'driveAutoBtn', 'driveAutoToggle')"), 'Drive auto-backup must render via switchHtml');
-assert.ok(appSrc.includes("switchHtml(bridgeAutoRefreshEnabled(), 'bridgeAutoBtn', 'bridgeAutoToggle')"), 'Bridge auto-refresh must render via switchHtml');
-assert.ok(appSrc.includes('setSwitchState(b, bridgeAutoRefreshEnabled())'), 'refreshBridgeLines must update the switch state');
+assert.ok(appSrc.includes("switchHtml(driveAutoEnabled(), 'driveAutoBtn', 'driveAutoToggle', !driveToken())"), 'Drive auto-backup must render via switchHtml (disabled when not linked)');
+assert.ok(appSrc.includes("switchHtml(bridgeAutoRefreshEnabled() && !!driveToken(), 'bridgeAutoBtn', 'bridgeAutoToggle', !driveToken())"), 'Bridge auto-refresh must render via switchHtml (OFF + disabled when not linked)');
+assert.ok(appSrc.includes("setSwitchState(b, bridgeAutoRefreshEnabled() && !!driveToken()); b.disabled = !driveToken();"), 'refreshBridgeLines must update the switch state + disabled flag (v2.4.6)');
 assert.ok(!/driveAutoBtn.*'ON' : 'OFF'/.test(appSrc), 'no plain ON/OFF text button may remain for driveAutoBtn');
 assert.ok(!/bridgeAutoBtn.*'ON' : 'OFF'/.test(appSrc), 'no plain ON/OFF text button may remain for bridgeAutoBtn');
 assert.strictEqual(I18n.STRINGS.en['switch.on'], 'ON');
@@ -93,10 +93,10 @@ assert.strictEqual(I18n.STRINGS.bn['switch.on'], 'চালু');
 assert.strictEqual(I18n.STRINGS.bn['switch.off'], 'বন্ধ');
 
 /* ---------- V1: version stamps ---------- */
-assert.strictEqual(pkg.version, '2.4.5', 'package.json version must be 2.4.5');
-assert.ok(/versionCode 21/.test(gradle), 'build.gradle versionCode must be 21');
-assert.ok(/versionName "2.4.5"/.test(gradle), 'build.gradle versionName must be 2.4.5');
-assert.ok(/const APP_VERSION = '2.4.5'/.test(updaterSrc), 'drive-updater APP_VERSION must be 2.4.5');
-assert.ok(/const APP_VERSION_CODE = 21/.test(updaterSrc), 'drive-updater APP_VERSION_CODE must be 21');
+assert.strictEqual(pkg.version, '2.4.6', 'package.json version must be 2.4.6');
+assert.ok(/versionCode 22/.test(gradle), 'build.gradle versionCode must be 22');
+assert.ok(/versionName "2.4.6"/.test(gradle), 'build.gradle versionName must be 2.4.6');
+assert.ok(/const APP_VERSION = '2.4.6'/.test(updaterSrc), 'drive-updater APP_VERSION must be 2.4.6');
+assert.ok(/const APP_VERSION_CODE = 22/.test(updaterSrc), 'drive-updater APP_VERSION_CODE must be 22');
 
 console.log('total-spend-243: all checks passed (T1-T4, S1, V1)');

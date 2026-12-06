@@ -4,6 +4,31 @@
 
 ---
 
+## v2.4.6 — রিভিউ-ফিক্স (7 Dec 2026)
+
+**আগের সংস্করণ:** v2.4.5। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.4.6 / Android versionCode 22।
+
+> ℹ️ **ফোনে** আপডেটের পর আগের মতো একবার আবার লগইন চাইবে (versionCode 21 → 22) — ডেটা Firestore থেকে আবার সিঙ্ক হয়। **Google আবার লিংক করতে হবে না** — v2.4.4-এর Drive স্কোপই আছে, নতুন consent লাগে না।
+
+### কেন এই সংস্করণ
+
+v2.4.4-এর কোড রিভিউ (দুই দফা) থেকে পাওয়া টাকার নিরাপত্তা, ফোনের ভাঙা জিনিস আর মৃত কোডের ফিক্স — ব্যবহারকারীর সিদ্ধান্ত অনুযায়ী। Add Spend / Set Total Spend হুবহু আগের মতোই আছে; শুধু একই দুটো বোতাম কাস্টমার প্রোফাইল আর PC Customers টেবিলেও যোগ হয়েছে।
+
+### কী বদলেছে
+
+- **Delete-all:** মোডাল এখন সতর্ক করে — মুছলে অন্য ডিভাইসের ডাটাও মুছে যাবে (সিঙ্ক), সেটিংস থাকবে। মোছার আগে আসল safety backup — PC-তে আগের মতোই; ফোনে Google লিংক থাকলে Drive ব্যাকআপ, না থাকলে .itcb ডাউনলোড। মোছার পর Drive স্বয়ংক্রিয় ব্যাকআপ + সংযোগের নিজে থেকে তাজা করা বন্ধ হয়ে যায়।
+- **Restore:** ফোনেও রিস্টোরের আগে safety net (Drive ব্যাকআপ বা .itcb ডাউনলোড), সত্যি লেখাসহ।
+- **WhatsApp টেমপ্লেট Reset:** নিশ্চিতকরণ ছাড়া আর হয় না; Reset বোতাম Save থেকে সরিয়ে ওপরে নেওয়া হয়েছে। পৌঁছানো-যায়-না এমন ২ টেমপ্লেট (complete, payment) তুলে দেওয়া হয়েছে — ৫টি আছে।
+- **দৈনিক রিপোর্ট:** 12:00-তে আর Reports ভিউতে জোর করে নেওয়া হয় না — শুধু টোস্ট। দৈনিক রিপোর্ট আর কম-ব্যালেন্স সতর্কতার on/off সুইচ (Settings → সাধারণ, সিঙ্কড সেটিং, ডিফল্ট চালু)।
+- **সরানো হয়েছে:** legacy Excel/Sheets ইমপোর্ট, CSV খরচ ইমপোর্ট, CSV এক্সপোর্ট (৪টি), MCP screen-state চেইন, Diagnostics-এর Test save বোতাম, মৃত কোড (`Core.monthly()`, `STATUS_BN`, `Store.stampRecord()`, রসিদের margin/txRemaining, `cancelFirstBridgeCycle` হুক), ৩৩টি মৃত i18n কী, মৃত আইকন ফাইল, মৃত CSS `.mcp-conn`। `pc-firestore-sync.js`-এর overspend গার্ড তুলে দেওয়া হয়েছে — অ্যাপের মতোই overspend এখন Due হয়।
+- **ফোন:** Open-folder বোতাম লুকানো (ফোনে লোকাল ফোল্ডার নেই), ভুল "cloud off" লেখা আর "Documents ফোল্ডারে ব্যাকআপ" লেখা ঠিক করা হয়েছে। টগল Google লিংক না থাকলে আর ON দেখায় না।
+- **সাজানো:** Show Mumax এখন Bridge সেকশনে ("Check for commands now"-এর পাশে); "Load dollars!" ব্যানার এখন Fund ভিউ খোলা বোতাম; ডলার রেট/মার্জিন শুধু Dashboard-এ; ফান্ড লোড মানেই ডলার কেনা — সব লোড লগে থাকলে "Import fund loads" বোতাম লুকায়; App update এখন About কার্ডের ভেতরের সারি; Activity log ভাঁজ করা, Backup-এর নিচে।
+- **নতুন:** কাস্টমার প্রোফাইলে ছবি (শুধু এই ডিভাইসেই থাকে — সিঙ্ক হয় না) + পেইজের লিংক (টেক্সট, সিঙ্ক হয়)। প্রোফাইলে ছবি ও ক্লিক করা যায় এমন পেইজ লিংক দেখায়।
+- **লেখা:** "See SYNC-SETUP.md / PC-SCHEDULE.md" লেখা সরানো; "Running with Due" → "Due"; তারিখ ফিল্টারের dd/mm hint সরানো; Reports-এ "Days left" কলাম শুধু dated খরচ থাকলে দেখায়; ৫টি অনুপস্থিত অডিট লেবেল (BN+EN) যোগ করা হয়েছে।
+- **সংস্করণ:** `package.json` 2.4.6; `src/drive-updater.js` APP_VERSION 2.4.6 + APP_VERSION_CODE 22; `android/app/build.gradle` versionCode 21 → 22, versionName 2.4.6; `MainActivity.java` error.html `?v=2.4.6`; `src/index.html` verTxt 2.4.6; `src/app.js`-এর fallback `'2.4.6'`। `src/core.js`-এর গণিত ছোঁয়া হয়নি; লোগো আঁকা/রং বদলানো হয়নি।
+
+---
+
 ## v2.4.5 — আইকন আপডেট (7 Dec 2026)
 
 **আগের সংস্করণ:** v2.4.4। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.4.5 / Android versionCode 21।

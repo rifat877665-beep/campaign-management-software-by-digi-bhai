@@ -86,13 +86,4 @@ function approx(a, b, msg) { assert.ok(Math.abs(a - b) < 1e-9, (msg || '') + ' e
   const kept = C.ensure({ settings: {}, customers: [], tx: [], fund: [], dollarPurchases: [{ id: 'p1', date: '2026-12-01', usd: 10, rate: 140, bdt: 1400 }] });
   assert.strictEqual(kept.dollarPurchases.length, 1, 'ensure keeps an existing log');
 }
-// mergeImport replace: পুরনো স্প্রেডশিটে লগ নেই — তবু লগ মুছবে না।
-{
-  const db = C.defaultDb();
-  db.dollarPurchases.push({ id: 'p1', date: '2026-12-01', usd: 100, rate: 136.5, bdt: 13650 });
-  const parsed = C.parseLegacy({ dashboard: [], customers: [], tracker: [], fund: [] });
-  const out = C.mergeImport(db, parsed, 'replace');
-  assert.strictEqual(out.dollarPurchases.length, 1, 'replace import must not wipe the purchase log');
-  assert.strictEqual(out.dollarPurchases[0].id, 'p1');
-}
 console.log('core tests passed');

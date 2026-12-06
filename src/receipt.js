@@ -35,7 +35,9 @@
   /* একটি লেনদেনের রসিদের ডাটা — tx ও db-র আসল রেকর্ড থেকে।
      remaining: এই পেমেন্টসহ কাস্টমারের বর্তমান অবশিষ্ট ব্যালান্স
      (customerSummary থেকে — গ্রাহক "আমার ব্যালান্স কত" জানতে চাইলে
-     এটাই উত্তর)। txRemaining: শুধু এই লেনদেনের বাকি। */
+     এটাই উত্তর)।
+     v2.4.6: মৃত ফিল্ড margin + txRemaining তুলে দেওয়া হয়েছে — রসিদ
+     মোডাল বা শেয়ার-টেক্সট কোনোটাই এগুলো দেখাত না। */
   function buildReceipt(db, tx, C) {
     if (!db || !tx || !C) return null;
     var c = (db.customers || []).find(function (x) { return x.id === tx.customerId; }) || null;
@@ -51,10 +53,8 @@
       dateLabel: fmtDate(tx.date),
       paid: k.paid,
       rate: k.rate,
-      margin: k.marginCost,
       dollars: k.dollars,
       used: k.used,
-      txRemaining: k.remaining,
       remaining: s ? s.remaining : k.remaining,
       status: k.status,
       avgPurchaseRate: C.purchaseAvgRate(db)

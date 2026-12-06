@@ -125,8 +125,24 @@ async function proofDelete(txId, proofId) {
   if (isElectron()) { const r = await window.api.proofs.del(txId, proofId); return !!r.ok; }
   return new Proofs.WebProofStore().remove(txId, proofId);
 }
+/* ---------- কাস্টমারের ছবি (v2.4.6, LOCAL-ONLY — প্রুফের মতোই) ----------
+   ছবি db-তে ঢোকে না, কখনো সিঙ্ক/ব্যাকআপে যায় না — প্রুফ স্টোরেই
+   'cust-<id>' চাবিতে থাকে (PC-তে proofs/ ফোল্ডার, ফোনে/ওয়েবে
+   localStorage)। একটাই ছবি থাকে: নতুন ছবি বসালে পুরনোটা মুছে যায়। */
+function custPhotoKey(custId) { return 'cust-' + custId; }
+async function custPhotoSet(custId, file) {
+  const key = custPhotoKey(custId);
+  for (const p of await proofList(key)) { await proofDelete(key, p.id).catch(() => {}); }
+  await proofAdd(key, file);
+}
+async function custPhotoRemove(custId) {
+  const key = custPhotoKey(custId);
+  for (const p of await proofList(key)) { await proofDelete(key, p.id).catch(() => {}); }
+}
+async function custPhotoDeleteBestEffort(custId) { try { await custPhotoRemove(custId); } catch (e) { /* উপেক্ষা */ } }
+
 /* render()-এর পর 📎 ব্যাজগুলোতে আসল সংখ্যা বসানো হয় (async — render
-   নিজে sync থাকে)। সংখ্যা ০ হলে ব্যাজ লুকিয়ে যায়। */
+নিজে sync থাকে)। সংখ্যা ০ হলে ব্যাজ লুকিয়ে যায়। */
 async function refreshProofBadges() {
   document.querySelectorAll('[data-proof-for]').forEach(async el => {
     const n = await proofCount(el.dataset.proofFor);
@@ -541,20 +557,6 @@ function applyLanguage(lang) {
   document.documentElement.lang = lang === 'bn' ? 'bn' : 'en';
   if (db && db.settings) db.settings.language = lang;
 }
-function csvText(rows) {
-  return rows.map(r => r.map(v => { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(',')).join('\r\n');
-}
-async function exportCsv(name, rows) {
-  const text = csvText(rows);
-  if (isElectron()) {
-    const r = await window.api.exportCsv(name, text);
-    if (r.ok) toast(t('msg.csvSaved'));
-  } else {
-    Store.downloadCsv(name, text);
-    toast(t('msg.csvSaved'));
-  }
-}
-
 /* ---------- মডাল ---------- */
 function closeModal() {
   $('#overlay').classList.add('hidden'); $('#overlay').innerHTML = ''; document.body.classList.remove('has-modal');
@@ -661,45 +663,15 @@ function render() {
   v.scrollTop = scroll;
   updateSyncPill();
   refreshProofBadges();
-  reportScreenState();
-}
-
-/* ---------- স্ক্রিনের অবস্থা (v2.2.0 Phase D — get_screen_state) ----------
-   প্রতিটি render()-এর পর (debounce) main-কে জানানো হয় এখন কোন পর্দা
-   খোলা, কী দেখা যাচ্ছে — main সেটা screen-state.json-এ লেখে, MCP
-   সার্ভার সেখান থেকে পড়ে। এতে কোনো গোপন কিছু নেই: শুধু view, counts,
-   নির্বাচিত কাস্টমার (প্রোফাইল খোলা থাকলে) ও ব্যালেন্স সারাংশ। */
-let screenReportTimer = null;
-function reportScreenState() {
-  if (!db || !isElectron() || !window.api.screen) return;
-  clearTimeout(screenReportTimer);
-  screenReportTimer = setTimeout(() => {
-    try {
-      let totalRemaining = 0, totalDue = 0, totalDueBdt = 0;
-      for (const c of db.customers) {
-        const s = C.customerSummary(db, c);
-        totalRemaining += s.remaining;
-        if (s.remaining < -C.EPS) { totalDue += -s.remaining; totalDueBdt += s.dueBdt; }
-      }
-      const sel = profileOpenId ? custById(profileOpenId) : null;
-      const selSummary = sel ? C.customerSummary(db, sel) : null;
-      window.api.screen.report({
-        view, viewLabel: t(NAV.find(n => n[0] === view)[2]),
-        selectedCustomer: sel ? { code: sel.code, name: sel.name, page: sel.page || '', remainingUsd: Math.round(selSummary.remaining * 100) / 100, status: selSummary.status } : null,
-        counts: { customers: db.customers.length, transactions: db.tx.length, runningTransactions: db.tx.filter(x => x.status === 'Running').length },
-        balances: { totalRemainingUsd: Math.round(totalRemaining * 100) / 100, totalDueUsd: Math.round(totalDue * 100) / 100, totalDueBdt: Math.round(totalDueBdt * 100) / 100 },
-        updatedAt: new Date().toISOString()
-      });
-    } catch (e) { /* উপেক্ষা */ }
-  }, 500);
 }
 
 /* ---------- দৈনিক ব্যালেন্স রিপোর্টের সময়-ট্রিগার (v2.3.0 Phase 2 — H1) ----------
    লোকাল-ফার্স্ট: ব্যাকগ্রাউন্ড শিডিউল নেই — নির্ধারিত সময়ে (ডিফল্ট
    12:00, Settings-এ বদলানো যায়) অ্যাপ খোলা থাকলে টাইমার ফায়ার করে
-   Reports ভিউতে নিয়ে যায় আর ব্যানার দেখায়। আজকের সময় পেরিয়ে
-   গেলে পরের দিনের জন্য আবার বসে। রিপোর্ট তৈরি নিজে শুধু পড়ে —
-   কোনো মিউটেশন নয়, তাই অডিট লাগে না। */
+   শুধু টোস্ট দেখায় (v2.4.6: Reports ভিউতে আর জোর করে নেওয়া হয় না)।
+   আজকের সময় পেরিয়ে গেলে পরের দিনের জন্য আবার বসে। রিপোর্ট তৈরি
+   নিজে শুধু পড়ে — কোনো মিউটেশন নয়, তাই অডিট লাগে না। বন্ধ করতে
+   চাইলে Settings → দৈনিক ব্যালেন্স রিপোর্ট (সিঙ্কড সেটিং)। */
 let dailyReportTimer = null, dailyReportAt = null, dailyReportAuto = false;
 function scheduleDailyReport() {
   try {
@@ -709,11 +681,12 @@ function scheduleDailyReport() {
   } catch (e) { /* টাইমার না বসলে মূল অ্যাপ থামবে না */ }
 }
 function fireDailyReport() {
+  scheduleDailyReport();
+  if (!dailyReportEnabled()) return; /* v2.4.6: বন্ধ থাকলে কিছু নয় */
   dailyReportAt = new Date().toISOString();
   dailyReportAuto = true;
-  scheduleDailyReport();
-  if (view !== 'reports') go('reports'); else render();
-  toast(t('rep.reportDueToast'));
+  toast(t('rep.reportDueToast')); /* v2.4.6: টোস্ট শুধু — Reports ভিউতে আর জোর করে নেওয়া হয় না */
+  if (view === 'reports') render();
 }
 
 /* ---------- সিঙ্ক ইন্টারভালের ইন-অ্যাপ চেক (v2.3.1 — H1) ----------
@@ -722,7 +695,7 @@ function fireDailyReport() {
    সারাংশ তাজা হয়, আর "শেষ চেক" সময় দেখায়। এই টাইমার কখনো
    খরচ টানে না — অ্যাপের কোনো Meta সংযোগ নেই; খরচ PC-র Muse
    প্রতি চক্রে MCP (অ্যাপ খোলা) বা Firestore (অ্যাপ বন্ধ) দিয়ে লেখে
-   (PC-SCHEDULE.md), আর অ্যাপের এই চেক সেটা দেখিয়ে দেয়।
+   (PC-র Muse-র শিডিউল সিঙ্ক), আর অ্যাপের এই চেক সেটা দেখিয়ে দেয়।
    সতর্কতা: $৫-এর নিচে প্রথমবার নামলে টোস্ট + অডিট এন্ট্রি; একই
    কাস্টমারকে একই দিনে দ্বিতীয়বার নয় (Report.lowBalanceAlerts)।
    কখনো "সিঙ্ক হয়েছে" বলে ভান করা হয় না — এটা শুধু লোকাল চেক,
@@ -742,7 +715,7 @@ async function runIntervalCheck() {
     if (!db) return;
     lastBalanceCheckAt = new Date().toISOString();
     const res = Report.lowBalanceAlerts(db, C, (db.settings && db.settings.lowBalanceAlerted) || {}, C.todayISO());
-    if (res.newlyLow.length) {
+    if (lowBalanceAlertsEnabled() && res.newlyLow.length) {
       db.settings.lowBalanceAlerted = res.alerted;
       await Store.save(db).catch(() => {});
       scheduleSync(); /* সতর্কতার অবস্থা পরের সিঙ্কে অন্য ডিভাইসেও যাবে (সেটিংস সিঙ্ক) */
@@ -957,16 +930,20 @@ function bridgeDescText() {
   return isElectronForBridge() ? t('bridge.desc') : t('bridge.descPhone');
 }
 function driveAutoEnabled() {
-  if (db.settings.driveAutoBackup === undefined) return !!driveToken();
-  return !!db.settings.driveAutoBackup;
+  /* v2.4.6: Google লিংক না থাকলে কখনো ON নয় — সেটিং true থাকলেও নয়। */
+  return !!driveToken() && db.settings.driveAutoBackup !== false;
 }
+/* দৈনিক রিপোর্ট / কম-ব্যালেন্স সতর্কতা চালু কি না (v2.4.6, সিঙ্কড সেটিং;
+   পুরনো ডাটায় কী নেই = চালু — এটাই আগের আচরণ)। */
+function dailyReportEnabled() { return !db || !db.settings || db.settings.dailyReportEnabled !== false; }
+function lowBalanceAlertsEnabled() { return !db || !db.settings || db.settings.lowBalanceAlertsEnabled !== false; }
 /* v2.4.3 — আধুনিক ON/OFF সুইচ: ট্র্যাক + স্লাইডিং নব। অবস্থা তিনভাবে
    বোঝা যায় — নবের জায়গা (ডানে = চালু, বামে = বন্ধ), রং (সবুজ = চালু,
    ধূসর = বন্ধ) আর লেখা (চালু/ON বা বন্ধ/OFF)। শুধু চেহারা — হ্যান্ডলার
    আর সেটিংসের চাবি আগের মতোই; টগল করলে commit() পুরো ভিউ আবার
    আঁকে, তাই সুইচের অবস্থাও সেখানেই আপডেট হয়। */
-function switchHtml(on, id, act) {
-  return `<button class="switch${on ? ' on' : ''}" id="${id}" data-act="${act}" role="switch" aria-checked="${on ? 'true' : 'false'}"><span class="sw-track"><span class="sw-knob"></span></span><span class="sw-text">${esc(t(on ? 'switch.on' : 'switch.off'))}</span></button>`;
+function switchHtml(on, id, act, disabled) {
+  return `<button class="switch${on ? ' on' : ''}" id="${id}" data-act="${act}" role="switch" aria-checked="${on ? 'true' : 'false'}"${disabled ? ' disabled' : ''}><span class="sw-track"><span class="sw-knob"></span></span><span class="sw-text">${esc(t(on ? 'switch.on' : 'switch.off'))}</span></button>`;
 }
 function setSwitchState(btn, on) {
   if (!btn) return;
@@ -995,6 +972,9 @@ async function refreshDriveSection() {
   if (!statusEl) return;
   statusEl.textContent = driveStatusText();
   if (lastEl) lastEl.textContent = driveLastBackupText();
+  /* v2.4.6: টোকেন পরে এলে/গেলে সুইচের অবস্থা + disabled-ও তাজা হয় —
+     শুধু render()-এর সময় বসানো disabled চিরকাল আটকে থাকত না। */
+  const ab = $('#driveAutoBtn'); if (ab) { setSwitchState(ab, driveAutoEnabled()); ab.disabled = !driveToken(); }
   if (!driveToken()) {
     driveState.found = null;
     if (foundEl) foundEl.textContent = wasGoogleLogin() ? t('drive.tokenGone') : t('drive.notLinkedHint');
@@ -1307,7 +1287,7 @@ function refreshBridgeLines() {
   const s = $('#bridgeStatusLine'); if (s) s.textContent = bridgeStatusText();
   const r = $('#bridgeRefreshLine'); if (r) r.textContent = bridgeRefreshText();
   const c = $('#bridgeCmdLine'); if (c) c.textContent = bridgeLastCommandText();
-  const b = $('#bridgeAutoBtn'); if (b) setSwitchState(b, bridgeAutoRefreshEnabled());
+  const b = $('#bridgeAutoBtn'); if (b) { setSwitchState(b, bridgeAutoRefreshEnabled() && !!driveToken()); b.disabled = !driveToken(); }
   refreshBridgeAutoOffLine();
   refreshBridgeScopeLine();
 }
@@ -1713,7 +1693,7 @@ function viewDashboard(v, top) {
   const mornReason = it => it.kind === 'due' ? t('status.Due') : it.kind === 'low' ? t('dash.lowBalance') : it.kind === 'pacing' ? t('dash.reasonPacing') : t('dash.reasonStalled');
   const mornAmt = it => it.kind === 'due' ? `<b class="neg">${usd(-it.s.remaining)}</b>` : it.kind === 'stalled' ? `<span class="muted">${fdate(it.detail)}</span>` : `<b>${usd(it.s.remaining)}</b>`;
   v.innerHTML = `
-  ${empty ? `<div class="card" style="margin-bottom:14px"><h3>${esc(t('dash.welcome'))}</h3><p class="muted" style="margin-top:0">${esc(t('dash.welcomeDesc'))}</p><div class="row"><button class="btn pri" data-act="importXlsx">${esc(t('dash.importExcel'))}</button><button class="btn" data-act="newCust">+ ${esc(t('cust.new'))}</button><button class="btn" data-act="restoreFile">${esc(t('dash.restoreBackup'))}</button></div></div>` : ''}
+  ${empty ? `<div class="card" style="margin-bottom:14px"><h3>${esc(t('dash.welcome'))}</h3><p class="muted" style="margin-top:0">${esc(t('dash.welcomeDesc'))}</p><div class="row"><button class="btn pri" data-act="newCust">+ ${esc(t('cust.new'))}</button><button class="btn" data-act="restoreFile">${esc(t('dash.restoreBackup'))}</button></div></div>` : ''}
   ${pageActions(`<button class="btn pri" data-act="goTx">+ ${esc(t('tx.new'))}</button><button class="btn" data-act="newCust">+ ${esc(t('cust.new'))}</button>`)}
   <div class="grid kpis">
     <div class="card kpi indigo"><small>${esc(t('dash.totalCollected'))}</small><b>${bdt(all.paid)}</b><div class="sub">${esc(txCountText(db.tx.length))}</div></div>
@@ -1726,7 +1706,7 @@ function viewDashboard(v, top) {
     <p class="muted" style="margin-top:0">${esc(t('dash.morningSub'))} · ${fdate(C.todayISO())}</p>
     ${morn.length ? `<div class="list">${morn.map(it => `<div class="it"><span>${esc(it.c.name)} <small class="muted">${esc(mornReason(it))}</small></span><span>${mornAmt(it)} ${it.c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${it.c.id}" data-kind="${Report.waKindForItem(it)}">WhatsApp</button>` : ''}</span></div>`).join('')}</div>` : '<div class="muted">' + esc(t('dash.noAlerts')) + '</div>'}
     ${dues.length ? `<div class="muted" style="margin-top:10px">${esc(t('dash.collectFrom'))}: <b>${dues.map(x => esc(x.c.name) + ' ' + usd(-x.s.remaining)).join(', ')}</b> · ${esc(t('dash.totalDue'))} ${usd(dueUsd)}</div>` : ''}
-    <div class="row" style="margin-top:12px"><button class="linklike" data-act="copyMorning">${esc(t('dash.copySummary'))}</button><button class="linklike" data-act="shareMorning">${esc(t('dash.shareSummary'))}</button></div></div>
+    <div class="row" style="margin-top:12px">${(typeof navigator !== 'undefined' && navigator.share) ? `<button class="linklike" data-act="shareMorning">${esc(t('dash.shareSummary'))}</button>` : `<button class="linklike" data-act="copyMorning">${esc(t('dash.copySummary'))}</button>`}</div></div>
   <div class="card dash-donut" style="margin-bottom:14px"><h3>${esc(t('dash.statusTitle'))}</h3>${donut([{ l: t('dash.statusRunning'), v: st.Running, c: '#12a150' }, { l: t('dash.statusCompleted'), v: st.Completed, c: '#6d63ff' }, { l: t('dash.statusPending'), v: st.Pending, c: '#d98a00' }, { l: t('dash.statusDue'), v: st.Due, c: '#d92d20' }])}</div>
   <div class="grid two" style="margin-bottom:14px">
     <div class="card dash-rate"><h3>${esc(t('dash.rateTitle'))}</h3>
@@ -1739,7 +1719,7 @@ function viewDashboard(v, top) {
     <div class="card dash-fund"><h3>${esc(t('dash.fundTitle'))}</h3>
       <div class="list"><div class="it"><span>${esc(t('dash.fundLoaded'))}</span><b>${usd(f.loaded)}</b></div><div class="it"><span>${esc(t('dash.fundUsed'))}</span><b>${usd(f.used)}</b></div><div class="it"><span>${esc(t('dash.fundRemaining'))}</span><b>${usd(f.remaining)}</b></div>
       <div class="it"><span>${esc(t(fundState === 'extra' ? 'dash.fundExtra' : fundState === 'needed' ? 'dash.fundNeed' : 'dash.fundBalanced'))}</span><b class="${fundState === 'extra' ? 'pos' : fundState === 'needed' ? 'neg' : ''}">${usd(fundState === 'balanced' ? 0 : Math.abs(fundDiff))}</b></div></div>
-      ${f.low ? `<div class="alert bad" style="margin-top:10px">${esc(t('dash.fundLow'))}</div>` : ''}</div>
+      ${f.low ? `<button class="btn sm" data-go="fund" style="margin-top:10px">${esc(t('dash.fundLow'))}</button>` : ''}</div>
   </div>
   <div class="card"><h3>${esc(t('dash.recentTx'))}</h3>${recent.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.date'))}</th><th>${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th>${esc(t('common.status'))}</th></tr></thead><tbody>${recent.map(tx => { const k = C.calcTx(tx); return `<tr><td>${fdate(tx.date)}</td><td>${esc(custName(tx.customerId))}</td><td>${esc(tx.page)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${usd(k.dollars)}</td><td>${badge(k.status)}</td></tr>`; }).join('')}</tbody></table></div>
   <div class="phone-list">${recent.map(tx => { const k = C.calcTx(tx); return `<div class="pr-row"><div class="pr-main"><div class="pr-date">${fdate(tx.date)}</div><div class="pr-name">${esc(custName(tx.customerId))}</div></div><div class="pr-money"><b class="amt">${usd(k.remaining)}</b><small class="muted">${esc(t('tx.left'))}</small></div><button class="btn sm" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button></div>`; }).join('')}</div>
@@ -1760,7 +1740,7 @@ function custTable() {
   if (!rows.length) return `<div class="empty">${db.customers.length ? esc(t('cust.emptySearch')) : esc(t('cust.emptyNone'))}${ui.cust.q ? `<div style="margin-top:12px"><button class="btn" data-act="clearCustSearch">${esc(t('cust.clearSearch'))}</button></div>` : ''}</div>`;
   return `<table><thead><tr><th>${esc(t('cust.id'))}</th><th class="name-col">${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th>${esc(t('common.phone'))}</th><th class="r">${esc(t('cust.txCount'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('cust.received'))}</th><th class="r">${esc(t('cust.used'))}</th><th class="r">${esc(t('cust.remaining'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>
   ${rows.map(({ c, s }) => `<tr><td>${esc(c.code)}</td><td class="name-col"><b>${esc(c.name)}</b></td><td>${esc(c.page)}</td><td>${esc(c.phone)}</td><td class="r">${s.count}</td><td class="r">${bdt(s.paid)}</td><td class="r">${usd(s.received)}</td><td class="r">${usd(s.used)} ${usedPctHtml(s.used, s.received)}</td><td class="r ${negCls(s.remaining)}">${usd(s.remaining)}</td><td>${badge(s.status)}</td>
-  <td class="act">${c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${c.id}" title="${esc(t('msg.waTitle'))}">💬</button>` : ''}<button class="btn sm" data-act="profile" data-id="${c.id}">${esc(t('common.view'))}</button><button class="btn sm" data-act="editCust" data-id="${c.id}">✏️</button><button class="btn sm danger" data-act="delCust" data-id="${c.id}">🗑</button></td></tr>`).join('')}</tbody></table>`;
+  <td class="act">${(() => { const lt = latestTx(c.id); return lt ? `<button class="btn sm" data-act="addUse" data-id="${lt.id}">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="setTotalSpend" data-id="${lt.id}">${esc(t('tx.setTotalSpend'))}</button>` : ''; })()}${c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${c.id}" title="${esc(t('msg.waTitle'))}">💬</button>` : ''}<button class="btn sm" data-act="profile" data-id="${c.id}">${esc(t('common.view'))}</button><button class="btn sm" data-act="editCust" data-id="${c.id}">✏️</button><button class="btn sm danger" data-act="delCust" data-id="${c.id}">🗑</button></td></tr>`).join('')}</tbody></table>`;
 }
 /* ফোনের কাস্টমার কার্ড (প্ল্যান §2.2): নাম + স্ট্যাটাস, পেইজ/ফোন,
    বড় বাকি $, প্রোগ্রেস বার + %, অ্যাকশন সর্বোচ্চ ৩টি/সারি।
@@ -1793,14 +1773,14 @@ function custCards() {
   }).join('');
 }
 function viewCustomers(v, top) {
-  top.innerHTML = `<button class="btn" data-act="exportCust">⬇ CSV</button><button class="btn pri" data-act="newCust">+ ${esc(t('cust.new'))}</button>`;
+  top.innerHTML = `<button class="btn pri" data-act="newCust">+ ${esc(t('cust.new'))}</button>`;
   /* ফোনে স্ট্যাটাস ফিল্টার "🔍 ফিল্টার" টগলের পেছনে (Transactions-এর মতো)। */
   const filtersCollapsed = !ui.cust.filtersOpen && typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width:820px)').matches;
-  v.innerHTML = `${pageActions(`<button class="btn pri" data-act="newCust">+ ${esc(t('cust.new'))}</button>`, `<button class="btn" data-act="exportCust">⬇ CSV</button>`)}
+  v.innerHTML = `${pageActions(`<button class="btn pri" data-act="newCust">+ ${esc(t('cust.new'))}</button>`, ``)}
   <div class="toolbar"><input class="search" id="fq" placeholder="${esc(t('cust.searchPh'))}" value="${esc(ui.cust.q)}">
   <span class="muted" id="fc"></span></div>
   <button class="btn filter-toggle" data-act="toggleCustFilters">${esc(t('tx.filterToggle'))}</button>
-  <div class="cust-filters ${filtersCollapsed ? 'collapsed' : ''}" id="custFilters"><select id="fs"><option value="">${esc(t('cust.allStatus'))}</option>${['Active', 'Running with Due', 'Due', 'Pending', 'Settled', 'New'].map(s => `<option value="${s}" ${ui.cust.status === s ? 'selected' : ''}>${esc(t('status.' + s))}</option>`).join('')}</select></div>
+  <div class="cust-filters ${filtersCollapsed ? 'collapsed' : ''}" id="custFilters"><select id="fs"><option value="">${esc(t('cust.allStatus'))}</option>${['Active', 'Due', 'Pending', 'Settled', 'New'].map(s => `<option value="${s}" ${ui.cust.status === s ? 'selected' : ''}>${esc(t('status.' + s))}</option>`).join('')}</select></div>
   <div class="tablewrap" id="tbl">${custTable()}</div>
   <div class="phone-cards" id="ccards">${custCards()}</div>`;
   const upd = () => { $('#tbl').innerHTML = custTable(); $('#ccards').innerHTML = custCards(); $('#fc').textContent = custCountText(custRows().length); refreshProofBadges(); };
@@ -1809,20 +1789,43 @@ function viewCustomers(v, top) {
   $('#fc').textContent = custCountText(custRows().length);
 }
 function custForm(c) {
+  /* নতুন কাস্টমারের আইডি ফর্ম খোলার সময়ই ঠিক হয় — যাতে সংরক্ষণের
+     আগেও ছবি attach করা যায় (ছবি cust id দিয়ে বাঁধা থাকে)। */
+  const formCustId = c ? c.id : C.uid();
   modal({
     title: c ? t('cust.edit') : t('cust.new'),
     extraFooter: c ? `<button class="btn danger" data-act="delCustForm" data-id="${c.id}">${esc(t('cust.deleteCust'))}</button>` : '',
     body: `<div class="form"><label class="full">${esc(t('cust.nameLabel'))}<input name="name" value="${esc(c && c.name)}"></label>
       <label class="full">${esc(t('cust.pageLabel'))}<input name="page" value="${esc(c && c.page)}"></label>
+      <label class="full">${esc(t('cust.pageUrlLabel'))}<input name="pageUrl" value="${esc(c && c.pageUrl)}" placeholder="https://www.facebook.com/..."></label>
       <label>${esc(t('cust.phoneLabel'))}<input name="phone" value="${esc(c && c.phone)}" placeholder="01XXXXXXXXX"></label>
-      <label>${esc(t('cust.codeLabel'))}<input name="code" value="${esc(c ? c.code : C.nextCustId(db))}"></label></div>
+      <label>${esc(t('cust.codeLabel'))}<input name="code" value="${esc(c ? c.code : C.nextCustId(db))}"></label>
+      <div class="full"><div class="row"><button type="button" class="btn sm" data-act="attachCustPhoto" data-id="${formCustId}">${esc(t('cust.addPhoto'))}</button><button type="button" class="btn sm" data-act="removeCustPhoto" data-id="${formCustId}">${esc(t('cust.removePhoto'))}</button><span class="muted" id="custPhotoLbl"></span></div><input type="file" id="custPhotoInput" accept="image/*" capture="environment" style="display:none"><div class="hint">${esc(t('cust.photoHint'))}</div><div class="full" id="custPhotoPrev" style="margin-top:8px"></div></div></div>
       <div class="hint">${esc(t('cust.phoneHint'))}</div>`,
+    onOpen: ov => {
+      const prev = ov.querySelector('#custPhotoPrev');
+      const lbl = ov.querySelector('#custPhotoLbl');
+      const showPhoto = async () => {
+        const items = await proofDataUrls(custPhotoKey(formCustId));
+        if (prev) prev.innerHTML = items.length ? `<img src="${items[0].dataUrl}" alt="" style="max-width:120px;max-height:120px;border-radius:10px">` : '';
+        if (lbl) lbl.textContent = items.length ? '📷' : '';
+      };
+      showPhoto();
+      const inp = ov.querySelector('#custPhotoInput');
+      if (inp) inp.addEventListener('change', async e => {
+        const file = e.target.files && e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        try { await custPhotoSet(formCustId, file); toast(t('proof.added')); showPhoto(); }
+        catch (err) { toast(t('proof.invalid'), true); }
+      });
+    },
     onSave: async d => {
       d.name = d.name.trim(); if (!d.name) { toast(t('cust.needName'), true); return false; }
       const dup = db.customers.find(x => x.name.toLowerCase() === d.name.toLowerCase() && (!c || x.id !== c.id));
       if (dup && !(await confirmBox(`"${esc(d.name)}" ${esc(t('cust.dupConfirm'))}`))) return false;
-      if (c) { const oldName = c.name; Object.assign(c, { name: d.name, page: d.page.trim(), phone: d.phone.trim(), code: d.code.trim() || c.code }); await commit(t('cust.updated'), [{ type: 'customers', id: c.id }]); audit('customer.edit', oldName === d.name ? d.name : oldName + ' → ' + d.name); }
-      else { const nc = { id: C.uid(), code: d.code.trim() || C.nextCustId(db), name: d.name, page: d.page.trim(), phone: d.phone.trim() }; db.customers.push(nc); await commit(t('cust.added'), [{ type: 'customers', id: nc.id }]); audit('customer.add', nc.name); }
+      if (c) { const oldName = c.name; Object.assign(c, { name: d.name, page: d.page.trim(), pageUrl: d.pageUrl.trim(), phone: d.phone.trim(), code: d.code.trim() || c.code }); await commit(t('cust.updated'), [{ type: 'customers', id: c.id }]); audit('customer.edit', oldName === d.name ? d.name : oldName + ' → ' + d.name); }
+      else { const nc = { id: formCustId, code: d.code.trim() || C.nextCustId(db), name: d.name, page: d.page.trim(), pageUrl: d.pageUrl.trim(), phone: d.phone.trim() }; db.customers.push(nc); await commit(t('cust.added'), [{ type: 'customers', id: nc.id }]); audit('customer.add', nc.name); }
     }
   });
 }
@@ -1832,10 +1835,17 @@ function profile(id) {
   const txs = db.tx.filter(tx => tx.customerId === id).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   modal({
     title: c.name + ' ' + t('profile.titleSuffix'), wide: true, noFooter: true,
-    body: `<div class="row" style="justify-content:space-between;margin-bottom:12px"><div><div class="muted">${esc(c.code)} · ${esc(c.page || t('profile.noPage'))} · ${esc(c.phone || t('profile.noPhone'))}</div></div><div class="row no-print profile-wa">
+    onOpen: async ov => {
+      const box = ov.querySelector('#custPhotoBox');
+      if (!box) return;
+      const items = await proofDataUrls(custPhotoKey(id));
+      if (items.length) box.innerHTML = `<img src="${items[0].dataUrl}" alt="" style="max-width:120px;max-height:120px;border-radius:10px">`;
+    },
+    body: `<div id="custPhotoBox" style="margin-bottom:12px"></div>
+    <div class="row" style="justify-content:space-between;margin-bottom:12px"><div><div class="muted">${esc(c.code)} · ${esc(c.page || t('profile.noPage'))} · ${esc(c.phone || t('profile.noPhone'))}${c.pageUrl ? ` · <a href="${esc(c.pageUrl)}" target="_blank" rel="noopener">${esc(t('profile.pageLink'))}</a>` : ''}</div></div><div class="row no-print profile-wa">
       ${c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="update">${esc(t('profile.updateMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="due">${esc(t('profile.dueMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="paused">${esc(t('profile.pausedMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="started" data-tx="${txs.length ? txs[0].id : ''}">${esc(t('profile.startedMsg'))}</button>` : ''}
       <button class="btn sm print-btn" data-act="print">${esc(t('profile.print'))}</button><div class="more-wrap phone-only"><button class="btn sm more-btn" data-act="moreMenu" aria-label="${esc(t('common.more'))}">⋯</button><div class="more-menu"><button class="btn sm" data-act="print">${esc(t('profile.print'))}</button></div></div></div></div>
-    <div class="row" style="margin-bottom:12px"><button class="btn sm" data-act="viewCustProofs" data-id="${id}" style="display:none">📎 <span data-proof-for-cust="${id}"></span> ${esc(t('profile.proofs'))}</button><button class="btn sm" data-act="editCust" data-id="${id}">✏️ ${esc(t('common.edit'))}</button></div>
+    <div class="row" style="margin-bottom:12px"><button class="btn sm" data-act="viewCustProofs" data-id="${id}" style="display:none">📎 <span data-proof-for-cust="${id}"></span> ${esc(t('profile.proofs'))}</button><button class="btn sm" data-act="editCust" data-id="${id}">✏️ ${esc(t('common.edit'))}</button>${txs.length ? `<button class="btn sm" data-act="addUse" data-id="${txs[0].id}">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="setTotalSpend" data-id="${txs[0].id}">${esc(t('tx.setTotalSpend'))}</button>` : ''}</div>
     <div class="grid profile-kpis">
       <div class="card kpi"><small>${esc(t('profile.totalPaid'))}</small><b class="amt">${bdt(s.paid)}</b></div><div class="card kpi"><small>${esc(t('profile.received'))}</small><b class="amt">${usd(s.received)}</b></div>
       <div class="card kpi"><small>${esc(t('profile.used'))}</small><b class="amt">${usd(s.used)}</b><div class="sub">${usedPctHtml(s.used, s.received, '')}</div></div><div class="card kpi ${s.remaining < -C.EPS ? 'bad' : 'ok'}"><small>${esc(t('profile.remaining'))} (${esc(t('status.' + s.status))})</small><b class="amt">${usd(s.remaining)}</b>${s.dueBdt ? `<div class="sub">${esc(t('profile.dueBdt'))} ${bdt(s.dueBdt)}</div>` : ''}</div></div>
@@ -1915,18 +1925,18 @@ function txCards() {
   }).join('');
 }
 function viewTx(v, top) {
-  top.innerHTML = `<button class="btn" data-act="exportTx">⬇ CSV</button><button class="btn pri" data-act="newTx">+ ${esc(t('tx.new'))}</button>`;
+  top.innerHTML = `<button class="btn pri" data-act="newTx">+ ${esc(t('tx.new'))}</button>`;
   const f = ui.tx;
   /* v2.1.5: ফোনে ফিল্টার ব্লক "🔍 ফিল্টার" টগলের পেছনে — ডিফল্টে বন্ধ,
      টেবিলই প্রথমে দেখা যাবে। ডেস্কটপে টগল লুকানো, ফিল্টার সবসময় খোলা। */
   const filtersCollapsed = !ui.tx.filtersOpen && typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width:820px)').matches;
-  v.innerHTML = `${pageActions(`<button class="btn pri" data-act="newTx">+ ${esc(t('tx.new'))}</button>`, `<button class="btn" data-act="exportTx">⬇ CSV</button>`)}
+  v.innerHTML = `${pageActions(`<button class="btn pri" data-act="newTx">+ ${esc(t('tx.new'))}</button>`, ``)}
   <div class="tx-total-strip" id="txStrip">${txStripHtml(txRows())}</div>
   <button class="btn filter-toggle" id="filterToggle" data-act="toggleFilters">${esc(t('tx.filterToggle'))}</button>
   <div class="toolbar tx-filters ${filtersCollapsed ? 'collapsed' : ''}" id="txFilters"><input class="search" id="tq" placeholder="${esc(t('tx.searchPh'))}" value="${esc(f.q)}">
   <select id="tc"><option value="">${esc(t('tx.allCust'))}</option>${db.customers.map(c => `<option value="${c.id}" ${f.cust === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
   <select id="ts"><option value="">${esc(t('tx.allStatus'))}</option>${['Active', 'Completed', 'Pending', 'Due'].map(s => `<option value="${s}" ${f.status === s ? 'selected' : ''}>${esc(t('status.' + s))}</option>`).join('')}</select>
-  <label class="muted">${esc(t('common.from'))} <input type="date" id="tf" value="${f.from}"> <span class="hint">dd/mm/yyyy</span></label><label class="muted">${esc(t('common.to'))} <input type="date" id="tt" value="${f.to}"> <span class="hint">dd/mm/yyyy</span></label>
+  <label class="muted">${esc(t('common.from'))} <input type="date" id="tf" value="${f.from}"></label><label class="muted">${esc(t('common.to'))} <input type="date" id="tt" value="${f.to}"></label>
   <button class="eye-btn icon-only" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}" aria-label="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈' : '👁️'}</button></div>
   <div class="tablewrap" id="tbl">${txTable()}</div>
   <div class="phone-cards" id="tcards">${txCards()}</div>`;
@@ -2084,11 +2094,11 @@ function viewCustProofs(custId) {
 
 /* ---------- অ্যাড ফান্ড ---------- */
 function viewFund(v, top) {
-  top.innerHTML = `<button class="btn" data-act="exportFund">⬇ CSV</button><button class="btn pri" data-act="newFund">+ ${esc(t('fund.new'))}</button>`;
+  top.innerHTML = `<button class="btn pri" data-act="newFund">+ ${esc(t('fund.new'))}</button>`;
   const f = C.fundSummary(db);
   const pr = purchaseRateInfo();
   const rows = [...db.fund].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  v.innerHTML = `${pageActions(`<button class="btn pri" data-act="newFund">+ ${esc(t('fund.new'))}</button>`, `<button class="btn" data-act="exportFund">⬇ CSV</button>`)}
+  v.innerHTML = `${pageActions(`<button class="btn pri" data-act="newFund">+ ${esc(t('fund.new'))}</button>`, ``)}
   <div class="grid kpis fund-kpis">
     <div class="card kpi"><small>${esc(t('fund.totalLoaded'))}</small><b>${usd(f.loaded)}</b><div class="sub">${esc(t('fund.totalCost'))} ${bdt(f.cost)}</div></div>
     <div class="card kpi"><small>${esc(t('fund.totalUsed'))}</small><b>${usd(f.used)}</b></div>
@@ -2111,17 +2121,22 @@ function purchaseRateInfo() {
 function buySectionHtml() {
   const pr = purchaseRateInfo();
   const rows = [...(db.dollarPurchases || [])].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  /* v2.4.6: ফান্ড লোড মানেই ডলার কেনা — তাই যেসব লোড এখনো কেনার লগে
+     নেই, শুধু সেগুলোর জন্য 'Import fund loads' দেখায়; সব লোড লগে
+     থাকলে বোতাম লুকানো। */
+  const loadKey = (date, usd, rate) => [date, +usd, +rate].join('|');
+  const seenLoadKeys = new Set(rows.map(p => loadKey(p.date, p.usd, p.rate)));
+  const unimportedLoads = (db.fund || []).filter(f => !seenLoadKeys.has(loadKey(f.date, f.usd, f.rate))).length;
   return `<section class="card" style="margin-top:14px"><h3>${esc(t('buy.title'))}</h3>
   <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('buy.desc'))}</p>
   <div class="list">
     <div class="it"><span>${esc(pr.source === 'log' ? t('buy.avgFromLog') : t('buy.avgFallback'))}</span><b>${bdt(pr.avg)}</b></div>
     <div class="it"><span>${esc(t('buy.countLabel'))}</span><b>${pr.count} · $${N(pr.totalUsd)}</b></div>
   </div>
-  <div class="row" style="margin-top:10px"><button class="btn pri" data-act="newPurchase">+ ${esc(t('buy.new'))}</button><button class="btn" data-act="importFundLoads">${esc(t('buy.importFundLoads'))}</button></div>
+  <div class="row" style="margin-top:10px"><button class="btn pri" data-act="newPurchase">+ ${esc(t('buy.new'))}</button>${unimportedLoads ? `<button class="btn" data-act="importFundLoads">${esc(t('buy.importFundLoads'))}</button>` : ''}</div>
+  ${unimportedLoads ? `<p class="hint" style="margin-top:10px">${esc(t('buy.unimportedHint'))}</p>` : ''}
   <div class="tablewrap" style="margin-top:10px">${rows.length ? `<table><thead><tr><th>${esc(t('common.date'))}</th><th class="r">${esc(t('buy.amount'))}</th><th class="r">${esc(t('buy.rate'))}</th><th class="r">${esc(t('buy.total'))}</th><th></th></tr></thead><tbody>${rows.map(p => `<tr><td>${fdate(p.date)}</td><td class="r">${usd(p.usd)}</td><td class="r">${N(p.rate)}</td><td class="r">${bdt(p.bdt != null ? p.bdt : p.usd * p.rate)}</td><td class="act"><button class="btn sm danger" data-act="delPurchase" data-id="${p.id}">🗑</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">' + esc(t('buy.empty')) + '</div>'}</div>
-  <div class="phone-cards">${rows.length ? rows.map(p => `<article class="pcard"><div class="pc-row1"><div class="pr-main"><div class="pr-date">${fdate(p.date)}</div><div class="pc-source">${esc(t('buy.rate'))} ${N(p.rate)}</div></div><div class="pc-remaining"><b class="amt">${usd(p.usd)}</b><br><small class="muted">${bdt(p.bdt != null ? p.bdt : p.usd * p.rate)}</small></div></div><div class="pc-actions"><button class="btn danger" data-act="delPurchase" data-id="${p.id}">🗑 ${esc(t('common.delete'))}</button></div></article>`).join('') : '<div class="empty">' + esc(t('buy.empty')) + '</div>'}</div>    <details style="margin-top:10px"><summary>${esc(t('csv.guide'))}</summary><p class="muted" style="line-height:1.7">${esc(t('csv.guideBody'))}</p></details>
-    <div class="row" style="margin-top:10px"><button class="btn" data-act="downloadSpendCsvTemplate">${esc(t('csv.template'))}</button><button class="btn pri" data-act="importSpendCsv">${esc(t('csv.btn'))}</button></div>
-    ${lastSpendImportHtml()}</section>`;
+  <div class="phone-cards">${rows.length ? rows.map(p => `<article class="pcard"><div class="pc-row1"><div class="pr-main"><div class="pr-date">${fdate(p.date)}</div><div class="pc-source">${esc(t('buy.rate'))} ${N(p.rate)}</div></div><div class="pc-remaining"><b class="amt">${usd(p.usd)}</b><br><small class="muted">${bdt(p.bdt != null ? p.bdt : p.usd * p.rate)}</small></div></div><div class="pc-actions"><button class="btn danger" data-act="delPurchase" data-id="${p.id}">🗑 ${esc(t('common.delete'))}</button></div></article>`).join('') : '<div class="empty">' + esc(t('buy.empty')) + '</div>'}</div></section>`;
 }
 function purchaseForm() {
   modal({
@@ -2198,13 +2213,16 @@ function repRange() {
   return ['0000-00-00', '9999-99-99'];
 }
 function viewReports(v, top) {
-  top.innerHTML = `<button class="btn" data-act="exportRep">⬇ ${esc(t('rep.title'))} CSV</button><button class="eye-btn icon-only" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}" aria-label="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈' : '👁️'}</button>`;
+  top.innerHTML = `<button class="eye-btn icon-only" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}" aria-label="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈' : '👁️'}</button>`;
   const [from, to] = repRange();
   /* v2.3.0 Phase 2 (H1) — দৈনিক ব্যালেন্স রিপোর্ট: প্রত্যেক কাস্টমার
      (fund − spend = অবশিষ্ট), $৫-এর নিচে ফ্ল্যাগ, days-left শুধু
      আসল তারিখ-সহ খরচ থাকলে — নইলে "—" (অ্যাপে সেই লগ নেই বলে
      Report.datedSpendEvents() খালি; আন্দাজি সংখ্যা কখনো নয়)। */
   const balRows = Report.balanceRows(db, C);
+  /* v2.4.6: কোনো কাস্টমারের dated খরচ না থাকলে 'Days left' কলাম
+     লুকানো — নইলে সবার কাছে চিরকাল '—' দেখাত। */
+  const showDaysLeft = balRows.some(r => r.daysLeft != null);
   const balFlag = r => r.due ? `<span class="badge b-Due">${esc(t('status.Due'))}</span>` : r.low ? `<span class="badge b-Pending">${esc(t('dash.lowBalance'))}</span>` : '<span class="muted">—</span>';
   const balRowCls = r => r.due ? 'bal-due' : r.low ? 'bal-low' : '';
   const txs = db.tx.filter(tx => tx.date >= from && tx.date <= to);
@@ -2220,19 +2238,19 @@ function viewReports(v, top) {
      PC-তে Dashboard-এই থাকে (CSS: .rep-donut ডেস্কটপে লুকানো)। */
   const st = { Running: 0, Completed: 0, Pending: 0, Due: 0 };
   db.tx.forEach(tx => { const k = C.calcTx(tx); if (k.status === 'Due') st.Due++; else if (tx.status in st) st[tx.status]++; else st.Running++; });
-  v.innerHTML = `${pageActions(`<button class="eye-btn icon-only" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}" aria-label="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈' : '👁️'}</button>`, `<button class="btn" data-act="exportRep">⬇ ${esc(t('rep.title'))} CSV</button>`)}
+  v.innerHTML = `${pageActions(`<button class="eye-btn icon-only" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}" aria-label="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈' : '👁️'}</button>`, ``)}
   <div class="card" style="margin-bottom:14px"><h3>${esc(t('rep.dailyTitle'))}</h3>
   ${dailyReportAuto ? `<div class="alert bad" style="margin-bottom:10px">${esc(t('rep.autoBanner'))}</div>` : ''}
   <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('rep.dailyDesc'))}<br>${esc(t('rep.dailyLocalNote'))}</p>
   <p class="hint">${esc(t('rep.daysLeftHint'))}</p>
   <div class="row" style="margin-bottom:12px"><button class="btn pri sm" data-act="genDailyReport">${esc(t('rep.generateNow'))}</button><button class="btn sm" data-act="copyDailyReport">${esc(t('rep.copyAll'))}</button>${dailyReportAt ? `<span class="muted">${esc(t('rep.generatedAt'))}: ${esc(new Date(dailyReportAt).toLocaleString())}</span>` : ''}${lastBalanceCheckAt ? `<span class="muted">${esc(t('rep.lastChecked'))}: ${esc(new Date(lastBalanceCheckAt).toLocaleString())}</span>` : ''}</div>
-  ${balRows.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.name'))}</th><th class="r">${esc(t('cust.received'))}</th><th class="r">${esc(t('cust.used'))}</th><th class="r">${esc(t('cust.remaining'))}</th><th class="r">${esc(t('rep.daysLeft'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>${balRows.map(r => `<tr class="${balRowCls(r)}"><td><b>${esc(r.c.name)}</b></td><td class="r">${usd(r.received)}</td><td class="r">${usd(r.used)}</td><td class="r ${negCls(r.remaining)}">${usd(r.remaining)}</td><td class="r">${r.daysLeft == null ? '—' : r.daysLeft}</td><td>${balFlag(r)}</td><td class="act">${r.c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${r.c.id}" data-kind="${Report.waKindForRow(r)}">WhatsApp</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
-  <div class="phone-cards">${balRows.map(r => `<article class="pcard ${balRowCls(r)}"><div class="pc-row1"><b class="pc-name">${esc(r.c.name)}</b>${balFlag(r)}</div><div class="pc-money"><div class="pc-amounts"><span>${esc(t('cust.received'))} ${usd(r.received)}</span><span class="muted">${esc(t('cust.used'))} ${usd(r.used)} · ${esc(t('rep.daysLeft'))} ${r.daysLeft == null ? '—' : r.daysLeft}</span></div><div class="pc-remaining"><small class="muted">${esc(t('cust.remaining'))}</small><br><b class="amt ${negCls(r.remaining)}">${usd(r.remaining)}</b></div></div>${r.c.phone ? `<div class="pc-actions"><button class="btn wa" data-act="wa" data-id="${r.c.id}" data-kind="${Report.waKindForRow(r)}">💬 WhatsApp</button></div>` : ''}</article>`).join('')}</div>` : '<div class="empty">' + esc(t('rep.noClients')) + '</div>'}</div>
+  ${balRows.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.name'))}</th><th class="r">${esc(t('cust.received'))}</th><th class="r">${esc(t('cust.used'))}</th><th class="r">${esc(t('cust.remaining'))}</th>${showDaysLeft ? `<th class="r">${esc(t('rep.daysLeft'))}</th>` : ''}<th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>${balRows.map(r => `<tr class="${balRowCls(r)}"><td><b>${esc(r.c.name)}</b></td><td class="r">${usd(r.received)}</td><td class="r">${usd(r.used)}</td><td class="r ${negCls(r.remaining)}">${usd(r.remaining)}</td>${showDaysLeft ? `<td class="r">${r.daysLeft == null ? '—' : r.daysLeft}</td>` : ''}<td>${balFlag(r)}</td><td class="act">${r.c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${r.c.id}" data-kind="${Report.waKindForRow(r)}">WhatsApp</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+  <div class="phone-cards">${balRows.map(r => `<article class="pcard ${balRowCls(r)}"><div class="pc-row1"><b class="pc-name">${esc(r.c.name)}</b>${balFlag(r)}</div><div class="pc-money"><div class="pc-amounts"><span>${esc(t('cust.received'))} ${usd(r.received)}</span><span class="muted">${esc(t('cust.used'))} ${usd(r.used)}${showDaysLeft ? ` · ${esc(t('rep.daysLeft'))} ${r.daysLeft == null ? '—' : r.daysLeft}` : ''}</span></div><div class="pc-remaining"><small class="muted">${esc(t('cust.remaining'))}</small><br><b class="amt ${negCls(r.remaining)}">${usd(r.remaining)}</b></div></div>${r.c.phone ? `<div class="pc-actions"><button class="btn wa" data-act="wa" data-id="${r.c.id}" data-kind="${Report.waKindForRow(r)}">💬 WhatsApp</button></div>` : ''}</article>`).join('')}</div>` : '<div class="empty">' + esc(t('rep.noClients')) + '</div>'}</div>
   <div class="card rep-donut" style="margin-bottom:14px"><h3>${esc(t('dash.statusTitle'))}</h3>${donut([{ l: t('dash.statusRunning'), v: st.Running, c: '#12a150' }, { l: t('dash.statusCompleted'), v: st.Completed, c: '#6d63ff' }, { l: t('dash.statusPending'), v: st.Pending, c: '#d98a00' }, { l: t('dash.statusDue'), v: st.Due, c: '#d92d20' }])}</div>
   <div class="toolbar"><select id="rp"><option value="month">${esc(t('rep.presetMonth'))}</option><option value="last">${esc(t('rep.presetLast'))}</option><option value="30">${esc(t('rep.preset30'))}</option><option value="all">${esc(t('rep.presetAll'))}</option><option value="custom">${esc(t('rep.presetCustom'))}</option></select>
   <span id="rc" class="row ${ui.rep.preset === 'custom' ? '' : 'hidden'}"><input type="date" id="rf" value="${ui.rep.from}"> — <input type="date" id="rt" value="${ui.rep.to}"></span></div>
   <div class="grid kpis rep-kpis"><div class="card kpi indigo"><small>${esc(t('rep.totalCollected'))}</small><b>${bdt(P.paid)}</b><div class="sub">${esc(txCountText(txs.length))}</div></div>
-  <div class="card kpi"><small>${esc(t('rep.dollarsGiven'))}</small><b>${usd(P.dollars)}</b><div class="sub">${esc(t('rep.estCost'))} ${bdt(P.estCost)}</div></div>
+  <div class="card kpi"><small>${esc(t('rep.dollarsGiven'))}</small><b>${usd(P.dollars)}</b><div class="sub">${esc(t('rep.estCost'))} ${bdt(Math.round(P.estCost * 100) / 100)}</div></div>
   <div class="card kpi ${P.estProfit >= 0 ? 'ok' : 'bad'}"><small>${esc(t('rep.estProfit'))}</small><b class="${marginVisible ? '' : 'masked-val'}">${msk(bdt(P.estProfit))}</b><div class="sub">${esc(t('rep.avgRate'))} ${N(P.avgRate)}</div></div>
   <div class="card kpi"><small>${esc(t('rep.fundLoadedPeriod'))}</small><b>${usd(funds.reduce((s, f) => s + f.usd, 0))}</b></div></div>
   <details class="how-note"><summary>${esc(t('rep.howTitle'))}</summary><div class="note" style="margin-top:8px">${t('rep.profitNote')}</div></details>
@@ -2256,16 +2274,19 @@ async function viewSettings(v, top) {
   const devId = (db.syncMeta || {}).deviceId || '';
   const shortDevId = devId.length > 14 ? devId.slice(0, 7) + '…' + devId.slice(-4) : devId;
   const tplPreview = x => esc(String(x || '').replace(/\s+/g, ' ').slice(0, 60));
-  const tplRows = [['tUp', 'set.tplUpdate', s.templates.update], ['tDue', 'set.tplDue', s.templates.due], ['tPa', 'set.tplPaused', s.templates.paused], ['tLow', 'set.tplLowBalance', s.templates.lowbalance], ['tCom', 'set.tplComplete', s.templates.complete], ['tPay', 'set.tplPayment', s.templates.payment], ['tSt', 'set.tplStarted', s.templates.started]];
+  const tplRows = [['tUp', 'set.tplUpdate', s.templates.update], ['tDue', 'set.tplDue', s.templates.due], ['tPa', 'set.tplPaused', s.templates.paused], ['tLow', 'set.tplLowBalance', s.templates.lowbalance], ['tSt', 'set.tplStarted', s.templates.started]];
   /* v2.2.0 Phase B §2.6 — ইউজারের দেওয়া ক্রমে, প্রতিটি আলাদা বাক্সে:
      About (ওপরে) → ভাষা → লগইন → ডিভাইস সিঙ্ক → সাধারণ → ব্যাকআপ →
      ইমপোর্ট → WhatsApp টেমপ্লেট → Diagnostics (ভাঁজ করা) → Delete
      (একদম নিচে)। কিছুই মোছা হয়নি — শুধু সাজানো হয়েছে। */
   v.innerHTML = `<div class="set-stack">
-  <section class="card span2"><h3>${esc(t('set.aboutTitle'))}</h3>
+  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.4.6')}</span></div>
     <div class="about-logo"><img src="assets/logo-full.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
-    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))} · ${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.4.5')}</p>
+    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))}</p>
     <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
+    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.4.6')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.downloadedPath && isElectron() ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>
+    <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
+    ${updaterState.downloadedPath ? `<p class="hint">${esc(t('upd.manualFile'))}: ${esc(updaterState.downloadedPath)}<br>${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : (updaterState.status === 'available' ? `<p class="hint">${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : '')}
     <details><summary>${esc(t('set.aboutMore'))}</summary><p class="muted" style="line-height:1.8">${esc(t('set.dataDesc'))}<br><span class="data-path-line" style="font-size:12.5px;word-break:break-all">${esc(t('set.dataPath'))} ${esc(meta.dataPath || '')}</span><span class="phone-only">${esc(t('set.dataLocalOnly'))}</span></p></details>
   </section>
   <section class="card"><h3>${esc(t('set.langTitle'))}</h3>
@@ -2307,13 +2328,10 @@ async function viewSettings(v, top) {
     <div class="form" style="margin-top:10px"><label class="full">${esc(t('set.deviceLabel'))}<input id="sDevice" value="${esc(s.deviceName || '')}" placeholder="e.g. My PC / আমার ফোন"></label></div>
     <div class="row" style="margin-top:10px"><span class="sp"></span><button class="btn sm" data-act="saveDeviceName">${esc(t('common.save'))}</button></div>
   </section>
-  <section class="card" id="auditSection"><h3>${esc(t('audit.title'))}</h3>
-    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('audit.desc'))}</p>
-    <div class="row" style="margin-top:12px"><button class="btn sm" data-act="auditRefresh">${esc(t('audit.refresh'))}</button></div>
-    <div id="auditList" class="list list-scroll" style="margin-top:10px"><span class="muted">${esc(t('common.loading'))}</span></div></section>
   <section class="card"><h3>${esc(t('set.generalTitle'))}</h3>
-    <div class="form"><label>${esc(t('dash.baseRate'))}<input type="number" step="any" id="sBase" value="${s.baseRate}"></label>
-    <label>${esc(t('dash.baseMargin'))}<input type="number" step="any" id="sMargin" value="${s.marginPct}"></label>
+    <p class="hint" style="margin-top:0">${esc(t('set.rateOnDashboard'))}</p>
+    <p class="hint">${esc(t('set.syncedNote'))}</p>
+    <div class="form">
     <label>${esc(t('set.lowFundLabel'))}<input type="number" step="any" id="sLow" value="${s.lowFundUsd}"></label>
     <label>${esc(t('set.lowBalLabel'))}<input type="number" step="any" id="sLowB" value="${s.lowBalanceUsd}"></label>
     <label>${esc(t('set.reportTimeLabel'))}<input type="time" id="sReportTime" value="${esc(Report.reportTime(db))}"></label>
@@ -2322,15 +2340,23 @@ async function viewSettings(v, top) {
     <label>${esc(t('set.themeLabel'))}<select id="sTheme"><option value="light" ${s.theme === 'light' ? 'selected' : ''}>${esc(t('set.themeLight'))}</option><option value="dark" ${s.theme === 'dark' ? 'selected' : ''}>${esc(t('set.themeDark'))}</option><option value="system" ${s.theme === 'system' ? 'selected' : ''}>${esc(t('set.themeSystem'))}</option></select></label></div>
     <p class="hint">${esc(t('set.reportTimeHint'))}</p>
     <p class="hint">${esc(t('set.syncIntervalHint'))}</p>
+    <div class="row" style="margin-top:10px"><span>${esc(t('set.dailyReportLabel'))}</span><span class="sp"></span>${switchHtml(dailyReportEnabled(), 'dailyReportBtn', 'dailyReportToggle')}</div>
+    <p class="hint">${esc(t('set.dailyReportHint'))}</p>
+    <div class="row" style="margin-top:10px"><span>${esc(t('set.lowAlertLabel'))}</span><span class="sp"></span>${switchHtml(lowBalanceAlertsEnabled(), 'lowAlertBtn', 'lowAlertToggle')}</div>
+    <p class="hint">${esc(t('set.lowAlertHint'))}</p>
     ${lastBalanceCheckAt ? `<p class="hint">${esc(t('rep.lastChecked'))}: ${esc(new Date(lastBalanceCheckAt).toLocaleString())}</p>` : ''}
     <div class="row" style="margin-top:12px"><span class="sp"></span><button class="btn pri" data-act="saveSettings">${esc(t('set.saveSettings'))}</button></div></section>
   <section class="card"><h3>${esc(t('set.backupTitle'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${t('set.backupDesc')}</p>
     <div class="row"><button class="btn pri" data-act="backup">${esc(t('set.backupBtn'))}</button><button class="btn" data-act="restoreFile">${esc(t('set.restoreBtn'))}</button></div>
     <div class="sect">${esc(t('set.autoTitle'))}</div>
-    <p class="hint" style="margin-top:0">${t('set.autoDesc')}</p>
-    <div class="row"><button class="btn sm" data-act="openBackups">${esc(t('set.autoFolder'))}</button></div>
+    <p class="hint" style="margin-top:0">${t(isElectron() ? 'set.autoDesc' : 'set.autoPhoneDesc')}</p>
+    ${isElectron() ? `<div class="row"><button class="btn sm" data-act="openBackups">${esc(t('set.autoFolder'))}</button></div>` : ''}
     <div id="bl" class="list list-scroll" style="margin-top:10px"><span class="muted">${esc(t('common.loading'))}</span></div></section>
+  <section class="card" id="auditSection"><details><summary><b>${esc(t('audit.title'))}</b></summary>
+    <p class="muted" style="margin-top:10px;line-height:1.7">${esc(t('audit.desc'))}</p>
+    <div class="row" style="margin-top:12px"><button class="btn sm" data-act="auditRefresh">${esc(t('audit.refresh'))}</button></div>
+    <div id="auditList" class="list list-scroll" style="margin-top:10px"><span class="muted">${esc(t('common.loading'))}</span></div></details></section>
   <section class="card" id="driveSection"><h3>${esc(t('drive.title'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('drive.desc'))}</p>
     <div class="list">
@@ -2341,7 +2367,7 @@ async function viewSettings(v, top) {
     <div class="row" style="margin-top:12px"><button class="btn pri sm" data-act="driveBackupNow" ${driveToken() ? '' : 'disabled'}>${esc(t('drive.backupNow'))}</button><button class="btn sm" data-act="driveRestore" ${driveToken() ? '' : 'disabled'}>${esc(t('drive.restore'))}</button><button class="btn sm" data-act="driveCheck" ${driveToken() ? '' : 'disabled'}>${esc(t('drive.checkBackup'))}</button></div>
     <div class="row" style="margin-top:10px"><button class="btn sm" data-act="driveCheckPermission" ${driveToken() ? '' : 'disabled'}>${esc(t('drive.checkPermission'))}</button></div>
     <div id="drivePermLine" class="hint" style="margin-top:8px"></div>
-    <div class="row" style="margin-top:10px"><span>${esc(t('drive.autoBackup'))}</span><span class="sp"></span>${switchHtml(driveAutoEnabled(), 'driveAutoBtn', 'driveAutoToggle')}</div>
+    <div class="row" style="margin-top:10px"><span>${esc(t('drive.autoBackup'))}</span><span class="sp"></span>${switchHtml(driveAutoEnabled(), 'driveAutoBtn', 'driveAutoToggle', !driveToken())}</div>
     <p class="hint">${esc(t('drive.autoBackupHint'))}</p>
     <div class="sect">${esc(t('bridge.sectionTitle'))}</div>
     <div class="list">
@@ -2349,38 +2375,24 @@ async function viewSettings(v, top) {
       <div class="it"><span>${esc(t('bridge.lastRefresh'))}</span><b id="bridgeRefreshLine">${esc(bridgeRefreshText())}</b></div>
       <div class="it"><span>${esc(t('bridge.lastCommand'))}</span><b id="bridgeCmdLine">${esc(bridgeLastCommandText())}</b></div>
     </div>
-    <div class="row" style="margin-top:10px"><span>${esc(t('bridge.autoRefresh'))}</span><span class="sp"></span>${switchHtml(bridgeAutoRefreshEnabled(), 'bridgeAutoBtn', 'bridgeAutoToggle')}</div>
+    <div class="row" style="margin-top:10px"><span>${esc(t('bridge.autoRefresh'))}</span><span class="sp"></span>${switchHtml(bridgeAutoRefreshEnabled() && !!driveToken(), 'bridgeAutoBtn', 'bridgeAutoToggle', !driveToken())}</div>
     <p class="hint">${esc(t('bridge.autoRefreshHint'))}</p>
     <p class="hint" id="bridgeAutoOffLine" style="display:none"></p>
     <div class="row" style="margin-top:10px;display:none" id="bridgeAutoOnRow"><button class="btn sm" data-act="bridgeAutoEnable">${esc(t('bridge.autoRefreshTurnOn'))}</button></div>
-    <div class="row" style="margin-top:10px"><button class="btn sm" data-act="checkBridge">${esc(t('bridge.checkCommands'))}</button></div>
+    <div class="row" style="margin-top:10px"><button class="btn sm" data-act="checkBridge">${esc(t('bridge.checkCommands'))}</button><button class="btn pri sm" data-act="showMumax">${esc(t('bridge.button'))}</button></div>
+    <p class="muted" style="line-height:1.8">${esc(bridgeDescText())}</p>
+    <p class="muted" id="bridgeLine">${esc(bridgeLineText())}</p>
     <p class="hint" id="bridgeScopeLine" style="display:none"></p>
     <div class="row" style="margin-top:10px;display:none" id="bridgeRelinkRow"><button class="btn sm" data-act="driveRelink">${esc(t('bridge.relinkGoogle'))}</button></div>
     <p class="hint">${esc(t('bridge.commandsHint'))}</p>
     <p class="hint">${esc(t('drive.onlyOneFile'))}</p>
     <p class="hint">${esc(t('drive.unverifiedNote'))}</p></section>
-  <section class="card" id="updaterSection"><h3>${esc(t('upd.title'))}</h3>
-    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('upd.desc'))}</p>
-    <div class="list">
-      <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.4.5')}</b></div>
-    </div>
-    <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
-    <div class="row" style="margin-top:12px"><button class="btn pri sm" data-act="updCheck">${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.downloadedPath && isElectron() ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>
-    ${updaterState.downloadedPath ? `<p class="hint">${esc(t('upd.manualFile'))}: ${esc(updaterState.downloadedPath)}<br>${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : (updaterState.status === 'available' ? `<p class="hint">${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : '')}</section>
-  <section class="card"><h3>${esc(t('set.importTitle'))}</h3>
-    <p class="muted" style="margin-top:0;line-height:1.7">${t('set.importDesc')}</p>
-    <details><summary>${esc(t('set.importGuide'))}</summary><p class="muted" style="line-height:1.7">${esc(t('set.importGuideBody'))}</p></details>
-    <div class="row" style="margin-top:10px"><button class="btn" data-act="downloadImportTemplate">${esc(t('set.importTemplate'))}</button><button class="btn pri" data-act="importXlsx">${esc(t('set.importBtn'))}</button></div>${isElectron() ? '' : `<p class="hint">${esc(t('set.importMobileNote'))}</p>`}</section>
   <section class="card"><h3>${esc(t('set.tplTitle'))}</h3>
     <div class="hint" style="margin:-6px 0 10px">${esc(t('set.tplHint'))}</div>
+    <div class="row" style="margin-bottom:10px"><button class="btn sm" data-act="resetTpl">${esc(t('set.resetTpl'))}</button></div>
     ${tplRows.map(([id, key, val]) => `<details class="tpl-item"><summary>${esc(t(key))} — <span class="muted">${tplPreview(val)}</span></summary><textarea id="${id}">${esc(val)}</textarea></details>`).join('')}
-    <div class="row" style="margin-top:10px"><button class="btn sm" data-act="resetTpl">${esc(t('set.resetTpl'))}</button><span class="sp"></span><button class="btn pri" data-act="saveSettings">${esc(t('common.save'))}</button></div></section>
-  <section class="card diag-mini"><details><summary><b>${esc(t('diag.title'))}</b></summary><p class="muted" style="margin-top:10px;line-height:1.8" id="diagLine">${esc(diagLineText())}</p>
-    <div class="row"><button class="btn sm" data-act="testSave">${esc(t('diag.testSave'))}</button></div>
-    <div class="sect">${esc(t('bridge.title'))}</div>
-    <p class="muted" style="line-height:1.8">${esc(bridgeDescText())}</p>
-    <p class="muted" id="bridgeLine">${esc(bridgeLineText())}</p>
-    <div class="row"><button class="btn pri sm" data-act="showMumax">${esc(t('bridge.button'))}</button></div></details></section>
+    <div class="row" style="margin-top:10px"><span class="sp"></span><button class="btn pri" data-act="saveSettings">${esc(t('common.save'))}</button></div></section>
+  <section class="card diag-mini"><details><summary><b>${esc(t('diag.title'))}</b></summary><p class="muted" style="margin-top:10px;line-height:1.8" id="diagLine">${esc(diagLineText())}</p></details></section>
   <section class="card danger-zone span2"><h3>${esc(t('set.deleteAll'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.8">${t('set.deleteAllBody').split('<br>')[0]}</p>
     <div class="row"><button class="btn danger" data-act="resetAll">${esc(t('set.deleteAllBtn'))}</button></div></section>
@@ -2392,7 +2404,7 @@ async function viewSettings(v, top) {
       el.innerHTML = list.length ? list.slice(0, 6).map(b => `<div class="it"><span>${esc(b.name)}<br><small class="muted">${new Date(b.mtime).toLocaleString()} · ${N(b.size / 1024, 0)} KB</small></span><button class="btn sm" data-act="restoreAuto" data-f="${esc(b.path)}">${esc(t('msg.restoreBtn'))}</button></div>`).join('') : '<span class="muted">' + esc(t('set.noBackups')) + '</span>';
     } catch (e) { /* ignore */ }
   } else {
-    const el = $('#bl'); if (el) el.innerHTML = '<span class="muted">' + esc(t('sync.cloudOff')) + ' — ' + esc(t('set.backupDesc')) + '</span>';
+    const el = $('#bl'); if (el) el.innerHTML = '<span class="muted">' + esc(t('set.autoPhoneDesc')) + '</span>';
   }
   /* v2.2.0 Phase C: ডিভাইস তালিকা লোড (লগইন থাকলে Firestore থেকে)। */
   refreshDeviceList();
@@ -2441,8 +2453,12 @@ async function doRestore(res, label) {
   if (res.canceled) return;
   const d = res.data, nc = (d.customers || []).length, nt = (d.tx || []).length, nf = (d.fund || []).length;
   const when = res.createdAt ? new Date(res.createdAt).toLocaleString() : '';
-  if (!(await confirmBox(`${esc(label)} ${esc(t('msg.restoreConfirm'))}<br><b>${nc}</b> ${esc(t('msg.customersN'))}, <b>${nt}</b> ${esc(t('msg.txN'))}, <b>${nf}</b> ${esc(t('msg.fundN'))}${when ? `<br><small>${esc(t('msg.backupAt'))} ${esc(when)}</small>` : ''}<br><br>${esc(t('msg.restoreReplace'))}`, t('msg.restoreBtn')))) return;
+  if (!(await confirmBox(`${esc(label)} ${esc(t('msg.restoreConfirm'))}<br><b>${nc}</b> ${esc(t('msg.customersN'))}, <b>${nt}</b> ${esc(t('msg.txN'))}, <b>${nf}</b> ${esc(t('msg.fundN'))}${when ? `<br><small>${esc(t('msg.backupAt'))} ${esc(when)}</small>` : ''}<br><br>${esc(t(isElectron() ? 'msg.restoreReplace' : 'msg.restoreReplacePhone'))}`, t('msg.restoreBtn')))) return;
+  /* v2.4.6: রিস্টোরের আগে safety net — PC-তে আগের মতোই; ফোনে Google
+     লিংক থাকলে Drive ব্যাকআপ, না থাকলে .itcb ডাউনলোড। */
   if (isElectron()) await window.api.safetyBackup();
+  else if (driveToken()) await driveBackupNow({ silent: true });
+  else await doBackupWeb();
   db = C.ensure(d);
   Store.ensureSyncMeta(db);
   /* রিস্টোর করা রেকর্ডও সিঙ্কে উঠতে হবে: সবাইকে outbox-এ তোলা হয়
@@ -2467,108 +2483,6 @@ async function doBackupWeb() {
   Store.downloadBackup(await makeEnvelopeWeb(db), filename);
   toast(t('msg.backupSaved') + filename);
 }
-function webReadLegacy(XLSX, file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const wb = XLSX.read(new Uint8Array(reader.result), { type: 'array', cellDates: false });
-        const rowsOf = (key, idx) => {
-          const name = wb.SheetNames.find(n => n.includes(key)) || wb.SheetNames[idx];
-          if (!name) return [];
-          const ws = wb.Sheets[name];
-          if (!ws['!ref']) return [];
-          return XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
-        };
-        resolve({ dashboard: rowsOf('ড্যাশ', 0), customers: rowsOf('কাস্টমার', 1), tracker: rowsOf('ট্র্যাকার', 2), fund: rowsOf('ফান্ড', 3) });
-      } catch (e) { reject(e); }
-    };
-    reader.onerror = () => reject(new Error('Could not read file'));
-    reader.readAsArrayBuffer(file);
-  });
-}
-async function loadXlsxLib() {
-  if (window.XLSX) return window.XLSX;
-  await new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
-    s.onload = resolve; s.onerror = () => reject(new Error('SheetJS CDN load failed'));
-    document.head.appendChild(s);
-  });
-  return window.XLSX;
-}
-async function doImport() {
-  let sheets;
-  if (isElectron()) {
-    const r = await window.api.importXlsx();
-    if (r.canceled) return; if (r.error) return toast(r.error, true);
-    sheets = r.sheets;
-  } else {
-    const file = await pickFile('.xlsx,.xlsm');
-    if (!file) return;
-    try {
-      const XLSX = await loadXlsxLib();
-      sheets = await webReadLegacy(XLSX, file);
-    } catch (e) { return toast(t('msg.xlsxFail') + e.message, true); }
-  }
-  const parsed = C.parseLegacy(sheets);
-  if (!parsed.customers.length && !parsed.tx.length && !parsed.fund.length) return toast(t('msg.importNoData'), true);
-  const hasData = db.customers.length || db.tx.length || db.fund.length;
-  modal({
-    title: t('msg.importPreview'), saveLabel: t('msg.importDone'),
-    body: `<p style="margin-top:0">${esc(t('msg.importFound'))} <b>${parsed.customers.length}</b> ${esc(t('msg.customersN'))}, <b>${parsed.tx.length}</b> ${esc(t('msg.txN'))}, <b>${parsed.fund.length}</b> ${esc(t('msg.fundN'))}।${parsed.settings.baseRate ? `<br>${esc(t('dash.baseRate'))} ${parsed.settings.baseRate}, ${esc(t('dash.baseMargin'))} ${parsed.settings.marginPct}%` : ''}</p>
-    ${parsed.warnings.length ? `<div class="note" style="margin-bottom:10px">${parsed.warnings.map(esc).join('<br>')}</div>` : ''}
-    ${hasData ? `<div class="form"><label class="full">${esc(t('msg.importHow'))}<select name="mode"><option value="merge">${esc(t('msg.merge'))}</option><option value="replace">${esc(t('msg.replace'))}</option></select></label></div>` : '<input type="hidden" name="mode" value="replace">'}`,
-    onSave: async d => {
-      if (isElectron()) await window.api.safetyBackup();
-      db = C.mergeImport(db, parsed, d.mode);
-      Store.ensureSyncMeta(db);
-      if (d.mode === 'merge') { delete parsed.settings.baseRate; }
-      else Object.assign(db.settings, parsed.settings);
-      const changed = [...db.customers.map(c => ({ type: 'customers', id: c.id })), ...db.tx.map(x => ({ type: 'tx', id: x.id })), ...db.fund.map(f => ({ type: 'fund', id: f.id }))];
-      await commit(t('msg.importDone'), changed);
-      audit('import', 'XLSX ' + d.mode + ': ' + parsed.customers.length + ' customers, ' + parsed.tx.length + ' tx, ' + parsed.fund.length + ' fund');
-    }
-  });
-}
-
-/* ---------- v2.3.0 Phase 3 (H2) — দৈনিক খরচের CSV ইমপোর্ট ----------
-   Ads Manager-এর daily-spend এক্সপোর্ট থেকে বাল্ক খরচ আনা: পার্স →
-   প্রিভিউ (মিলেছে / মেলেনি, কখনো আন্দাজে নয়) → ব্যবহারকারীর নিশ্চিতকরণ
-   → tx.used + spendLog। ফান্ড/রেট/কেনা কখনো ছোঁয় না। শেষ ইমপোর্টের
-   নোটটি এই ডিভাইসের db.lastSpendImport-এ থাকে (সিঙ্ক হয় না)। */
-function lastSpendImportHtml() {
-  const li = db.lastSpendImport;
-  if (!li) return `<p class="hint" style="margin-top:10px">${esc(t('csv.never'))}</p>`;
-  return `<p class="hint" style="margin-top:10px">${esc(t('csv.lastImport'))}: ${esc(new Date(li.at).toLocaleString())}${li.file ? ' · ' + esc(li.file) : ''} — ${li.imported} ${esc(t('csv.importedWord'))}, ${li.skipped} ${esc(t('csv.skippedWord'))}${li.totalUsd ? ' · $' + (+li.totalUsd).toFixed(2) : ''}</p>`;
-}
-async function doImportSpendCsv() {
-  const file = await pickFile('.csv');
-  if (!file) return;
-  let text;
-  try { text = await Store.readFileText(file); }
-  catch (e) { return toast(t('csv.readFail') + e.message, true); }
-  const parsed = SpendImport.parseSpendCsv(text);
-  if (parsed.errors.length || !parsed.rows.length) return toast(t('csv.noRows'), true);
-  const preview = SpendImport.previewSpendImport(db, parsed.rows);
-  if (!preview.matched.length && !preview.skipped.length) return toast(t('csv.noRows'), true);
-  const reasonKey = r => r === 'noCustomer' ? 'csv.noCustomer' : r === 'noRunningTx' ? 'csv.noRunningTx' : r === 'duplicate' ? 'csv.duplicate' : 'csv.invalid';
-  const totalUsd = preview.matched.reduce((a, m) => a + m.amount, 0);
-  modal({
-    title: t('csv.previewTitle'), saveLabel: t('csv.importBtn'), wide: true, noFooter: !preview.matched.length,
-    body: `<p style="margin-top:0">${esc(t('csv.matched'))}: <b>${preview.matched.length}</b> (${usd(totalUsd)}) · ${esc(t('csv.skipped'))}: <b>${preview.skipped.length}</b></p>
-    ${preview.matched.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.date'))}</th><th>${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th class="r">${esc(t('csv.spendCol'))}</th></tr></thead><tbody>${preview.matched.map(m => `<tr><td>${fdate(m.date)}</td><td><b>${esc(m.customer.name)}</b></td><td>${esc(m.row.page)}</td><td class="r">${usd(m.amount)}</td></tr>`).join('')}</tbody></table></div>` : ''}
-    ${preview.skipped.length ? `<p class="muted" style="margin-top:12px">${esc(t('csv.skipped'))}:</p><div class="list">${preview.skipped.map(x => `<div class="it"><span>${esc(x.row.page || '—')} · ${x.row.date ? fdate(x.row.date) : esc(x.row.rawDate || '—')} · ${isFinite(x.row.amount) ? usd(x.row.amount) : '—'}</span><b class="muted">${esc(t(reasonKey(x.reason)))}</b></div>`).join('')}</div>` : ''}`,
-    onSave: async () => {
-      const res = SpendImport.applySpendImport(db, preview);
-      db.lastSpendImport = { at: new Date().toISOString(), file: file.name, imported: res.imported, skipped: preview.skipped.length, totalUsd: res.totalUsd };
-      const changed = res.txIds.map(id => ({ type: 'tx', id }));
-      await commit(t('csv.imported'), changed);
-      audit('import', 'CSV spend ' + file.name + ': ' + res.imported + ' imported, ' + preview.skipped.length + ' skipped, $' + res.totalUsd.toFixed(2));
-    }
-  });
-}
-
 /* ---------- v2.3.0 Phase 3 (Q1) — পেমেন্টের রসিদ ----------
    রসিদ শুধু দেখায় — টাকা বদলায় না। সব সংখ্যা আসল tx/fund রেকর্ড
    থেকে (Receipt.buildReceipt → core.calcTx/customerSummary/
@@ -2677,6 +2591,7 @@ const actions = {
     if (await confirmBox(`"${esc(c.name)}" ${esc(t('cust.delConfirm'))}`)) {
       db.customers = db.customers.filter(x => x.id !== d.id);
       Sync.markDeleted(db, 'customers', d.id);
+      custPhotoDeleteBestEffort(d.id);
       commit(t('cust.deleted'));
       audit('customer.delete', c.name);
     }
@@ -2737,11 +2652,14 @@ const actions = {
     if (el.dataset.showing === 'exact') { el.textContent = el.dataset.rel || ''; el.dataset.showing = 'rel'; }
     else { el.dataset.rel = el.textContent; el.textContent = el.dataset.exact || ''; el.dataset.showing = 'exact'; }
   },
-  downloadImportTemplate: () => {
-    const bn = I18n.getLanguage() === 'bn';
-    exportCsv('import-template.csv', [[bn ? 'তারিখ' : 'Date', bn ? 'কাস্টমার' : 'Customer', bn ? 'পেইজ' : 'Page', bn ? 'প্রদত্ত টাকা' : 'Paid', bn ? 'মার্জিন %' : 'Margin %', bn ? 'রেট' : 'Rate', bn ? 'ব্যবহৃত $' : 'Used $', bn ? 'স্ট্যাটাস' : 'Status', bn ? 'নোট' : 'Note'], ['2026-12-05', 'Example Customer', 'Example Page', '25000', '23', '136.5', '0', 'Running', '']]);
-  },
   attachProof: (d) => { const inp = document.getElementById('proofInput'); if (inp) inp.click(); },
+  attachCustPhoto: (d) => { const inp = document.getElementById('custPhotoInput'); if (inp) inp.click(); },
+  removeCustPhoto: async (d) => {
+    await custPhotoRemove(d.id);
+    const prev = document.getElementById('custPhotoPrev'); if (prev) prev.innerHTML = '';
+    const lbl = document.getElementById('custPhotoLbl'); if (lbl) lbl.textContent = '';
+    toast(t('proof.deleted'));
+  },
   viewProofs: d => viewProofs(d.id),
   viewCustProofs: d => viewCustProofs(d.id),
   delProof: async d => {
@@ -2759,6 +2677,7 @@ const actions = {
     if (await confirmBox(`"${esc(c.name)}" ${esc(t('cust.delConfirm'))}`)) {
       db.customers = db.customers.filter(x => x.id !== d.id);
       Sync.markDeleted(db, 'customers', d.id);
+      custPhotoDeleteBestEffort(d.id);
       closeModal(); commit(t('cust.deleted'));
       audit('customer.delete', c.name);
     }
@@ -2801,17 +2720,14 @@ const actions = {
     if (ch.length) audit('settings.change', ch.join('; '));
   },
   saveSettings: () => {
-    const s = db.settings, b = +$('#sBase').value, m = +$('#sMargin').value;
-    if (!(b > 0) || m < 0 || m >= 100) return toast(t('set.invalidRate'), true);
-    const old = { baseRate: s.baseRate, marginPct: s.marginPct, lowFundUsd: s.lowFundUsd, lowBalanceUsd: s.lowBalanceUsd, ownerName: s.ownerName, theme: s.theme, reportTime: Report.reportTime(db), syncIntervalHours: Report.syncIntervalHours(db), templates: JSON.stringify(s.templates || {}) };
-    Object.assign(s, { baseRate: b, marginPct: m, lowFundUsd: +$('#sLow').value || 0, lowBalanceUsd: +$('#sLowB').value || 0, ownerName: $('#sOwner').value.trim(), theme: $('#sTheme').value, reportTime: Report.parseReportTime($('#sReportTime').value), syncIntervalHours: Report.parseSyncIntervalHours($('#sSyncInterval').value) });
-    s.templates = { update: $('#tUp').value, due: $('#tDue').value, paused: $('#tPa').value, lowbalance: $('#tLow').value, complete: $('#tCom').value, payment: $('#tPay').value, started: $('#tSt').value };
+    const s = db.settings;
+    const old = { lowFundUsd: s.lowFundUsd, lowBalanceUsd: s.lowBalanceUsd, ownerName: s.ownerName, theme: s.theme, reportTime: Report.reportTime(db), syncIntervalHours: Report.syncIntervalHours(db), templates: JSON.stringify(s.templates || {}) };
+    Object.assign(s, { lowFundUsd: +$('#sLow').value || 0, lowBalanceUsd: +$('#sLowB').value || 0, ownerName: $('#sOwner').value.trim(), theme: $('#sTheme').value, reportTime: Report.parseReportTime($('#sReportTime').value), syncIntervalHours: Report.parseSyncIntervalHours($('#sSyncInterval').value) });
+    s.templates = { update: $('#tUp').value, due: $('#tDue').value, paused: $('#tPa').value, lowbalance: $('#tLow').value, started: $('#tSt').value };
     commit(t('set.savedSettings'));
     scheduleDailyReport(); /* v2.3.0 Phase 2 (H1): রিপোর্টের সময় বদলালে টাইমার আবার বসে */
     scheduleIntervalCheck(); /* v2.3.1 (H1): ইন্টারভাল বদলালে চেকের টাইমার আবার বসে */
     const ch = [];
-    if (old.baseRate !== s.baseRate) ch.push('baseRate ' + old.baseRate + ' → ' + s.baseRate);
-    if (old.marginPct !== s.marginPct) ch.push('margin ' + old.marginPct + '% → ' + s.marginPct + '%');
     if (old.lowFundUsd !== s.lowFundUsd) ch.push('lowFund $' + old.lowFundUsd + ' → $' + s.lowFundUsd);
     if (old.lowBalanceUsd !== s.lowBalanceUsd) ch.push('lowBalance $' + old.lowBalanceUsd + ' → $' + s.lowBalanceUsd);
     if (old.reportTime !== s.reportTime) ch.push('reportTime ' + old.reportTime + ' → ' + s.reportTime);
@@ -2999,26 +2915,10 @@ const actions = {
       toast(msg, true);
     }
   },
-  testSave: async () => {
-    const report = (msg, ok) => { updateDiagLine(); toast(msg, !ok); };
-    try {
-      const rec = { id: '__cmsdb-selftest__', code: 'SELF-TEST', name: 'Self-test', page: '', phone: '' };
-      db.customers = db.customers.filter(c => c.id !== rec.id);
-      db.customers.push(rec);
-      await Store.save(db);
-      const r = await Store.load();
-      const found = !!(r.db && r.db.customers && r.db.customers.some(c => c.id === rec.id));
-      db.customers = db.customers.filter(c => c.id !== rec.id);
-      await Store.save(db);
-      lastSave = { ok: found, at: new Date().toISOString(), error: found ? '' : 'reload did not contain the test record' };
-      report(found ? t('diag.testPass') : t('diag.testFailLoad'), found);
-      render();
-    } catch (e) {
-      lastSave = { ok: false, at: new Date().toISOString(), error: e.message };
-      report(t('diag.testFail') + e.message, false);
-    }
+  resetTpl: async () => {
+    if (!(await confirmBox(esc(t('set.resetTplConfirm')), t('set.resetTpl')))) return;
+    db.settings.templates = { ...C.DEFAULT_TEMPLATES }; commit(t('set.tplReset')); audit('settings.change', 'WhatsApp templates reset');
   },
-  resetTpl: () => { db.settings.templates = { ...C.DEFAULT_TEMPLATES }; commit(t('set.tplReset')); audit('settings.change', 'WhatsApp templates reset'); },
   backup: async () => {
     if (isElectron()) { const r = await window.api.exportBackup(db); if (r.ok) toast(t('msg.backupSaved') + r.path); }
     else await doBackupWeb();
@@ -3037,6 +2937,17 @@ const actions = {
   /* v2.3.0 Phase 3b (D1) — "Mumax-কে দেখাও": শুধু এই বোতাম থেকেই
      ডাকা হয়; কখনো স্বয়ংক্রিয়ভাবে নয়। */
   showMumax: async () => { await showMumaxNow(); },
+  dailyReportToggle: async () => {
+    db.settings.dailyReportEnabled = !dailyReportEnabled();
+    await commit(t('set.savedSettings'));
+    audit('settings.change', 'Daily balance report ' + (db.settings.dailyReportEnabled ? 'ON' : 'OFF'));
+    scheduleDailyReport();
+  },
+  lowAlertToggle: async () => {
+    db.settings.lowBalanceAlertsEnabled = !lowBalanceAlertsEnabled();
+    await commit(t('set.savedSettings'));
+    audit('settings.change', 'Low-balance alerts ' + (db.settings.lowBalanceAlertsEnabled ? 'ON' : 'OFF'));
+  },
   driveAutoToggle: async () => {
     db.settings.driveAutoBackup = !driveAutoEnabled();
     await commit(t('set.savedSettings'));
@@ -3090,12 +3001,6 @@ const actions = {
   updRun: async () => { await runDownloadedUpdate(); },
   print: () => window.print(),
   openBackups: () => { if (isElectron()) window.api.openBackupFolder(); },
-  importXlsx: doImport,
-  importSpendCsv: () => doImportSpendCsv(),
-  downloadSpendCsvTemplate: () => {
-    const bn = I18n.getLanguage() === 'bn';
-    exportCsv('daily-spend-template.csv', [[bn ? 'তারিখ' : 'Date', bn ? 'পেইজ' : 'Page', bn ? 'খরচ' : 'Spend ($)'], ['05/12/2026', 'Example Page', '12.50'], ['06/12/2026', 'Example Page', '8.25']]);
-  },
   receipt: d => showReceipt(d.id),
   receiptShare: d => {
     const tx = db.tx.find(x => x.id === d.id); if (!tx) return;
@@ -3109,35 +3014,27 @@ const actions = {
   },
   resetAll: () => modal({
     title: t('set.deleteAllTitle'), saveLabel: t('set.deleteAllBtn'),
-    body: `<p style="margin-top:0;line-height:1.7">${t('set.deleteAllBody')}</p><div class="form"><label class="full"><input name="w" autocomplete="off"></label></div>`,
+    body: `<p style="margin-top:0;line-height:1.7">${t('set.deleteAllBody')}<br>${esc(t(isElectron() ? 'set.deleteAllPcNote' : 'set.deleteAllPhoneNote'))}</p><div class="form"><label class="full"><input name="w" autocomplete="off"></label></div>`,
     onSave: async d => {
       const expect = I18n.getLanguage() === 'bn' ? 'মুছুন' : 'Delete';
       if (d.w.trim() !== expect) { toast(t('set.typeDelete'), true); return false; }
+      /* v2.4.6: মোছার আগে আসল safety backup — PC-তে আগের মতোই;
+         ফোনে Google লিংক থাকলে Drive ব্যাকআপ, না থাকলে .itcb ডাউনলোড। */
       if (isElectron()) await window.api.safetyBackup();
-      const st = db.settings; db = C.defaultDb(); db.settings = st; Store.ensureSyncMeta(db);
+      else if (driveToken()) await driveBackupNow({ silent: true });
+      else await doBackupWeb();
+      const st = db.settings;
+      /* সেটিংস থাকবে, তবে খালি ডাটা যাতে নিজে থেকে আবার ক্লাউডে না ওঠে
+         বা সংযোগ না তাজা করে: Drive স্বয়ংক্রিয় ব্যাকআপ + সংযোগের
+         নিজে থেকে তাজা করা বন্ধ করে দেওয়া হয়। */
+      st.driveAutoBackup = false; st.bridgeAutoRefresh = false;
+      db = C.defaultDb(); db.settings = st; Store.ensureSyncMeta(db);
       await commit(t('set.deletedAll'));
       /* v2.3.0 Phase 1 (Q3): Delete-all-data-ই একমাত্র মুছে ফেলা —
          অডিট লগটাও এখানে মুছে যায় (এরপর নতুন এন্ট্রি লেখা হয় না)। */
       if (Audit) Audit.clear().catch(() => {});
     }
   }),
-  exportCust: () => {
-    const bn = I18n.getLanguage() === 'bn';
-    exportCsv('customers.csv', [bn ? ['আইডি', 'নাম', 'পেইজ', 'মোবাইল', 'লেনদেন', 'প্রদত্ত টাকা', 'প্রাপ্ত ডলার', 'ব্যবহৃত ডলার', 'অবশিষ্ট ডলার', 'স্ট্যাটাস'] : ['ID', 'Name', 'Page', 'Mobile', 'Transactions', 'Paid', 'Received $', 'Used $', 'Remaining $', 'Status'], ...db.customers.map(c => { const s = C.customerSummary(db, c); return [c.code, c.name, c.page, c.phone, s.count, s.paid.toFixed(2), s.received.toFixed(2), s.used.toFixed(2), s.remaining.toFixed(2), s.status]; })]);
-  },
-  exportTx: () => {
-    const bn = I18n.getLanguage() === 'bn';
-    exportCsv('transactions.csv', [bn ? ['তারিখ', 'কাস্টমার', 'পেইজ', 'প্রদত্ত টাকা', 'মার্জিন %', 'মার্জিন টাকা', 'ডলার রেট', 'প্রাপ্ত ডলার', 'ব্যবহৃত ডলার', 'বাকি ডলার', 'স্ট্যাটাস', 'নোট'] : ['Date', 'Customer', 'Page', 'Paid', 'Margin %', 'Margin', 'Rate', 'Received $', 'Used $', 'Left $', 'Status', 'Note'], ...txRows().map(tx => { const k = C.calcTx(tx); return [tx.date, custName(tx.customerId), tx.page, k.paid, tx.marginPct, k.marginCost.toFixed(2), k.rate, k.dollars.toFixed(2), k.used, k.remaining.toFixed(2), k.status, tx.note]; })]);
-  },
-  exportFund: () => {
-    const bn = I18n.getLanguage() === 'bn';
-    exportCsv('ad-fund.csv', [bn ? ['তারিখ', 'সোর্স', 'ডলার রেট', 'লোডকৃত ডলার', 'মোট টাকা', 'নোট'] : ['Date', 'Source', 'Rate', 'Loaded $', 'Total', 'Note'], ...db.fund.map(f => [f.date, f.source, f.rate, f.usd, (f.rate * f.usd).toFixed(2), f.note])]);
-  },
-  exportRep: () => {
-    const bn = I18n.getLanguage() === 'bn';
-    const r = viewReports.rows || { byC: [] };
-    exportCsv('report.csv', [bn ? ['কাস্টমার', 'লেনদেন', 'আদায় ৳', 'মার্জিন ৳', 'আনুমানিক লাভ ৳'] : ['Customer', 'Transactions', 'Collected', 'Margin', 'Est. profit'], ...r.byC.map(x => [x.c.name, x.n, x.paid.toFixed(2), x.margin.toFixed(2), x.estProfit.toFixed(2)])]);
-  }
 };
 $('#view').addEventListener('click', e => { const a = e.target.closest('[data-act]'); if (a && actions[a.dataset.act]) { if (a.dataset.act !== 'moreMenu') document.querySelectorAll('.more-menu.open').forEach(m => m.classList.remove('open')); actions[a.dataset.act](a.dataset, a); } });
 $('#topActions').addEventListener('click', e => { const a = e.target.closest('[data-act]'); if (a && actions[a.dataset.act]) actions[a.dataset.act](a.dataset, a); });
@@ -3203,7 +3100,6 @@ window.__CMSDB_TEST__ = {
   bridgeStatusText: () => bridgeStatusText(),
   bridgeDescText: () => bridgeDescText(),
   scheduleFirstBridgeCycle: (ms) => scheduleFirstBridgeCycle(ms),
-  cancelFirstBridgeCycle: () => { if (firstBridgeCycleTimer) { clearTimeout(firstBridgeCycleTimer); firstBridgeCycleTimer = null; } },
   setFirstBridgeDelayForTest: (ms) => { testFirstBridgeDelayMs = (ms == null ? null : Number(ms)); },
   getFirstBridgeState: () => ({ done: firstBridgeCycleDone, pending: !!firstBridgeCycleTimer }),
   getBridgeLastCommand: () => (db && db.settings ? db.settings.bridgeLastCommand || null : null),

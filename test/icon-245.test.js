@@ -1,4 +1,4 @@
-/* CM Software v2.4.5 — icon update only.
+/* CM Software v2.4.6 — icon work from v2.4.5, versions bumped.
    Asserts (no behaviour change — icons + in-app logo usage only):
    - build/icon.png (512) + build/icon.ico (16..256) are the NEW symbol (icon-1.png),
      built together from the same artwork; the old icon had the right-edge cut.
@@ -9,7 +9,7 @@
    - In-app: gate logo + About use assets/logo-full.png (full glossy);
      sidebar/topbar brand mark stays the symbol (assets/logo.png).
    - The new glossy master has NO right-edge cut (right edge band transparent).
-   - Version is 2.4.5 / code 21 everywhere it matters.
+   - Version is 2.4.6 / code 22 everywhere it matters.
    Run via `npm test` (appended at the end of the script list).
 */
 'use strict';
@@ -149,15 +149,15 @@ async function check(name, fn) {
     assert.strictEqual(opaque, 0, 'right-edge band has ' + opaque + ' opaque pixels (cut artwork?)');
   });
   // F. Version.
-  await check('F1 version is 2.4.5 / code 21 everywhere it matters', async () => {
+  await check('F1 version is 2.4.6 / code 22 everywhere it matters', async () => {
     const DU = require(path.join(SRC, 'drive-updater.js'));
-    assert.strictEqual(DU.APP_VERSION, '2.4.5');
-    assert.strictEqual(DU.APP_VERSION_CODE, 21);
+    assert.strictEqual(DU.APP_VERSION, '2.4.6');
+    assert.strictEqual(DU.APP_VERSION_CODE, 22);
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-    assert.strictEqual(pkg.version, '2.4.5');
+    assert.strictEqual(pkg.version, '2.4.6');
     const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-    assert.ok(gradle.includes('versionCode 21'));
-    assert.ok(gradle.includes('versionName "2.4.5"'));
+    assert.ok(gradle.includes('versionCode 22'));
+    assert.ok(gradle.includes('versionName "2.4.6"'));
   });
 
   console.log(results.join('\n'));

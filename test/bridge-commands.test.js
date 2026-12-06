@@ -300,7 +300,7 @@ console.log('bridge naming: ok');
    bridge-এ ডুপ্লিকেট ধরা পড়ত কি না, তা যাচাই হতো। এখন একই যাচাই
    bridge দিয়েই দুইবার: প্রথমবার লেখে, দ্বিতীয়বার duplicate:true।) */
 async function sharedWithMcp() {
-  assert.ok(Array.isArray(Bridge.TEMPLATE_KEYS) && Bridge.TEMPLATE_KEYS.length === 7, 'bridge allow-list has 7 templates');
+  assert.ok(Array.isArray(Bridge.TEMPLATE_KEYS) && Bridge.TEMPLATE_KEYS.length === 5, 'bridge allow-list has 5 templates (v2.4.6: complete + payment removed)');
   assert.ok(Bridge.SETTING_VALIDATORS && typeof Bridge.SETTING_VALIDATORS.theme === 'function', 'bridge validators present');
   // Refusal message comes from the shared rule:
   const db0 = Core.ensure(seedDb());

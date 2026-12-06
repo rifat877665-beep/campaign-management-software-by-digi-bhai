@@ -23,9 +23,10 @@
          ডেল্টা অনুযায়ী বদল, আর updatedAt ও _syncedAt — দুটোই এখনকার
          ISO সময় — বসিয়ে setDoc merge-এ লেখা (যাতে অ্যাপের pull()
          updatedAt >= lastPulledAt শর্তে এটা তুলে নেয়)।
-     (e) Overspend গার্ড: (নতুন অঙ্ক − পুরনো এন্ট্রি, থাকলে) > remaining + 0.005
-         হলে লেখা হয় না, রিপোর্টে flagged হয়। নতুন এন্ট্রিতে ডেল্টা = অঙ্ক নিজেই,
-         তাই নিয়মটি তখন হুবহু "amount > remaining + 0.005"।
+     (e) Overspend মেনে নেওয়া হয় (v2.4.6 — অ্যাপের নিয়মের সঙ্গে মিলিয়ে):
+         অ্যাপ v2.4.3 থেকে overspend মানে (বাড়তি অংশ Due হয়); এই স্ক্রিপ্টও
+         এখন একই নিয়মে লেখে — remaining ছাড়ানো খরচ আর বাদ পড়ে না।
+         রিপোর্টে outcome 'added'/'updated'-এ remainingAfter ঋণাত্মক দেখাবে।
      (f) মেলেনি / Running tx নেই → রিপোর্টে flagged, কখনো কিছু বানানো হয় না।
      (g) fund, রেট, dollarPurchases, settings বা অন্য কোনো ডক ছোঁয়া হয় না।
 
@@ -60,7 +61,6 @@
 const fs = require('fs');
 const path = require('path');
 
-const OVERSPEND_EPS = 0.005;   /* core.js-এর EPS-এর সমান */
 const LOW_BALANCE_USD = 5;     /* $5 সতর্কতার সীমা (অ্যাপেই হিসাব হয়) */
 
 function round2(n) { return Math.round((+n || 0) * 100) / 100; }
@@ -135,8 +135,10 @@ function findMcpEntry(tx, date) {
 
 /* একটিমাত্র tx-এ একদিনের খরচ প্রয়োগ (in-memory; লেখা main()-এ)।
    ফেরত: { outcome, delta, remainingBefore, remainingAfter }
-   outcome: 'added' | 'updated' | 'duplicate' | 'overspend'
-   - duplicate / overspend হলে tx-এ কিছু বদলানো হয় না। */
+   outcome: 'added' | 'updated' | 'duplicate'
+   - duplicate হলে tx-এ কিছু বদলানো হয় না।
+   - Overspend মেনে নেওয়া হয় (v2.4.6): অ্যাপ v2.4.3 থেকে বাড়তি খরচ
+     Due হয় (remaining ঋণাত্মক), তাই এই স্ক্রিপ্টও আর বাদ দেয় না। */
 function applySpendToTx(tx, date, amount) {
   const remainingBefore = calcTxRemaining(tx);
   const existing = findMcpEntry(tx, date);
@@ -146,11 +148,6 @@ function applySpendToTx(tx, date, amount) {
 
   if (existing && round2(existing.amount) === newAmount) {
     return { outcome: 'duplicate', delta: 0, remainingBefore, remainingAfter: remainingBefore };
-  }
-  /* Overspend গার্ড: বাড়তি অংশ (ডেল্টা) remaining + 0.005 ছাড়ালে বাদ।
-     নতুন এন্ট্রিতে ডেল্টা = অঙ্ক নিজেই। */
-  if (delta > remainingBefore + OVERSPEND_EPS) {
-    return { outcome: 'overspend', delta, remainingBefore, remainingAfter: remainingBefore };
   }
   if (!Array.isArray(tx.spendLog)) tx.spendLog = [];
   if (existing) {
@@ -201,10 +198,9 @@ function processSpend(customers, txs, items, date) {
       remainingBefore: r.remainingBefore, remainingAfter: r.remainingAfter,
       newlyBelow5: r.remainingBefore >= LOW_BALANCE_USD && r.remainingAfter < LOW_BALANCE_USD
     });
-    if (r.outcome === 'added') rec.note = 'নতুন খরচ লেখা হয়েছে';
-    else if (r.outcome === 'updated') rec.note = 'Meta অঙ্ক বদলেছে — ডেল্টা ' + (r.delta >= 0 ? '+' : '') + r.delta + ' $ প্রয়োগ হয়েছে';
+    if (r.outcome === 'added') rec.note = 'নতুন খরচ লেখা হয়েছে' + (r.remainingAfter < 0 ? ' — অবশিষ্ট ঋণাত্মক, বাড়তি অংশ Due' : '');
+    else if (r.outcome === 'updated') rec.note = 'Meta অঙ্ক বদলেছে — ডেল্টা ' + (r.delta >= 0 ? '+' : '') + r.delta + ' $ প্রয়োগ হয়েছে' + (r.remainingAfter < 0 ? ' — অবশিষ্ট ঋণাত্মক, বাড়তি অংশ Due' : '');
     else if (r.outcome === 'duplicate') rec.note = 'একই তারিখ + একই অঙ্ক আগেই আছে — কিছু লেখা হয়নি';
-    else if (r.outcome === 'overspend') rec.note = 'অবশিষ্ট ' + r.remainingBefore + ' $ — অঙ্ক বেশি, লেখা হয়নি (allowOverspend এই স্ক্রিপ্টে নেই)';
     if (r.outcome === 'added' || r.outcome === 'updated') changedTxIds.add(tx.id);
     results.push(rec);
   });
@@ -342,7 +338,7 @@ async function main() {
       await batch.commit();
     }
 
-    const counts = { added: 0, updated: 0, duplicate: 0, overspend: 0, noCustomer: 0, noRunningTx: 0, invalid: 0 };
+    const counts = { added: 0, updated: 0, duplicate: 0, noCustomer: 0, noRunningTx: 0, invalid: 0 };
     results.forEach(r => { if (counts[r.outcome] !== undefined) counts[r.outcome]++; });
     const newlyBelow5 = results
       .filter(r => r.newlyBelow5)
@@ -356,7 +352,7 @@ async function main() {
 
     console.log('— চক্রের রিপোর্ট (' + date + ') — Mode 2: Firestore সরাসরি' + (args.dryRun ? ' [DRY RUN — কিছু লেখা হয়নি]' : ''));
     console.log('মোট আইটেম: ' + results.length + ' | নতুন লেখা: ' + counts.added + ' | ডেল্টা-আপডেট: ' + counts.updated +
-      ' | ডুপ্লিকেট (বাদ): ' + counts.duplicate + ' | Overspend (বাদ): ' + counts.overspend +
+      ' | ডুপ্লিকেট (বাদ): ' + counts.duplicate +
       ' | কাস্টমার মেলেনি: ' + counts.noCustomer + ' | Running লেনদেন নেই: ' + counts.noRunningTx +
       ' | অবৈধ: ' + counts.invalid);
     console.log('লেখা tx ডক: ' + summary.writtenTxCount);
@@ -392,7 +388,7 @@ if (require.main === module) {
 }
 
 module.exports = {
-  OVERSPEND_EPS, LOW_BALANCE_USD,
+  LOW_BALANCE_USD,
   round2, normPage, todayLocalISO, isValidISODate, parseAmount,
   calcTxRemaining, findCustomerByPage, findRunningTx, findMcpEntry,
   applySpendToTx, processSpend

@@ -13,18 +13,14 @@
     /* v2.1.5: নতুন ৩টি টেমপ্লেট — কম ব্যালেন্সের সতর্কতা, ক্যাম্পেইন সম্পন্ন, পেমেন্ট পাওয়া গেছে।
        শুধু টেক্সট; কোনো গণিত বদলানো হয়নি। {name} {page} {received} {used} {remaining} {due} {status} চলকগুলো আগের মতোই। */
     lowbalance: "আসসালামু আলাইকুম {name}, আপনার '{page}' পেইজের ক্যাম্পেইনের ব্যালেন্স কমে গেছে — অবশিষ্ট ${remaining}। ক্যাম্পেইন চালু রাখতে দয়া করে টপ-আপ করুন। ধন্যবাদ।",
-    complete: "আসসালামু আলাইকুম {name}, আপনার '{page}' পেইজের ক্যাম্পেইনটি সম্পন্ন হয়েছে। মোট প্রাপ্ত ${received}, ব্যবহৃত ${used}। ধন্যবাদ।",
-    payment: "আসসালামু আলাইকুম {name}, আপনার পেমেন্ট পেয়েছি — ধন্যবাদ। আপনার '{page}' পেইজের ক্যাম্পেইনের অবশিষ্ট ব্যালেন্স এখন ${remaining}।",
+    /* v2.4.6: complete + payment টেমপ্লেট তুলে দেওয়া হয়েছে — পাঠানোর
+       কোনো পথ কখনো এগুলো বেছে নিত না (বাকি ৫টাই সব পাঠানোর পথ ঢাকে)। */
     /* v2.3.0 Phase 3 (W1): 7th template - campaign started.
        Text only; no maths changed. {date} {time} come from the
        messageFor map below (from the campaign record). */
     started: "আসসালামু আলাইকুম {name}, আপনার '{page}' পেইজের ক্যাম্পেইনটি চালু হয়েছে — {date} {time}। আশা করি আপনার ক্যাম্পেইনটি খুব ভালো রেজাল্ট করবে। শুভকামনা রইলো! ধন্যবাদ।"
   };
 
-  const STATUS_BN = {
-    'Active': 'সক্রিয়', 'Running': 'চলমান', 'Completed': 'সম্পন্ন', 'Pending': 'পেন্ডিং',
-    'Due': 'বকেয়া', 'Settled': 'সমন্বিত', 'Running with Due': 'চলমান (বকেয়াসহ)', 'New': 'নতুন'
-  };
 
   function defaultDb() {
     return {
@@ -131,7 +127,7 @@
     const remaining = received - used;
     let status;
     if (!txs.length) status = 'New';
-    else if (remaining < -EPS) status = running ? 'Running with Due' : 'Due';
+    else if (remaining < -EPS) status = 'Due'; /* v2.4.6: 'Running with Due' নয় — লেনদেনের মতোই 'Due' (একই অবস্থা, একই ভাষা) */
     else if (Math.abs(remaining) <= EPS) status = 'Settled';
     else if (running) status = 'Active';
     else if (pending) status = 'Pending';
@@ -149,19 +145,6 @@
     }
     const estCost = dollars * f.avgRate;
     return { paid, margin, dollars, used, estCost, estProfit: paid - estCost, avgRate: f.avgRate };
-  }
-
-  function monthly(db, n) {
-    const now = new Date();
-    const out = [];
-    for (let i = n - 1; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
-      const txs = db.tx.filter(t => (t.date || '').slice(0, 7) === key);
-      const p = profitOf(db, txs);
-      out.push({ key, paid: p.paid, profit: p.estProfit, margin: p.margin, count: txs.length });
-    }
-    return out;
   }
 
   /* v2.3.0 Phase 3 (W1): {date} {time} — ক্যাম্পেইনের রেকর্ড থেকে।
@@ -206,99 +189,8 @@
     return 'https://wa.me/' + num + '?text=' + encodeURIComponent(messageFor(db, c, kind, tx));
   }
 
-  /* ---------- Google Sheet/Excel থেকে ইমপোর্ট ---------- */
-  function toISODate(v) {
-    if (v == null || v === '') return '';
-    if (typeof v === 'number') {
-      const d = new Date(Math.round((v - 25569) * 86400000));
-      return d.toISOString().slice(0, 10);
-    }
-    if (v instanceof Date) {
-      return new Date(v.getTime() - v.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-    }
-    const s = String(v).trim();
-    let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
-    if (m) return m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0');
-    m = /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/.exec(s);
-    if (m) return m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0');
-    return '';
-  }
-  const num = v => { const n = parseFloat(String(v == null ? '' : v).replace(/,/g, '')); return isFinite(n) ? n : NaN; };
-  const str = v => (v == null ? '' : String(v).trim());
-
-  function parseLegacy(sheets) {
-    const warnings = [];
-    const out = { settings: {}, customers: [], tx: [], fund: [], warnings };
-    const dash = sheets.dashboard || [];
-    const base = num(dash[8] && dash[8][1]); const mg = num(dash[8] && dash[8][5]);
-    if (base > 0) out.settings.baseRate = base;
-    if (mg >= 0 && mg < 1) out.settings.marginPct = Math.round(mg * 10000) / 100;
-    const marginDefault = out.settings.marginPct != null ? out.settings.marginPct : 23;
-    const baseDefault = out.settings.baseRate != null ? out.settings.baseRate : 136.5;
-
-    const byName = new Map();
-    (sheets.customers || []).slice(4).forEach(r => {
-      const name = str(r[2]); if (!name) return;
-      const c = { id: uid(), code: str(r[1]), name, page: str(r[3]), phone: str(r[4]).replace(/^'+/, '') };
-      if (str(r[3]).toLowerCase() === 'non') c.page = '';
-      out.customers.push(c); byName.set(name.toLowerCase(), c);
-    });
-    const ensureCust = (name, page) => {
-      let c = byName.get(name.toLowerCase());
-      if (!c) { c = { id: uid(), code: '', name, page: page || '', phone: '' }; out.customers.push(c); byName.set(name.toLowerCase(), c); warnings.push('কাস্টমার লিস্টে ছিল না, নতুন যোগ হয়েছে: ' + name); }
-      return c;
-    };
-    (sheets.tracker || []).slice(4).forEach(r => {
-      const name = str(r[2]); const paid = num(r[4]);
-      if (!name || !(paid > 0)) return;
-      const c = ensureCust(name, str(r[3]));
-      const fm = num(r[5]);
-      const pct = fm >= 0 && paid > 0 ? Math.round((fm / paid) * 10000) / 100 : marginDefault;
-      const rate = num(r[7]);
-      const st = str(r[11]);
-      out.tx.push({
-        id: uid(), date: toISODate(r[1]) || todayISO(), customerId: c.id,
-        page: (str(r[3]).toLowerCase() === 'non' ? '' : str(r[3])) || c.page,
-        paid, marginPct: pct, rate: rate > 0 ? rate : baseDefault,
-        used: isFinite(num(r[9])) ? num(r[9]) : 0,
-        status: ['Running', 'Completed', 'Pending', 'Due'].includes(st) ? st : 'Running',
-        note: str(r[13])
-      });
-    });
-    (sheets.fund || []).slice(7).forEach(r => {
-      const usd = num(r[4]); const rate = num(r[3]);
-      if (!(usd > 0) || !(rate > 0)) return;
-      out.fund.push({ id: uid(), date: toISODate(r[1]) || todayISO(), source: str(r[2]), rate, usd, note: str(r[6]) });
-    });
-    // কাস্টমার আইডি পূরণ
-    const tmp = { customers: [] };
-    out.customers.forEach(c => { if (!c.code) { c.code = nextCustId(tmp); } tmp.customers.push(c); });
-    return out;
-  }
-
-  function mergeImport(db, parsed, mode) {
-    if (mode === 'replace') {
-      const nd = defaultDb();
-      nd.settings = Object.assign(nd.settings, db.settings, parsed.settings);
-      nd.customers = parsed.customers; nd.tx = parsed.tx; nd.fund = parsed.fund;
-      /* v2.3.0 Phase 1 (Q2): পুরনো স্প্রেডশিট ইমপোর্টে ডলার কেনার লগ
-         থাকে না — replace-এও লগটি মুছে যাবে না (নইলে নীরবে ডাটা হারাত)। */
-      nd.dollarPurchases = (db.dollarPurchases || []).slice();
-      return ensure(nd);
-    }
-    const idMap = new Map();
-    for (const c of parsed.customers) {
-      const ex = db.customers.find(x => x.name.toLowerCase() === c.name.toLowerCase());
-      if (ex) idMap.set(c.id, ex.id);
-      else { const nc = { ...c, code: nextCustId(db) }; db.customers.push(nc); idMap.set(c.id, nc.id); }
-    }
-    for (const t of parsed.tx) db.tx.push({ ...t, customerId: idMap.get(t.customerId) || t.customerId });
-    for (const f of parsed.fund) db.fund.push(f);
-    return db;
-  }
-
   return {
-    EPS, STATUS_BN, DEFAULT_TEMPLATES, defaultDb, ensure, uid, todayISO, nextCustId, customerRate, waNumber,
-    calcTx, fundSummary, purchaseAvgRate, customerSummary, profitOf, monthly, messageFor, waLink, campaignDateTime, toISODate, parseLegacy, mergeImport
+    EPS, DEFAULT_TEMPLATES, defaultDb, ensure, uid, todayISO, nextCustId, customerRate, waNumber,
+    calcTx, fundSummary, purchaseAvgRate, customerSummary, profitOf, messageFor, waLink, campaignDateTime
   };
 });

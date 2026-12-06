@@ -36,7 +36,7 @@
      fails. The misleading "repo may be private" hint is gone.
    - (h) Diagnostics is a small collapsed <details> row ("Diagnostics
      (for support)"), Test save inside.
-   - (i) Version 2.4.5 / code 20 everywhere it matters. */
+   - (i) Version 2.4.6 / code 22 everywhere it matters. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -279,10 +279,11 @@ function resp(status, body, extra) {
     assert.ok(appSrc.includes("t('upd.failedHint')"), 'generic hint kept for other failures');
   });
 
-  await check('H1 Diagnostics is a small collapsed details row with Test save inside', async () => {
+  await check('H1 Diagnostics is a small collapsed details row, Test save removed (v2.4.6)', async () => {
     assert.ok(appSrc.includes('class="card diag-mini"'), 'diag section uses the minimized class');
     assert.ok(appSrc.includes("<details><summary><b>${esc(t('diag.title'))}</b></summary>"), 'diag is a collapsed details');
-    assert.ok(appSrc.includes("data-act=\"testSave\""), 'Test save button still inside');
+    assert.ok(!appSrc.includes("data-act=\"testSave\""), 'Test save button is gone');
+    assert.ok(!appSrc.includes('testSave:'), 'testSave action is gone');
     const css = fs.readFileSync(path.join(SRC, 'styles.css'), 'utf8');
     assert.ok(css.includes('.diag-mini'), 'diag-mini style exists');
     assert.strictEqual(I18n.STRINGS.en['diag.title'], 'Diagnostics (for support)');
@@ -302,20 +303,20 @@ function resp(status, body, extra) {
     assert.ok(I18n.STRINGS.en['mcp.externalChange'], 'mcp.externalChange kept (watcher path)');
   });
 
-  await check('J1 version is 2.4.5 / code 21 everywhere it matters', async () => {
-    assert.strictEqual(DriveUpdater.APP_VERSION, '2.4.5');
-    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 21);
+  await check('J1 version is 2.4.6 / code 22 everywhere it matters', async () => {
+    assert.strictEqual(DriveUpdater.APP_VERSION, '2.4.6');
+    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 22);
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-    assert.strictEqual(pkg.version, '2.4.5');
+    assert.strictEqual(pkg.version, '2.4.6');
     const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-    assert.ok(gradle.includes('versionCode 21'), 'gradle versionCode 21');
-    assert.ok(gradle.includes('versionName "2.4.5"'), 'gradle versionName 2.4.4');
+    assert.ok(gradle.includes('versionCode 22'), 'gradle versionCode 21');
+    assert.ok(gradle.includes('versionName "2.4.6"'), 'gradle versionName 2.4.6');
     const main = fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8');
-    assert.ok(main.includes('error.html?v=2.4.5'), 'MainActivity error.html ?v=2.4.4');
+    assert.ok(main.includes('error.html?v=2.4.6'), 'MainActivity error.html ?v=2.4.6');
     const html = fs.readFileSync(path.join(SRC, 'index.html'), 'utf8');
-    assert.ok(html.includes('Version 2.4.5'), 'index.html verTxt 2.4.4');
-    assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.4.5'"), 'app.js fallback version 2.4.4');
-    assert.ok(!appSrc.includes("'2.4.4'"), 'no stale 2.4.4 fallback left in app.js');
+    assert.ok(html.includes('Version 2.4.6'), 'index.html verTxt 2.4.6');
+    assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.4.6'"), 'app.js fallback version 2.4.5');
+    assert.ok(!appSrc.includes("'2.4.5'"), 'no stale 2.4.5 fallback left in app.js');
   });
 
   console.log(results.join('\n'));

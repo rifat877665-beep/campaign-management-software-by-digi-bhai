@@ -10,8 +10,6 @@ contextBridge.exposeInMainWorld('api', {
   safetyBackup: () => call('backup:safety'),
   listBackups: () => call('backup:list'),
   openBackupFolder: () => call('backup:openFolder'),
-  importXlsx: () => call('import:xlsx'),
-  exportCsv: (name, text) => call('export:csv', name, text),
   openWhatsApp: url => call('wa:open', url),
   /* v2.2.0 Phase E — ইন-অ্যাপ আপডেটার (GitHub Releases, on-demand only) */
   updater: {
@@ -32,7 +30,6 @@ contextBridge.exposeInMainWorld('api', {
     clear: () => call('audit:clear')
   },
   screen: {
-    report: state => call('screen:report', state),
     /* v2.3.0 Phase 3b (D1) — "Mumax-কে দেখাও": বর্তমান উইন্ডোর
        স্ক্রিনশট (main-এ handleScreenCommand-এর capturePage পথ) */
     capture: () => call('screen:capture')

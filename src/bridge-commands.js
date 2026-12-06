@@ -70,7 +70,7 @@
      baseRate (ডলার রেট), fund-সংক্রান্ত কিছু, mcpEnabled, deviceName,
      token/secret — সব নিষিদ্ধ। (v2.4.4-এ MCP তুলে দেওয়া হয়েছে —
      তালিকাটা এখন শুধু bridge-এর, নিয়ম আগের মতোই।) */
-  const TEMPLATE_KEYS = ['update', 'due', 'paused', 'lowbalance', 'complete', 'payment', 'started'];
+  const TEMPLATE_KEYS = ['update', 'due', 'paused', 'lowbalance', 'started']; /* v2.4.6: complete + payment তুলে দেওয়া হয়েছে (পাঠানোর পথ নেই) */
   const SETTING_VALIDATORS = {
     language: v => (v === 'bn' || v === 'en') ? v : null,
     theme: v => (['light', 'dark', 'system'].includes(v)) ? v : null,

@@ -54,12 +54,8 @@
     return m;
   }
 
-  /* রেকর্ডে updatedAt বসানো — সিঙ্কের last-write-wins মার্জের ভিত্তি। */
-  function stampRecord(rec) {
-    if (rec && typeof rec === 'object') rec.updatedAt = new Date().toISOString();
-    return rec;
-  }
-
+  /* v2.4.6: Store.stampRecord() তুলে দেওয়া হয়েছে — স্ট্যাম্পিং আসলে
+     Sync.markChanged() করে (src/sync.js); এটা ডুপ্লিকেট মৃত কোড ছিল। */
   async function load() {
     if (hasElectronApi()) {
       const r = await window.api.load();
@@ -97,14 +93,6 @@
     setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 500);
   }
 
-  function downloadCsv(name, text) {
-    const blob = new Blob(['﻿' + text], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = name; document.body.appendChild(a); a.click();
-    setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 500);
-  }
-
   /* ব্যাকআপ ফাইল পড়া (ফোন/ওয়েব) — <input type=file> থেকে পাওয়া File অবজেক্ট নেয়। */
   function readFileText(file) {
     return new Promise((resolve, reject) => {
@@ -117,6 +105,6 @@
 
   return {
     LS_KEY, hasElectronApi, hasCapacitor, deviceId, defaultSyncMeta, ensureSyncMeta,
-    stampRecord, load, save, downloadBackup, downloadCsv, readFileText
+    load, save, downloadBackup, readFileText
   };
 });
