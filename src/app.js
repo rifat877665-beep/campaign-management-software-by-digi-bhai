@@ -935,6 +935,20 @@ function driveAutoEnabled() {
   if (db.settings.driveAutoBackup === undefined) return !!driveToken();
   return !!db.settings.driveAutoBackup;
 }
+/* v2.4.3 — আধুনিক ON/OFF সুইচ: ট্র্যাক + স্লাইডিং নব। অবস্থা তিনভাবে
+   বোঝা যায় — নবের জায়গা (ডানে = চালু, বামে = বন্ধ), রং (সবুজ = চালু,
+   ধূসর = বন্ধ) আর লেখা (চালু/ON বা বন্ধ/OFF)। শুধু চেহারা — হ্যান্ডলার
+   আর সেটিংসের চাবি আগের মতোই; টগল করলে commit() পুরো ভিউ আবার
+   আঁকে, তাই সুইচের অবস্থাও সেখানেই আপডেট হয়। */
+function switchHtml(on, id, act) {
+  return `<button class="switch${on ? ' on' : ''}" id="${id}" data-act="${act}" role="switch" aria-checked="${on ? 'true' : 'false'}"><span class="sw-track"><span class="sw-knob"></span></span><span class="sw-text">${esc(t(on ? 'switch.on' : 'switch.off'))}</span></button>`;
+}
+function setSwitchState(btn, on) {
+  if (!btn) return;
+  btn.classList.toggle('on', !!on);
+  btn.setAttribute('aria-checked', on ? 'true' : 'false');
+  const tx = btn.querySelector('.sw-text'); if (tx) tx.textContent = t(on ? 'switch.on' : 'switch.off');
+}
 function driveLastBackupMs() {
   const v = db.settings.driveLastBackupAt;
   if (!v) return null;
@@ -1214,7 +1228,7 @@ function refreshBridgeLines() {
   const s = $('#bridgeStatusLine'); if (s) s.textContent = bridgeStatusText();
   const r = $('#bridgeRefreshLine'); if (r) r.textContent = bridgeRefreshText();
   const c = $('#bridgeCmdLine'); if (c) c.textContent = bridgeLastCommandText();
-  const b = $('#bridgeAutoBtn'); if (b) b.textContent = bridgeAutoRefreshEnabled() ? 'ON' : 'OFF';
+  const b = $('#bridgeAutoBtn'); if (b) setSwitchState(b, bridgeAutoRefreshEnabled());
   refreshBridgeAutoOffLine();
 }
 /* v2.4.2 (F4) — auto-refresh OFF থাকলে তার ফল + শেষ কবে বন্ধ করা
@@ -1914,8 +1928,12 @@ function addUse(id) {
    হয় (আগে "ব্যালান্স" নামে বাকি টাকা লিখতে হতো — বিভ্রান্তিকর
    ছিল)। পদ্ধতি আগের setBalance-এর মতোই: tx.used-এ সরাসরি বসানো
    + commit + audit; শুধু ইনপুট (মোট খরচ, বর্তমান মান ভরা থাকে),
-   যাচাই (0 ≤ খরচ ≤ প্রাপ্ত) আর লেবেল বদলেছে। গণিত core.js-এরই
-   (calcTx) — এখানে কোনো হিসাব নেই। */
+   যাচাই আর লেবেল বদলেছে। গণিত core.js-এরই
+   (calcTx) — এখানে কোনো হিসাব নেই।
+   v2.4.3: উপরের সীমা তুলে দেওয়া হয়েছে — যাচাই এখন শুধু
+   (খরচ ≥ 0, সংখ্যা হতে হবে); প্রাপ্তের চেয়ে বেশি খরচ লিখলে
+   বাড়তি অংশ ডিউ হয় (core.js-এর calcTx/customerSummary
+   আগে থেকেই সেটা দেখায় — বাকি ঋণাত্মক হলে স্ট্যাটাস Due)। */
 function setTotalSpend(id) {
   const tx = db.tx.find(x => x.id === id); if (!tx) return; const k = C.calcTx(tx);
   modal({
@@ -1927,7 +1945,7 @@ function setTotalSpend(id) {
     },
     onSave: async d => {
       const used = +d.used;
-      if (!isFinite(used) || used < 0 || used > k.dollars + C.EPS) { toast(t('tx.invalidTotalSpend'), true); return false; }
+      if (!isFinite(used) || used < 0) { toast(t('tx.invalidTotalSpend'), true); return false; }
       tx.used = Math.max(0, used);
       await commit(t('tx.totalSpendUpdated'), [{ type: 'tx', id: tx.id }]);
       audit('tx.totalSpend', custName(tx.customerId) + ': $' + k.used.toFixed(2) + ' → $' + used.toFixed(2));
@@ -2158,7 +2176,7 @@ async function viewSettings(v, top) {
   v.innerHTML = `<div class="set-stack">
   <section class="card span2"><h3>${esc(t('set.aboutTitle'))}</h3>
     <div class="about-logo"><img src="assets/cas/CAS-Primary-Horizontal-1200x617.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
-    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))} · ${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.4.2')}</p>
+    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))} · ${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.4.3')}</p>
     <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
     <details><summary>${esc(t('set.aboutMore'))}</summary><p class="muted" style="line-height:1.8">${esc(t('set.dataDesc'))}<br><span class="data-path-line" style="font-size:12.5px;word-break:break-all">${esc(t('set.dataPath'))} ${esc(meta.dataPath || '')}</span><span class="phone-only">${esc(t('set.dataLocalOnly'))}</span></p></details>
   </section>
@@ -2251,7 +2269,7 @@ async function viewSettings(v, top) {
     <div class="row" style="margin-top:12px"><button class="btn pri sm" data-act="driveBackupNow" ${driveToken() ? '' : 'disabled'}>${esc(t('drive.backupNow'))}</button><button class="btn sm" data-act="driveRestore" ${driveToken() ? '' : 'disabled'}>${esc(t('drive.restore'))}</button><button class="btn sm" data-act="driveCheck" ${driveToken() ? '' : 'disabled'}>${esc(t('drive.checkBackup'))}</button></div>
     <div class="row" style="margin-top:10px"><button class="btn sm" data-act="driveCheckPermission" ${driveToken() ? '' : 'disabled'}>${esc(t('drive.checkPermission'))}</button></div>
     <div id="drivePermLine" class="hint" style="margin-top:8px"></div>
-    <div class="row" style="margin-top:10px"><span>${esc(t('drive.autoBackup'))}</span><span class="sp"></span><button class="btn sm" id="driveAutoBtn" data-act="driveAutoToggle">${driveAutoEnabled() ? 'ON' : 'OFF'}</button></div>
+    <div class="row" style="margin-top:10px"><span>${esc(t('drive.autoBackup'))}</span><span class="sp"></span>${switchHtml(driveAutoEnabled(), 'driveAutoBtn', 'driveAutoToggle')}</div>
     <p class="hint">${esc(t('drive.autoBackupHint'))}</p>
     <div class="sect">${esc(t('bridge.sectionTitle'))}</div>
     <div class="list">
@@ -2259,7 +2277,7 @@ async function viewSettings(v, top) {
       <div class="it"><span>${esc(t('bridge.lastRefresh'))}</span><b id="bridgeRefreshLine">${esc(bridgeRefreshText())}</b></div>
       <div class="it"><span>${esc(t('bridge.lastCommand'))}</span><b id="bridgeCmdLine">${esc(bridgeLastCommandText())}</b></div>
     </div>
-    <div class="row" style="margin-top:10px"><span>${esc(t('bridge.autoRefresh'))}</span><span class="sp"></span><button class="btn sm" id="bridgeAutoBtn" data-act="bridgeAutoToggle">${bridgeAutoRefreshEnabled() ? 'ON' : 'OFF'}</button></div>
+    <div class="row" style="margin-top:10px"><span>${esc(t('bridge.autoRefresh'))}</span><span class="sp"></span>${switchHtml(bridgeAutoRefreshEnabled(), 'bridgeAutoBtn', 'bridgeAutoToggle')}</div>
     <p class="hint">${esc(t('bridge.autoRefreshHint'))}</p>
     <p class="hint" id="bridgeAutoOffLine" style="display:none"></p>
     <div class="row" style="margin-top:10px;display:none" id="bridgeAutoOnRow"><button class="btn sm" data-act="bridgeAutoEnable">${esc(t('bridge.autoRefreshTurnOn'))}</button></div>
@@ -2270,7 +2288,7 @@ async function viewSettings(v, top) {
   <section class="card" id="updaterSection"><h3>${esc(t('upd.title'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('upd.desc'))}</p>
     <div class="list">
-      <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.4.2')}</b></div>
+      <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.4.3')}</b></div>
     </div>
     <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
     <div class="row" style="margin-top:12px"><button class="btn pri sm" data-act="updCheck">${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.downloadedPath && isElectron() ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>

@@ -449,3 +449,18 @@ body.gated .app{display:none}
 
 /* v2.2.0 Phase D — Settings → MCP: সংযোগের JSON ব্লক (থিম-সচেতন)। */
 .mcp-conn{font-family:ui-monospace,Consolas,"Courier New",monospace;font-size:12px;line-height:1.6;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px;overflow:auto;max-height:220px;white-space:pre-wrap;word-break:break-all;margin:8px 0 0}
+
+/* ---------- v2.4.3: আধুনিক ON/OFF সুইচ (ট্র্যাক + স্লাইডিং নব) ----------
+   অবস্থা তিনভাবে বোঝা যায় — নবের জায়গা (ডানে = চালু, বামে = বন্ধ),
+   রং (সবুজ = চালু, ধূসর = বন্ধ) আর লেখা (চালু/ON বা বন্ধ/OFF)।
+   ট্যাপের জায়গা কমপক্ষে 44px; হালকা + গাঢ় — দুই থিমেই চলে। */
+.switch{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:10px;min-height:44px;padding:6px 4px;box-sizing:border-box}
+.switch .sw-track{width:56px;height:32px;border-radius:99px;background:#c3cad9;position:relative;flex-shrink:0;transition:background .18s ease;box-shadow:inset 0 1px 3px rgba(11,31,78,.18)}
+.switch .sw-knob{position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(11,31,78,.35);transition:transform .18s ease}
+.switch.on .sw-track{background:var(--ok)}
+.switch.on .sw-knob{transform:translateX(24px)}
+.switch .sw-text{font-weight:700;font-size:14px;color:var(--muted)}
+.switch.on .sw-text{color:var(--ok)}
+.switch:focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:12px}
+[data-theme=dark] .switch .sw-track{background:#3a4260}
+[data-theme=dark] .switch.on .sw-track{background:var(--ok)}
