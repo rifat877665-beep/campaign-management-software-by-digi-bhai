@@ -5,12 +5,24 @@
 
    DRIVE BACKUP (Google Drive appDataFolder — লুকানো অ্যাপ-ডাটা):
    - শুধু `drive.appdata` স্কোপ (sync-firebase.js-এ Google লগইনে
-     provider.addScope() দিয়ে চাওয়া হয়)। পুরো Drive কখনো চাওয়া হয় না।
+     provider.addScope() দিয়ে চাওয়া হয়)। ব্যাকআপের জন্য পুরো
+     Drive চাওয়া হয় না — শুধু appDataFolder। (v2.4.4-এ bridge-এর
+     জন্য পুরো Drive স্কোপ আলাদাভাবে চাওয়া হয় — নিচে দেখুন।)
    DRIVE BRIDGE (v2.3.0 Phase 3b — D1 "Mumax-কে দেখাও"):
    - শুধু চাপ দিলে দৃশ্যমান "CM Software" ফোল্ডারে screen.png +
      state.json লেখে — এজন্য `drive.file` স্কোপও লাগে (একই সাইন-ইনে
      চাওয়া হয়)। state.json-এ কখনো গোপন কিছু যায় না (whitelist +
      sanitizeBridgeValue + assertNoSecrets — নিচে দেখুন)।
+   v2.4.4 — পুরো Drive স্কোপ কেন লাগে: `drive.file` শুধু অ্যাপের
+   নিজের বানানো/খোলা ফাইলেই চলে — Mumax-এর (অন্য OAuth ক্লায়েন্টের)
+   লেখা cmd-<id>.json ফাইল অ্যাপ `drive.file` দিয়ে দেখতেই পায় না,
+   তাই bridge চক্র সবসময় ০ ফাইল পেয়ে "সফল" হতো। ব্রিজকে অন্য অ্যাপের
+   লেখা কমান্ড ফাইল পড়তে, ফল ফাইল লিখতে আর কমান্ড ফাইল মুছতে হয় —
+   তাই একই সাইন-ইনে `https://www.googleapis.com/auth/drive` (পুরো
+   Drive) স্কোপও চাওয়া হয় (DRIVE_FULL_SCOPE)। পুরনো টোকেনে এই
+   স্কোপ নিজে থেকে আসে না — একবার আবার Google লিংক করতে হয়
+   (app.js-এর checkDrivePermissionNow + bridge.scopeMissing দেখুন)।
+   ব্যাকআপ (appDataFolder) আগের মতোই শুধু drive.appdata-তেই চলে।
    TWO-WAY BRIDGE (v2.4.0 — দ্বিমুখী কমান্ড):
    - একই "CM Software" ফোল্ডারে Mumax cmd-<id>.json ফাইল লেখে,
      অ্যাপ সিঙ্ক-চক্রে সেটা পড়ে চালায় (শুধু নিরাপদ কমান্ড — খরচ,
@@ -46,16 +58,17 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const APP_VERSION = '2.4.3';
+  const APP_VERSION = '2.4.4';
   /* v2.3.3 (B): Android versionCode — build.gradle-এর versionCode-এর
-     সঙ্গে মিলিয়ে রাখতে হবে (এখন 19, v2.4.3)। বুটে এই কোডের সঙ্গে
+     সঙ্গে মিলিয়ে রাখতে হবে (এখন 20, v2.4.4)। বুটে এই কোডের সঙ্গে
      localStorage-এর `cmsdb_last_version_code` মার্কার মেলানো হয় —
      না মিললে ফোনে একবার আবার লগইন করতে হয় (sync-firebase.js-এর
      shouldForceRelogin দেখুন)। শুধু ফোনের (Capacitor) পথে ব্যবহৃত হয়;
      PC (Electron) এই কোড দেখে না। */
-  const APP_VERSION_CODE = 19;
+  const APP_VERSION_CODE = 20;
   const GITHUB_REPO = 'rifat877665-beep/campaign-management-software-by-digi-bhai';
   const RELEASES_API_URL = 'https://api.github.com/repos/' + GITHUB_REPO + '/releases/latest';
+  const RELEASES_PAGE_URL = 'https://github.com/' + GITHUB_REPO + '/releases/latest';
   const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
   const DRIVE_FILE_NAME = 'cm-software-backup.json';
   /* v2.3.0 Phase 3b (D1) — Drive bridge "Mumax-কে দেখাও":
@@ -70,6 +83,12 @@
        নিরাপদ key, তার ওপরে sanitizeBridgeValue (MCP-র sanitizeOutput-এর
        মতো) আর assertNoSecrets — দুই স্তর। */
   const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+  /* v2.4.4 — পুরো Drive স্কোপ: bridge-কে Mumax-এর (অন্য অ্যাপের)
+     লেখা cmd ফাইল পড়তে + ফল লিখতে + cmd মুছতে হয় — drive.file /
+     drive.readonly দিয়ে হয় না (drive.file শুধু অ্যাপের নিজের
+     বানানো/খোলা ফাইল দেখে)। sync-firebase.js + নেটিভ GoogleAuth-এও
+     একই স্কোপ চাওয়া হয়; DRIVE_SCOPES_NEEDED-এও আছে। */
+  const DRIVE_FULL_SCOPE = 'https://www.googleapis.com/auth/drive';
   const BRIDGE_FOLDER_NAME = 'CM Software';
   const BRIDGE_SCREEN_NAME = 'screen.png';
   const BRIDGE_STATE_NAME = 'state.json';
@@ -211,12 +230,76 @@
 
   /* ---------- আপডেট চেক (fetch ইনজেকশন — টেস্টে মক সার্ভার) ---------- */
 
+  // GitHub API-র এরর বডি থেকে আসল বার্তা তোলা — { message: "API rate
+  // limit exceeded …", documentation_url: … }। বডি না পড়লে 403-এর
+  // কারণ কখনো জানা যায় না (v2.4.3-এর ভুল: শুধু 'http-403' ফিরত)।
+  // ফেরায় { message } — JSON-নয়/খালি বডিতে { message: '' }।
+  function parseGitHubApiError(text) {
+    let parsed = null;
+    try { parsed = JSON.parse(String(text || '')); } catch (e) { parsed = null; }
+    const msg = (parsed && typeof parsed.message === 'string') ? parsed.message : '';
+    return { message: msg };
+  }
+
+  // GitHub API-র HTTP এররকে শ্রেণিতে ভাগ করা — rate-limit (403 +
+  // 'rate limit' বার্তা) বনাম repo পাওয়া যায়নি (404) বনাম অন্য HTTP।
+  // রিপো 6 Dec 2026 থেকে পাবলিক, তাই 404/403 কখনো "প্রাইভেট হতে
+  // পারে" নয় — সেই বিভ্রান্তিকর হিন্ট v2.4.4-এ তুলে দেওয়া হয়েছে।
+  function classifyGitHubApiError(status, text) {
+    const st = Number(status) || 0;
+    const msg = parseGitHubApiError(text).message;
+    if (st === 403 && /rate limit/i.test(msg)) return { error: 'rate-limit', message: msg };
+    if (st === 404) return { error: 'not-found', message: msg };
+    return { error: 'http-' + st, message: msg };
+  }
+
+  // রিলিজ পাতা (https://github.com/<repo>/releases/latest) থেকে
+  // ট্যাগ তোলা — API rate-limit হলে fallback পথ। পাতাটি /releases/
+  // tag/vX.Y.Z-এ redirect করে (res.url-এ ট্যাগ থাকে), না হলে HTML-এ
+  // প্রথম '/releases/tag/vX.Y.Z' লিংকটি দেখা হয়। ট্যাগ না পেলে null।
+  function parseReleasesPageTag(html, finalUrl) {
+    const u = String(finalUrl || '');
+    let m = /\/releases\/tag\/(v\d+\.\d+\.\d+)(?:[/?#]|$)/.exec(u);
+    if (m) return m[1];
+    m = /\/releases\/tag\/(v\d+\.\d+\.\d+)/.exec(String(html || ''));
+    if (m) return m[1];
+    m = /["']v(\d+\.\d+\.\d+)["']/.exec(String(html || ''));
+    return m ? ('v' + m[1]) : null;
+  }
+
+  // রিলিজ পাতা দিয়ে fallback চেক: API ব্যর্থ হলে (rate-limit /
+  // 404 / নেটওয়ার্ক) পাতাটি থেকে সর্বশেষ ট্যাগ পড়া হয়। সফল হলে
+  // parseRelease-এর মতো ফল, assets: [] (পাতা থেকে asset লিংক
+  // নির্ভরযোগ্যভাবে তোলা যায় না — ডাউনলোড বোতাম তখন দেখায় না,
+  // সংস্করণটুকু অন্তত সত্যি জানা যায়) + viaFallback: true।
+  // ব্যর্থ হলে null — কলার তখন আসল API এররটাই ফেরায়।
+  async function checkForUpdateViaReleasesPage(fetchImpl, current, pageUrl) {
+    let res;
+    try {
+      res = await fetchImpl(pageUrl || RELEASES_PAGE_URL, { headers: { Accept: 'text/html' } });
+    } catch (e) {
+      return null;
+    }
+    if (!res || !res.ok) return null;
+    let html = '';
+    try { html = await res.text(); } catch (e) { return null; }
+    const finalUrl = (res && typeof res.url === 'string') ? res.url : '';
+    const tag = parseReleasesPageTag(html, finalUrl);
+    if (!tag) return null;
+    const parsed = parseRelease({ tag_name: tag, draft: false, prerelease: false, body: '', assets: [] }, current);
+    if (!parsed.ok) return null;
+    parsed.viaFallback = true;
+    return parsed;
+  }
+
   // ফেরায় { ok:true, available, latest, tagName, notes, assets } অথবা
-  // { ok:false, error:'network'|'not-a-release'|'bad-response'|'http-XXX' }।
-  // 403-এর কারণ আলাদা করে বলা হয় না — app.js সব ব্যর্থতায় একই
-  // সাধারণ হিন্ট দেখায় (রিপো প্রাইভেট হতে পারে / rate limit / নেটওয়ার্ক)।
-  // (v2.3.4: রিপো 6 Dec 2026 থেকে পাবলিক, তাই 403 এখন fallback মাত্র।)
-  // কখনো throw করে না — app.js সবসময় একটা দেখানোর মতো ফল পায়।
+  // { ok:false, error:'network'|'not-a-release'|'bad-response'|
+  // 'rate-limit'|'not-found'|'http-XXX', message? }।
+  // v2.4.4: HTTP এররে বডি পড়ে GitHub-এর আসল বার্তা রাখা হয়
+  // (rate-limit বনাম not-found আলাদা করা যায়), আর API ব্যর্থ হলে
+  // রিলিজ পাতা দিয়ে fallback চেষ্টা হয় — শুধু 'http-403' বলে
+  // থেমে যাওয়া হয় না। কখনো throw করে না — app.js সবসময় একটা
+  // দেখানোর মতো ফল পায়।
   async function checkForUpdate(opts) {
     const o = opts || {};
     const fetchImpl = o.fetchImpl || (typeof fetch !== 'undefined' ? fetch : null);
@@ -227,9 +310,22 @@
     try {
       res = await fetchImpl(url, { headers: { Accept: 'application/vnd.github+json' } });
     } catch (e) {
+      const fb = await checkForUpdateViaReleasesPage(fetchImpl, current, o.releasesPageUrl);
+      if (fb) return fb;
       return { ok: false, error: 'network' };
     }
-    if (!res || !res.ok) return { ok: false, error: 'http-' + (res ? res.status : 0) };
+    if (!res || !res.ok) {
+      const status = res ? res.status : 0;
+      let bodyText = '';
+      try {
+        if (res && typeof res.text === 'function') bodyText = await res.text();
+        else if (res && typeof res.json === 'function') bodyText = JSON.stringify(await res.json());
+      } catch (e) { bodyText = ''; }
+      const classified = classifyGitHubApiError(status, bodyText);
+      const fb = await checkForUpdateViaReleasesPage(fetchImpl, current, o.releasesPageUrl);
+      if (fb) return fb;
+      return { ok: false, error: classified.error, message: classified.message || '' };
+    }
     let json;
     try { json = await res.json(); } catch (e) { return { ok: false, error: 'bad-response' }; }
     return parseRelease(json, current);
@@ -315,9 +411,9 @@
 
   /* ---------- Drive bridge (D1): state.json — গোপন কিছু কখনো নয় ---------- */
 
-  // MCP-র sanitizeOutput (mcp-server.js) যেই key-গুলো গোপন ধরে, এখানেও
-  // সেই একই তালিকা — renderer-এ mcp-server.js লোড করা যায় না (Node-only),
-  // তাই একই নিয়মের ছোট কপি এখানে। কোনো key মিললে পুরো key-টাই বাদ যায়।
+  // গোপন-মতো key-র তালিকা (আগের MCP-র sanitizeOutput-এর একই নিয়ম —
+  // v2.4.4-এ MCP তুলে দেওয়া হয়েছে, তালিকাটা এখানেই থাকে)। কোনো key
+  // মিললে পুরো key-টাই বাদ যায়।
   const SECRET_KEY_RE = /apiKey|api_key|authToken|idToken|refreshToken|accessToken|password|passwd|secret|privateKey|firebase|firestore|metaSecret/i;
 
   // গোপন-মতো key থাকা যেকোনো অবজেক্ট/অ্যারে থেকে সেগুলো ছেঁটে ফেলা —
@@ -495,7 +591,9 @@
   // সন্দেহের ফারাক এখানেই ধরা পড়ে। টোকেন আর কোথাও পাঠানো হয় না,
   // কখনো লগে লেখা হয় না। ফেরায় { ok, scopes, expiresIn, ... }।
   const TOKENINFO_URL = 'https://www.googleapis.com/oauth2/v1/tokeninfo';
-  const DRIVE_SCOPES_NEEDED = [DRIVE_SCOPE, DRIVE_FILE_SCOPE];
+  /* v2.4.4 — bridge-এর জন্য পুরো Drive স্কোপও দরকার (DRIVE_FULL_SCOPE)।
+     checkDrivePermissionNow()-এ এই তালিকাই 'need' হিসেবে ব্যবহৃত হয়। */
+  const DRIVE_SCOPES_NEEDED = [DRIVE_SCOPE, DRIVE_FILE_SCOPE, DRIVE_FULL_SCOPE];
 
   function createDriveClient(opts) {
     const o = opts || {};
@@ -750,12 +848,12 @@
   }
 
   return {
-    APP_VERSION, APP_VERSION_CODE, GITHUB_REPO, RELEASES_API_URL,
-    DRIVE_SCOPE, DRIVE_FILE_NAME, DRIVE_API_BASE, DRIVE_AUTO_BACKUP_THROTTLE_MS,
-    DRIVE_FILE_SCOPE, BRIDGE_FOLDER_NAME, BRIDGE_SCREEN_NAME, BRIDGE_STATE_NAME, BRIDGE_FOLDER_MIME,
+    APP_VERSION, APP_VERSION_CODE, GITHUB_REPO, RELEASES_API_URL, RELEASES_PAGE_URL,
+    DRIVE_SCOPE, DRIVE_FILE_SCOPE, DRIVE_FULL_SCOPE, DRIVE_FILE_NAME, DRIVE_API_BASE, DRIVE_AUTO_BACKUP_THROTTLE_MS,
+    BRIDGE_FOLDER_NAME, BRIDGE_SCREEN_NAME, BRIDGE_STATE_NAME, BRIDGE_FOLDER_MIME,
     BRIDGE_COMMAND_PREFIX, BRIDGE_COMMAND_SUFFIX, BRIDGE_RESULT_SUFFIX,
     parseVersion, compareVersions, isNewerVersion, isReleaseTag,
-    parseRelease, pickUpdateAsset, checkForUpdate,
+    parseRelease, pickUpdateAsset, checkForUpdate, parseReleasesPageTag, parseGitHubApiError, classifyGitHubApiError,
     driveListUrl, driveDownloadUrl, buildDriveUploadBody, driveCreateMetadata,
     driveVisibleListUrl, bridgeFolderQuery, bridgeFileQuery, bridgeCommandListQuery,
     sanitizeBridgeValue, assertNoSecrets, buildBridgeState, BRIDGE_SETTINGS_KEYS,

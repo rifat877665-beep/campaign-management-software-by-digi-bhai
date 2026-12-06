@@ -367,7 +367,10 @@ function makeFsMod() {
     assert.ok(appSrc.includes("t('drive.backupFailed') + ': ' + driveErrorText(e)"), 'backup toast = backupFailed + driveErrorText');
     assert.ok(appSrc.includes("t('bridge.failed') + ': ' + driveErrorText(e)"), 'bridge toast = bridge.failed + driveErrorText');
     assert.ok(appSrc.includes("audit('bridge.cycleFailed', driveErrorText(e))"), 'cycle audit = driveErrorText');
-    assert.ok(appSrc.includes("toast(t('bridge.checkFailed') + (r.error ? ': ' + r.error : ''), true)"), 'check-commands toast = checkFailed + r.error (already the contract string from runBridgeCycle)');
+    // v2.4.4: the check-commands toast is reason-based (bridge.skipped +
+    // cycleReason.*) — the old checkFailed + optional r.error could come
+    // out bare ("Could not check for commands: ") when r.error was empty.
+    assert.ok(appSrc.includes("t('bridge.skipped')"), 'check-commands toast = skipped + reason (v2.4.4, never a bare empty error)');
     assert.ok(appSrc.includes('driveErrorText(e)'), 'bridgeErrorSuffix uses driveErrorText');
     // Regression: no Drive catch may surface a bare e.message any more.
     assert.ok(!appSrc.includes("t('drive.backupFailed') + (e.message ? ': ' + e.message : '')"), 'no bare e.message in backup toast');
@@ -409,17 +412,19 @@ function makeFsMod() {
     assert.ok(fn.includes("t('drive.backupFailed') + ': ' + driveErrorText(e)"), 'backupFailed toast lives in the catch of the API call (v2.4.2: contract string via driveErrorText)');
   });
 
-  await check('B4 checkBridge (v2.4.1) has NO disabled attr, and its checkFailed toast only fires on an API error — not on not-linked', async () => {
+  await check('B4 checkBridge (v2.4.1) has NO disabled attr, and its failure toast carries the reason — not a bare empty error (v2.4.4)', async () => {
     assert.ok(appSrc.includes('<button class="btn sm" data-act="checkBridge">'), 'check-commands button is always tappable in v2.4.1');
     const fn = fnBody(appSrc, 'checkBridge: async ()', 'bridgeAutoToggle: async ()');
     assert.ok(fn.includes("if (!r.ok && r.reason === 'not-linked')"), 'not-linked takes its own branch');
-    assert.ok(fn.includes("toast(t('bridge.checkFailed') + (r.error ? ': ' + r.error : ''), true)"), 'checkFailed toast needs reason=error (API failure)');
+    assert.ok(fn.includes("t('bridge.skipped')"), 'failure toast is skipped + reason (API failure, busy, unavailable)');
+    assert.ok(!fn.includes("t('bridge.checkFailed')"), 'bare checkFailed toast is gone from checkBridge');
   });
 
-  await check('B5 ensureDriveToken call sites: all five Drive entry points; refreshDriveSection + maybeAutoDriveBackup do NOT call it', async () => {
+  await check('B5 ensureDriveToken call sites: all Drive entry points; refreshDriveSection + maybeAutoDriveBackup do NOT call it', async () => {
     const calls = (appSrc.match(/await ensureDriveToken/g) || []).length;
-    assert.strictEqual(calls, 5, 'exactly 5 call sites (driveBackupNow, showMumaxNow, refreshBridgeStateFile, runBridgeCycle, driveRestoreFromDrive)');
-    assert.ok(!fnBody(appSrc, 'async function refreshDriveSection', 'async function driveBackupNow').includes('ensureDriveToken'), 'driveCheck never re-auths');
+    assert.strictEqual(calls, 6, 'exactly 6 call sites (driveBackupNow, showMumaxNow, refreshBridgeStateFile, runBridgeCycle, driveRestoreFromDrive, relinkGoogleForDriveScope — v2.4.4 adds the re-link action)');
+    assert.ok(!fnBody(appSrc, 'async function refreshDriveSection', 'async function checkDrivePermissionNow').includes('ensureDriveToken'), 'driveCheck never re-auths');
+    assert.ok(!fnBody(appSrc, 'async function checkDrivePermissionNow', 'function refreshBridgeScopeLine').includes('ensureDriveToken'), 'permission check itself never re-auths (re-link is a separate user tap)');
     assert.ok(!fnBody(appSrc, 'async function maybeAutoDriveBackup', '/* ---------- Drive bridge').includes('ensureDriveToken'), 'auto-backup never re-auths (silently gated by shouldAutoBackup)');
     assert.ok(appSrc.includes('if (!interactive) return false;'), 'non-interactive (automatic) cycles never open a popup/consent UI');
     assert.ok(appSrc.includes('await ensureDriveToken({ interactive: !!(opts && opts.manual) });'), 'runBridgeCycle passes manual through');
@@ -793,15 +798,15 @@ function makeFsMod() {
     assert.strictEqual(DriveUpdater.driveErrorText({ message: 'Popup closed', code: 'auth/popup-closed-by-user' }), '[auth/popup-closed-by-user] Popup closed', 'non-Drive errors keep their real code, v2.4.1-style');
   });
 
-  await check('F7 version is 2.4.3 / code 19 everywhere it matters', async () => {
-    assert.strictEqual(DriveUpdater.APP_VERSION, '2.4.3');
-    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 19);
+  await check('F7 version is 2.4.4 / code 20 everywhere it matters', async () => {
+    assert.strictEqual(DriveUpdater.APP_VERSION, '2.4.4');
+    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 20);
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-    assert.strictEqual(pkg.version, '2.4.3');
+    assert.strictEqual(pkg.version, '2.4.4');
     const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-    assert.ok(gradle.includes('versionCode 19'), 'gradle versionCode 19');
-    assert.ok(gradle.includes('versionName "2.4.3"'), 'gradle versionName 2.4.3');
-    assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.4.3'"), 'app.js fallback version 2.4.3');
+    assert.ok(gradle.includes('versionCode 20'), 'gradle versionCode 20');
+    assert.ok(gradle.includes('versionName "2.4.4"'), 'gradle versionName 2.4.4');
+    assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.4.4'"), 'app.js fallback version 2.4.4');
   });
 
   await check('F8 F1/F6 UI: Settings has the permission check + OFF visibility wired to actions', async () => {

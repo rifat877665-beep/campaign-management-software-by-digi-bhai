@@ -24,17 +24,8 @@ contextBridge.exposeInMainWorld('api', {
     save: (txId, dataUrl) => call('proof:save', txId, dataUrl),
     del: (txId, proofId) => call('proof:delete', txId, proofId)
   },
-  /* v2.2.0 Phase D — লোকাল MCP সার্ভার (Muse-only, opt-in, PC only) */
-  mcp: {
-    status: () => call('mcp:status'),
-    setEnabled: on => call('mcp:setEnabled', !!on),
-    connection: () => call('mcp:connection'),
-    audit: () => call('mcp:audit'),
-    /* v2.2.2 — MCP go_to_view: main থেকে mcp:navigate এলে ভিউ বদলানো */
-    onNavigate: cb => ipcRenderer.on('mcp:navigate', (_e, v) => { try { cb(v); } catch (e) {} })
-  },
   /* v2.3.0 Phase 1 — সাধারণ অডিট লগ (Q3): renderer-এর audit() এই
-     ব্রিজ দিয়ে main-এর audit.log ফাইলে লেখে (MCP-র মতোই)। */
+     ব্রিজ দিয়ে main-এর audit.log ফাইলে লেখে। */
   audit: {
     append: entry => call('audit:append', entry),
     list: n => call('audit:list', n),
@@ -43,7 +34,7 @@ contextBridge.exposeInMainWorld('api', {
   screen: {
     report: state => call('screen:report', state),
     /* v2.3.0 Phase 3b (D1) — "Mumax-কে দেখাও": বর্তমান উইন্ডোর
-       স্ক্রিনশট (main-এ MCP get_screen_image-এর একই capturePage পথ) */
+       স্ক্রিনশট (main-এ handleScreenCommand-এর capturePage পথ) */
     capture: () => call('screen:capture')
   },
   onExternalChange: cb => ipcRenderer.on('db:external-change', () => { try { cb(); } catch (e) {} })

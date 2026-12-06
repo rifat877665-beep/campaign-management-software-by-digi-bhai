@@ -3,17 +3,16 @@
    দুইদিকের Drive সংযোগের কমান্ড: Mumax "CM Software" Drive ফোল্ডারে
    cmd-<id>.json ফাইল লেখে, অ্যাপ সেটা পড়ে চালায়, cmd-<id>.result.json
    ফাইলে ফল লেখে। এই ফাইলটাই একমাত্র সত্য (single source of truth):
-   - MCP সার্ভার (mcp-server.js) আর Drive bridge (app.js) — দুই পথই
-     একই allow-list, একই validator, একই খরচের গণিত (SpendImport.
-     applyDatedSpend, source 'mcp') ব্যবহার করে, তাই দুই পথ কখনো
-     আলাদা হতে পারে না। MCP শুধু নিজের customer-resolver (code/name)
-     দেয়, bridge দেয় Page-নামের resolver — গণিত একটাই।
+   - v2.4.4-এ MCP সার্ভার (mcp-server.js) তুলে দেওয়া হয়েছে — এখন
+     শুধু Drive bridge (app.js) এই মডিউল ব্যবহার করে। খরচের
+     নির্ধারিত পরিচয় {date, source:'mcp'} আগের মতোই আছে (পুরনো
+     spendLog এন্ট্রির সঙ্গে dedup মিল রাখতে — নাম বদলালে পুরনো
+     এন্ট্রি ডুপ্লিকেট ধরা পড়ত না)।
    - শুধু pure লজিক: কোনো DOM নেই, কোনো fetch নেই, কোনো Firebase নেই —
-     Node (mcp-server.js, ইউনিট টেস্ট) আর renderer (app.js) দুই
-     জায়গাতেই চলে। খরচ/কাস্টমার/সেটিংস বদলানো ফাংশনগুলো db-কে
-     জায়গাতেই বদলায় (mutate) আর { result, changed, outbox } ফেরায় —
-     সংরক্ষণ (Store.save / persistDb) আর অডিট ডাকার কাজ, তাই এই
-     মডিউল নিজে কখনো লেখে না।
+     Node (ইউনিট টেস্ট) আর renderer (app.js) দুই জায়গাতেই চলে। খরচ/
+     কাস্টমার/সেটিংস বদলানো ফাংশনগুলো db-কে জায়গাতেই বদলায় (mutate)
+     আর { result, changed, outbox } ফেরায় — সংরক্ষণ (Store.save /
+     persistDb) আর অডিট ডাকার কাজ, তাই এই মডিউল নিজে কখনো লেখে না।
    - নিরাপত্তা: fund, baseRate, মুছে ফেলা — কোনো কমান্ডে নেই, কোনো
      validator-এ নেই। ভুল কমান্ড কখনো আংশিক চলে না — validate-এ
      আটকালে, বা execute-এ ব্যর্থ হলে, error কোডসহ result ফাইল লেখা
@@ -66,12 +65,11 @@
 
   const r2 = n => Math.round((+n || 0) * 100) / 100;
 
-  /* ---------- সেটিংসের allow-list (v2.2.2-এর MCP নিয়ম — হুবহু) ----------
-     MCP-র update_setting-এর একই তালিকা এখানে এসেছে, যাতে দুই পথে
-     একটাই নিয়ম থাকে: mcp-server.js এই মডিউল থেকেই নেয়, নিজের
-     কপি রাখে না। নিরাপদ key ছাড়া আর কিছু কখনো বদলানো যায় না:
+  /* ---------- সেটিংসের allow-list (v2.2.2-এর নিয়ম — হুবহু) ----------
+     নিরাপদ key ছাড়া আর কিছু কখনো বদলানো যায় না:
      baseRate (ডলার রেট), fund-সংক্রান্ত কিছু, mcpEnabled, deviceName,
-     token/secret — সব নিষিদ্ধ। */
+     token/secret — সব নিষিদ্ধ। (v2.4.4-এ MCP তুলে দেওয়া হয়েছে —
+     তালিকাটা এখন শুধু bridge-এর, নিয়ম আগের মতোই।) */
   const TEMPLATE_KEYS = ['update', 'due', 'paused', 'lowbalance', 'complete', 'payment', 'started'];
   const SETTING_VALIDATORS = {
     language: v => (v === 'bn' || v === 'en') ? v : null,
@@ -95,8 +93,9 @@
   }
 
   /* settings অবজেক্ট যাচাই → { changes } (বদলানো মানগুলো), অথবা
-     bridgeError throw। বার্তাগুলো MCP-র update_setting-এর হুবহু —
-     mcp.test.js সেগুলোই আশা করে। */
+     bridgeError throw। বার্তাগুলো আগের MCP update_setting-এর হুবহু —
+     test/bridge-commands.test.js সেগুলোই আশা করে (v2.4.4-এ MCP
+     তুলে দেওয়া হয়েছে, বার্তার শব্দ একই রাখা হয়েছে)। */
   function validateSettingsUpdate(incoming) {
     const keys = Object.keys(incoming);
     if (!keys.length) throw bridgeError('invalid-args', 'update_setting: nothing to change — pass settings to update');

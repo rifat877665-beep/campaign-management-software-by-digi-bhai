@@ -176,6 +176,7 @@ function startMockGitHub(payloads) {
   const server = http.createServer((req, res) => {
     const p = payloads[req.url];
     if (!p) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end('{"message":"Not Found"}'); }
+    if (p.raw != null) { res.writeHead(p.status || 200, { 'Content-Type': 'text/html' }); return res.end(p.raw); }
     if (p.status) { res.writeHead(p.status, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(p.body)); }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(p));
@@ -312,7 +313,9 @@ function freshFirebase() {
     '/same': { ...rel230, tag_name: 'v2.2.0' },
     '/draft': { ...rel230, draft: true },
     '/broken': { status: 500, body: { message: 'boom' } },
-    '/forbidden': { status: 403, body: { message: 'Not Found' } }
+    '/forbidden': { status: 403, body: { message: 'Not Found' } },
+    '/ratelimit': { status: 403, body: { message: 'API rate limit exceeded for 1.2.3.4. (But here is the good news: Authenticated requests get a higher rate limit.)' } },
+    '/page-latest': { raw: '<html><head><title>Release v2.3.0</title></head><body><a href="/rifat877665-beep/campaign-management-software-by-digi-bhai/releases/tag/v2.3.0">v2.3.0</a></body></html>' }
   });
   const ghBase = 'http://127.0.0.1:' + gh.port;
   let r = await DU.checkForUpdate({ fetchImpl: fetch, currentVersion: '2.2.0', apiUrl: ghBase + '/releases/latest' });
@@ -325,17 +328,31 @@ function freshFirebase() {
   r = await DU.checkForUpdate({ fetchImpl: fetch, currentVersion: '2.2.0', apiUrl: ghBase + '/draft' });
   assert.strictEqual(r.ok, false, 'draft is never offered as an update');
   assert.strictEqual(r.error, 'not-a-release');
-  r = await DU.checkForUpdate({ fetchImpl: fetch, currentVersion: '2.2.0', apiUrl: ghBase + '/broken' });
+  r = await DU.checkForUpdate({ fetchImpl: fetch, currentVersion: '2.2.0', apiUrl: ghBase + '/broken', releasesPageUrl: ghBase + '/no-page' });
   assert.strictEqual(r.ok, false);
   assert.strictEqual(r.error, 'http-500');
-  // v2.3.4: private repo / rate limit → GitHub answers 403. The app shows
-  // one general fallback hint for every failure (app.js failed case), so
-  // the checker only reports the code — no per-cause classification here.
-  r = await DU.checkForUpdate({ fetchImpl: fetch, currentVersion: '2.2.0', apiUrl: ghBase + '/forbidden' });
+  // v2.4.4: 403 is classified from the body — 'Not Found' (not a
+  // rate limit) stays http-403; the releases-page fallback is pointed
+  // at the mock here so it fails too (hermetic — no real GitHub).
+  r = await DU.checkForUpdate({ fetchImpl: fetch, currentVersion: '2.2.0', apiUrl: ghBase + '/forbidden', releasesPageUrl: ghBase + '/no-page' });
   assert.strictEqual(r.ok, false);
   assert.strictEqual(r.error, 'http-403');
+  assert.strictEqual(r.message, 'Not Found');
+  // 403 with a rate-limit body -> error 'rate-limit' + GitHub's message.
+  r = await DU.checkForUpdate({ fetchImpl: fetch, currentVersion: '2.2.0', apiUrl: ghBase + '/ratelimit', releasesPageUrl: ghBase + '/no-page' });
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(r.error, 'rate-limit');
+  assert.ok(String(r.message).includes('API rate limit exceeded'), 'rate-limit message kept');
+  // API 403 but the releases page has the tag -> fallback succeeds.
+  r = await DU.checkForUpdate({ fetchImpl: fetch, currentVersion: '2.2.0', apiUrl: ghBase + '/forbidden', releasesPageUrl: ghBase + '/page-latest' });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.latest, '2.3.0');
+  assert.strictEqual(r.available, true);
+  assert.strictEqual(r.viaFallback, true);
   // Offline / unreachable host → { ok:false, error:'network' }, never throws.
-  r = await DU.checkForUpdate({ fetchImpl: fetch, currentVersion: '2.2.0', apiUrl: 'http://127.0.0.1:1/releases/latest' });
+  // (Fallback URL is unreachable too — otherwise the real GitHub page
+  // would answer and the check would succeed.)
+  r = await DU.checkForUpdate({ fetchImpl: fetch, currentVersion: '2.2.0', apiUrl: 'http://127.0.0.1:1/releases/latest', releasesPageUrl: 'http://127.0.0.1:1/releases/latest' });
   assert.strictEqual(r.ok, false);
   assert.strictEqual(r.error, 'network');
   gh.server.close();
@@ -366,7 +383,7 @@ function freshFirebase() {
   // Popup flow: scope requested, token captured.
   const u = await FB.loginWithGoogle(mock, { method: 'popup' });
   assert.strictEqual(u.email, 'g@example.com');
-  assert.deepStrictEqual(scopes, [DU.DRIVE_SCOPE, DU.DRIVE_FILE_SCOPE], 'Google sign-in must request drive.appdata + drive.file (bridge needs the visible folder)');
+  assert.deepStrictEqual(scopes, [DU.DRIVE_SCOPE, DU.DRIVE_FILE_SCOPE, DU.DRIVE_FULL_SCOPE], 'Google sign-in must request drive.appdata + drive.file + full drive (v2.4.4: bridge must read Mumax-written cmd files)');
   assert.strictEqual(FB.getGoogleAccessToken(), 'good-token');
   assert.strictEqual(FB.hasGoogleAccessToken(), true);
   // Redirect flow: token captured from the redirect result too.

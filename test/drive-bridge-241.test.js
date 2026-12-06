@@ -354,23 +354,24 @@ function makePluginStub() {
     assert.ok(appSrc.includes('scheduleFirstBridgeCycle()'), 'first cycle scheduled at boot/login');
     const calls = [...appSrc.matchAll(/scheduleFirstBridgeCycle\(/g)].length;
     assert.ok(calls >= 4, 'scheduled at boot + login + link (got ' + calls + ' call sites)');
-    assert.ok(appSrc.includes("lastCycleReason = 'not-linked'"), 'silent not-linked return is recorded visibly');
+    assert.ok(appSrc.includes("noteCycleSkipped('not-linked'"), 'not-linked return is recorded visibly (v2.4.4: noteCycleSkipped audits bridge.cycleSkipped)');
   });
   await check('F2 bridge copy is honest per platform (no MCP-only control claim)', async () => {
     assert.ok(!appSrc.includes("t('bridge.desc')") || appSrc.includes('bridgeDescText'), 'desc goes through the per-platform helper');
     const i18nSrc = fs.readFileSync(path.join(SRC, 'i18n.js'), 'utf8');
     assert.ok(i18nSrc.includes("'bridge.descPhone'"), 'phone desc key exists');
     assert.ok(!i18nSrc.includes('Control from a PC stays with the local MCP connection'), 'outdated MCP-only control claim removed');
-    assert.ok(i18nSrc.includes('Drive bridge is a control path too'), 'bridge-as-control-path stated');
+    assert.ok(i18nSrc.includes('The Drive bridge is the control path'), 'bridge-as-control-path stated');
+    assert.ok(!i18nSrc.includes('local MCP connection'), 'MCP clause removed from bridge.desc in v2.4.4');
   });
-  await check('version is 2.4.3 / code 19 everywhere it matters', async () => {
-    assert.strictEqual(DriveUpdater.APP_VERSION, '2.4.3');
-    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 19);
+  await check('version is 2.4.4 / code 20 everywhere it matters', async () => {
+    assert.strictEqual(DriveUpdater.APP_VERSION, '2.4.4');
+    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 20);
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-    assert.strictEqual(pkg.version, '2.4.3');
+    assert.strictEqual(pkg.version, '2.4.4');
     const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-    assert.ok(gradle.includes('versionCode 19'), 'gradle versionCode 19');
-    assert.ok(gradle.includes('versionName "2.4.3"'), 'gradle versionName 2.4.3');
+    assert.ok(gradle.includes('versionCode 20'), 'gradle versionCode 20');
+    assert.ok(gradle.includes('versionName "2.4.4"'), 'gradle versionName 2.4.4');
   });
 
   console.log(results.join('\n'));

@@ -1,5 +1,13 @@
 # PC-SCHEDULE.md — নির্ধারিত খরচ-টানার রানবুক (v2.3.1)
 
+> ⚠️ **v2.4.4 (6 Dec 2026) — MCP তুলে দেওয়া হয়েছে: এই রানবুকের Mode 1
+> (MCP `add_daily_spend` / `get_screen_state` দিয়ে লেখা) আর চলে না।**
+> অ্যাপে Settings → MCP অংশটি নেই, MCP সার্ভারও নেই। খরচ এখন আসে:
+> হাতে লেখা, CSV ইমপোর্ট, Drive bridge-এর `add_daily_spend` কমান্ড
+> (DRIVE-BRIDGE.md), অথবা Mode 2 — `scripts/pc-firestore-sync.js`
+> দিয়ে সরাসরি Firestore-এ লেখা। নিচের Mode 1-এর ধাপগুলো এখন
+> ইতিহাস — নতুন চক্রে Mode 2-ই ব্যবহার করুন।
+
 > **সংস্করণ:** CM Software v2.3.1 • **ভাষা:** বাংলা • **চলে:** ব্যবহারকারীর Windows PC-তে
 > **এই ফাইলটি পড়ে:** PC-র Muse (ক্লাউড-Mumax নয় — নিচে "সত্য কথা" দেখুন)
 

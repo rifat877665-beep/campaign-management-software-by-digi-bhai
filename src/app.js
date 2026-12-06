@@ -14,25 +14,31 @@ const Sync = window.Sync;
 const FirebaseSync = window.FirebaseSync;
 const DriveUpdater = window.DriveUpdater || null;
 const SpendImport = window.SpendImport; /* v2.3.0 Phase 3 (H2) — দৈনিক খরচের CSV ইমপোর্ট */
-const BridgeCmd = window.BridgeCommands || null; /* v2.4.0 — দ্বিমুখী Drive bridge কমান্ড (MCP-র সঙ্গে ভাগ করা লজিক) */
+const BridgeCmd = window.BridgeCommands || null; /* v2.4.0 — দ্বিমুখী Drive bridge কমান্ড (যাচাই + allow-list + চালানো) — v2.4.4-এ MCP তুলে দেওয়া হয়েছে, bridge-commands.js এখন শুধু bridge-এর জন্য */
 const Receipt = window.Receipt; /* v2.3.0 Phase 3 (Q1) — পেমেন্টের রসিদ */
 /* v2.2.0 Phase E — Drive ব্যাকআপ + ইন-অ্যাপ আপডেটার:
    driveState/updaterState শুধু এই সেশনের UI অবস্থা (কখনো db-তে নয়)।
    testDriveToken/testDriveFetch/testUpdaterFetch — শুধু headless smoke
    টেস্টের হুক (window.__CMSDB_TEST__ দিয়ে বসানো হয়); প্রোডাকশন
    কোড কখনো এগুলো বসায় না — আসল টোকেন FirebaseSync থেকে আসে। */
-let driveState = { checking: false, found: null, lastError: null, lastReauthError: null };
-let updaterState = { status: 'idle', latest: null, notes: '', asset: null, downloadedPath: null, error: '' };
+let driveState = { checking: false, found: null, lastError: null, lastReauthError: null, scopeMissing: null };
+let updaterState = { status: 'idle', latest: null, notes: '', asset: null, downloadedPath: null, error: '', message: '' };
 /* v2.3.0 Phase 3b (D1) — Drive bridge "Mumax-কে দেখাও": শুধু এই
    সেশনের UI অবস্থা (কখনো db-তে নয় — শেষ দেখানোর সময়টুকু শুধু
    db.settings.bridgeLastShownAt-এ থাকে)। */
-let bridgeState = { busy: false, lastError: null, lastErrorAt: null, lastCycleAt: null, lastCycleReason: '' };
+let bridgeState = { busy: false, busySince: null, lastError: null, lastErrorAt: null, lastCycleAt: null, lastCycleReason: '' };
+/* v2.4.4 — busy watchdog: runBridgeCycle-এ busy ৩ মিনিটের বেশি আটকে
+   থাকলে পরের চক্র জোর করে ছেড়ে দেয় (BRIDGE_BUSY_WATCHDOG_MS)।
+   busySince বসে busy=true হওয়ার প্রতিটি জায়গায় (runBridgeCycle +
+   showMumaxNow — দুটোই একই ফ্ল্যাগ ভাগ করে)। */
+const BRIDGE_BUSY_WATCHDOG_MS = 3 * 60 * 1000;
 /* v2.4.1 (F6) — প্রথম bridge চক্র: ২ ঘণ্টার ইন্টারভালের প্রথম টিকের
    জন্য অপেক্ষা নয় — বুট/লগইনের ~৬০ সেকেন্ড পর (টোকেন থাকলে) একবার
    runBridgeCycle চলে, তারপর থেকে ইন্টারভালের চক্র। এক বুটে একবারই। */
 const BRIDGE_FIRST_CYCLE_MS = 60 * 1000;
 let firstBridgeCycleTimer = null, firstBridgeCycleDone = false, testFirstBridgeDelayMs = null;
 let testReauthImpl = null; // শুধু টেস্ট — ensureDriveToken-এ FirebaseSync.reauthGoogleForDrive-এর বদলে ডাকা হয়
+let testReauthTimeoutMs = null; // শুধু টেস্ট — ensureDriveToken-এর ৯০s টাইমআউটের বদলে এই মান (ms) ব্যবহার হয়
 let testForcePhone = false; // শুধু টেস্ট — true হলে bridge পথ ফোনের মতো চলে (Electron-এ window.api থাকলেও), যাতে headless smoke-এ ফোনের ট্যাপ যাচাই করা যায়
 /* bridge পথে প্ল্যাটফর্ম: প্রোডাকশনে isElectron() — PC-তে স্ক্রিনশটসহ,
    ফোনে শুধু state.json। টেস্ট-হুক (testForcePhone) শুধু smoke-এ ফোনের
@@ -820,7 +826,11 @@ function driveClient() {
    খোলা হয় না — ব্যবহারকারীর চাপ ছাড়া Google উইন্ডো খোলা যাবে না।
    ফেরায় true (টোকেন আছে/পাওয়া গেছে) বা false; ব্যর্থতার আসল এরর
    (code + message) driveState.lastReauthError-এ থাকে — কলার সেটাই
-   দেখায়, জেনেরিক টোস্ট নয়। */
+   দেখায়, জেনেরিক টোস্ট নয়।
+   v2.4.4 — re-auth কখনো চিরকাল ঝোলে না: পপ-আপ/consent-এর
+   অপেক্ষায় ৯০ সেকেন্ডের বেশি আটকে থাকলে টাইমআউট হয়
+   (code 'reauth-timeout', lastReauthError-এ থাকে)। */
+const REAUTH_TIMEOUT_MS = 90 * 1000;
 async function ensureDriveToken(opts) {
   if (driveToken()) return true;
   const interactive = !(opts && opts.interactive === false);
@@ -830,24 +840,39 @@ async function ensureDriveToken(opts) {
   if (!wasGoogleLogin() && !hasUser) return false;
   if (!interactive) return false; // স্বয়ংক্রিয় চক্র: পপ-আপ নয়, শুধু অবস্থা জানানো
   try {
-    let tok = null;
-    if (testReauthImpl) {
-      tok = await testReauthImpl();
-    } else if (FirebaseSync.reauthGoogleForDrive) {
-      // ফোনে নেটিভ consent-UI; PC-তে তাজা Google পপ-আপ। ইমেইল-only
-      // লগইনে ফোনের নেটিভ টোকেন অন্য Google অ্যাকাউন্টের হতে পারে —
-      // তাই ফোনে wasGoogleLogin না থাকলে নেটিভ পথে যাওয়া হয় না।
-      const nativeAvailable = !!(FirebaseSync.isNativeGoogleAuthAvailable && FirebaseSync.isNativeGoogleAuthAvailable());
-      if (nativeAvailable && !wasGoogleLogin()) return false;
-      tok = await FirebaseSync.reauthGoogleForDrive();
-    } else if (FirebaseSync.requestDriveToken) {
-      // পুরনো fallback (reauthGoogleForDrive নেই এমন বিল্ড) — ফোনের
-      // নেটিভ পথ মাত্র; PC-তে requestDriveToken অনুপলব্ধ।
-      if (!wasGoogleLogin()) return false;
-      tok = await FirebaseSync.requestDriveToken();
-    } else {
-      return false;
-    }
+    const timeoutMs = (testReauthTimeoutMs != null) ? testReauthTimeoutMs : REAUTH_TIMEOUT_MS;
+    let timer = null;
+    const timeoutP = new Promise((_, rej) => {
+      timer = setTimeout(() => {
+        const e = new Error('reauth timed out after ' + timeoutMs + 'ms');
+        e.code = 'reauth-timeout';
+        rej(e);
+      }, timeoutMs);
+    });
+    const workP = (async () => {
+      let tok = null;
+      if (testReauthImpl) {
+        tok = await testReauthImpl();
+      } else if (FirebaseSync.reauthGoogleForDrive) {
+        // ফোনে নেটিভ consent-UI; PC-তে তাজা Google পপ-আপ। ইমেইল-only
+        // লগইনে ফোনের নেটিভ টোকেন অন্য Google অ্যাকাউন্টের হতে পারে —
+        // তাই ফোনে wasGoogleLogin না থাকলে নেটিভ পথে যাওয়া হয় না।
+        const nativeAvailable = !!(FirebaseSync.isNativeGoogleAuthAvailable && FirebaseSync.isNativeGoogleAuthAvailable());
+        if (nativeAvailable && !wasGoogleLogin()) return null;
+        tok = await FirebaseSync.reauthGoogleForDrive();
+      } else if (FirebaseSync.requestDriveToken) {
+        // পুরনো fallback (reauthGoogleForDrive নেই এমন বিল্ড) — ফোনের
+        // নেটিভ পথ মাত্র; PC-তে requestDriveToken অনুপলব্ধ।
+        if (!wasGoogleLogin()) return null;
+        tok = await FirebaseSync.requestDriveToken();
+      } else {
+        return null;
+      }
+      return tok;
+    })();
+    let tok;
+    try { tok = await Promise.race([workP, timeoutP]); }
+    finally { if (timer) clearTimeout(timer); }
     if (tok) {
       markGoogleLogin(true);
       markDriveTokenFlag();
@@ -858,8 +883,8 @@ async function ensureDriveToken(opts) {
     }
     return false;
   } catch (e) {
-    // consent বাতিল / পপ-আপ বন্ধ / নেটওয়ার্ক — আসল কোড+বার্তা
-    // রেখে দেওয়া হলো, যাতে কলার সেটাই দেখাতে পারে।
+    // consent বাতিল / পপ-আপ বন্ধ / নেটওয়ার্ক / টাইমআউট — আসল
+    // কোড+বার্তা রেখে দেওয়া হলো, যাতে কলার সেটাই দেখাতে পারে।
     driveState.lastReauthError = e;
     audit('drive.tokenRequestFailed', String((e && (e.nativeCode || e.code)) || 'unknown') + (e && e.message ? ' — ' + e.message : ''));
     return false;
@@ -997,7 +1022,13 @@ async function refreshDriveSection() {
    লগেও লেখা হয় না। insufficientPermissions (স্কোপ নেই) নাকি
    accessNotConfigured (Drive API বন্ধ) — এই দুই সন্দেহের ফারাক
    এখানেই ধরা পড়ে: স্কোপ দুটো থাকলে টোকেন ঠিক আছে, সমস্যা API
-   চালু না থাকায়; স্কোপ না থাকলে আবার consent দিতে হবে। */
+   চালু না থাকায়; স্কোপ না থাকলে আবার consent দিতে হবে।
+   v2.4.4 — 'need' তালিকায় পুরো Drive স্কোপও আছে
+   (DriveUpdater.DRIVE_SCOPES_NEEDED: appdata + file + drive) —
+   পুরনো টোকেনে নতুন স্কোপ নিজে থেকে আসে না, তাই না থাকলে
+   driveState.scopeMissing-এ রেখে Bridge অংশে দেখানো হয়
+   (bridge.scopeMissing + "Google আবার লিংক করুন" বোতাম) — একবার
+   আবার লিংক করলেই নতুন স্কোপসহ টোকেন আসে। */
 async function checkDrivePermissionNow() {
   const line = $('#drivePermLine');
   if (!driveToken()) {
@@ -1011,16 +1042,20 @@ async function checkDrivePermissionNow() {
   try {
     const r = await client.checkTokenScopes();
     const scopes = Array.isArray(r.scopes) ? r.scopes : [];
-    const need = ['https://www.googleapis.com/auth/drive.appdata', 'https://www.googleapis.com/auth/drive.file'];
+    const need = (DriveUpdater && Array.isArray(DriveUpdater.DRIVE_SCOPES_NEEDED) && DriveUpdater.DRIVE_SCOPES_NEEDED.length)
+      ? DriveUpdater.DRIVE_SCOPES_NEEDED
+      : ['https://www.googleapis.com/auth/drive.appdata', 'https://www.googleapis.com/auth/drive.file', 'https://www.googleapis.com/auth/drive'];
     const short = s => String(s).replace('https://www.googleapis.com/auth/', '');
     const missing = need.filter(s => !scopes.includes(s));
     const granted = scopes.length ? scopes.map(short).join(', ') : t('drive.permNone');
+    driveState.scopeMissing = missing.length ? missing : null;
     if (line) {
       line.textContent = missing.length
         ? t('drive.permMissing').replace('{missing}', missing.map(short).join(', ')).replace('{scopes}', granted)
         : t('drive.permOk').replace('{scopes}', granted);
     }
     if (missing.length) audit('drive.permMissing', missing.map(short).join(', '));
+    if (view === 'settings') refreshBridgeLines();
     return missing.length === 0;
   } catch (e) {
     const text = t('drive.permFailed') + ': ' + driveErrorText(e);
@@ -1028,6 +1063,33 @@ async function checkDrivePermissionNow() {
     toast(text, true);
     return false;
   }
+}
+/* v2.4.4 — Bridge অংশের স্কোপ-লাইন: পুরো Drive স্কোপ না থাকলে
+   কমান্ড পড়া যাবে না — সেটা এখানেই বলা হয় + আবার লিংক করার
+   বোতাম দেখানো হয়। স্কোপ ঠিক থাকলে লাইনটি লুকানো থাকে। */
+function refreshBridgeScopeLine() {
+  const line = $('#bridgeScopeLine'), row = $('#bridgeRelinkRow');
+  if (!line) return;
+  const missing = driveState.scopeMissing;
+  if (!missing || !missing.length) { line.style.display = 'none'; if (row) row.style.display = 'none'; return; }
+  const short = s => String(s).replace('https://www.googleapis.com/auth/', '');
+  line.textContent = t('bridge.scopeMissing').replace('{missing}', missing.map(short).join(', '));
+  line.style.display = '';
+  if (row) row.style.display = '';
+}
+/* v2.4.4 — Google আবার লিংক করা (নতুন Drive স্কোপ পেতে): এক চাপে
+   re-auth চেষ্টা হয়, তারপর অনুমতি আবার দেখা হয়। টোকেন পেয়েও
+   স্কোপ না এলে (consent-এ Drive অনুমতি না দিলে) লাইনটি থেকেই যায়। */
+async function relinkGoogleForDriveScope() {
+  const ok = await ensureDriveToken({ interactive: true });
+  if (!ok) {
+    const re = driveState.lastReauthError;
+    toast(re ? (t('bridge.reauthFailed') + ': ' + (re.code ? '[' + re.code + '] ' : '') + (re.message || '')) : t('bridge.notLoggedIn'), true);
+    return false;
+  }
+  await checkDrivePermissionNow();
+  if (view === 'settings') refreshBridgeLines();
+  return true;
 }
 async function driveBackupNow(opts) {
   const silent = !!(opts && opts.silent);
@@ -1133,6 +1195,7 @@ async function showMumaxNow() {
     }
   }
   bridgeState.busy = true;
+  bridgeState.busySince = new Date().toISOString();
   toast(t('bridge.uploading'));
   try {
     /* v2.4.2 (F2/F3): auth ব্যর্থতায় (401 / insufficientPermissions)
@@ -1178,6 +1241,7 @@ async function showMumaxNow() {
     return false;
   } finally {
     bridgeState.busy = false;
+    bridgeState.busySince = null;
   }
 }
 /* ---------- Drive bridge — দ্বিমুখী কমান্ড (v2.4.0) ----------
@@ -1204,14 +1268,29 @@ function bridgeExecutedIds() {
 function bridgeStatusText() {
   /* F5: সত্যি অবস্থা দেখানো — Google লগইন ছিল কিন্তু টোকেন নেই
      (সেশন restore/রিস্টার্ট) তখন "লিংক হয়নি" নয়, tokenGone; আর
-     শেষ এররের কোড+সময় টোকেন না থাকলেও লুকানো হয় না। */
+     শেষ এররের কোড+সময় টোকেন না থাকলেও লুকানো হয় না।
+     v2.4.4: শেষ চক্রের ফলও এখানেই — কখন, কী হয়েছিল (ok /
+     not-linked / busy / error / unavailable) — এক ট্যাপে ঠিক
+     কেন কিছু চলেনি, তা দেখা যায়। স্কোপ না থাকলে সেটাও জানানো হয়। */
+  let suffix = '';
+  if (bridgeState.lastCycleAt) {
+    const when = new Date(bridgeState.lastCycleAt).toLocaleString();
+    const reason = bridgeState.lastCycleReason || '';
+    const reasonText = t('bridge.cycleReason.' + reason) !== ('bridge.cycleReason.' + reason)
+      ? t('bridge.cycleReason.' + reason)
+      : reason;
+    suffix = ' · ' + t('bridge.lastCycle').replace('{when}', when).replace('{reason}', reasonText);
+  }
+  if (driveState.scopeMissing && driveState.scopeMissing.length) {
+    suffix += ' · ' + t('bridge.scopeMissingShort');
+  }
   if (!driveToken()) {
     let base = wasGoogleLogin() ? t('drive.tokenGone') : t('drive.notLinked');
     if (bridgeState.lastError) base += ' — ' + t('bridge.error') + bridgeErrorSuffix();
-    return base;
+    return base + suffix;
   }
-  if (bridgeState.lastError) return t('bridge.error') + bridgeErrorSuffix();
-  return t('bridge.ready');
+  if (bridgeState.lastError) return t('bridge.error') + bridgeErrorSuffix() + suffix;
+  return t('bridge.ready') + suffix;
 }
 function bridgeRefreshText() {
   const at = db && db.settings ? db.settings.bridgeLastStateAt : null;
@@ -1230,6 +1309,7 @@ function refreshBridgeLines() {
   const c = $('#bridgeCmdLine'); if (c) c.textContent = bridgeLastCommandText();
   const b = $('#bridgeAutoBtn'); if (b) setSwitchState(b, bridgeAutoRefreshEnabled());
   refreshBridgeAutoOffLine();
+  refreshBridgeScopeLine();
 }
 /* v2.4.2 (F4) — auto-refresh OFF থাকলে তার ফল + শেষ কবে বন্ধ করা
    হয়েছিল (অডিট থেকে) দেখানো হয়, আর এক চাপে আবার চালু করার
@@ -1410,26 +1490,47 @@ async function processBridgeCommandFile(client, folderId, file) {
   await consumeBridgeCommand(client, file.id);
   return 'executed';
 }
+/* v2.4.4 — চক্র বাদ গেলে সেটা দৃশ্যমান করা: প্রতিটি early return-এ
+   শেষ চক্রের সময়+কারণ বসে (bridgeStatusText-এ দেখায়) আর Activity
+   log-এ 'bridge.cycleSkipped' অডিট হয় — "Ready" লেখা থাকলেও
+   আসলে কিছু না চলা আর চুপচাপ থাকে না। */
+function noteCycleSkipped(reason, detail) {
+  bridgeState.lastCycleAt = new Date().toISOString();
+  bridgeState.lastCycleReason = reason;
+  audit('bridge.cycleSkipped', reason + (detail ? ' — ' + detail : ''));
+  if (view === 'settings') refreshBridgeLines();
+}
 /* একটা সম্মিলিত bridge চক্র: কমান্ড দেখা + (টগল ON থাকলে)
    state.json তাজা করা। অ্যাপ খোলা + Google লিংক থাকলেই চলে।
    টোকেন না থাকলে F1: হাতে চাপলে (manual) re-auth চেষ্টা হয়; স্বয়ংক্রিয়
    চক্রে পপ-আপ খোলা হয় না — তখন { ok:false, reason:'not-linked' } ফেরে,
    কিন্তু স্ট্যাটাস লাইনে সেটা দেখিয়ে দেওয়া হয় (F6 — আর চুপচাপ নয়)।
-   হাতে চাপলে (manual) কলার টোস্ট দেখায়। */
+   হাতে চাপলে (manual) কলার টোস্ট দেখায়।
+   v2.4.4 — busy watchdog: busy ৩ মিনিটের বেশি আটকে থাকলে (আগের
+   চক্র crash/আটকে গেছে) পরের চক্র জোর করে ছেড়ে দেয় + অডিট করে। */
 async function runBridgeCycle(opts) {
-  if (!db || !BridgeCmd || !DriveUpdater) return { ok: false, reason: 'unavailable' };
+  if (!db || !BridgeCmd || !DriveUpdater) { noteCycleSkipped('unavailable'); return { ok: false, reason: 'unavailable' }; }
   if (!driveToken()) {
     await ensureDriveToken({ interactive: !!(opts && opts.manual) });
     if (!driveToken()) {
-      bridgeState.lastCycleAt = new Date().toISOString();
-      bridgeState.lastCycleReason = 'not-linked';
-      if (view === 'settings') refreshBridgeLines();
       const re = driveState.lastReauthError;
+      noteCycleSkipped('not-linked', re ? ((re.code || '') + (re.message ? ' — ' + re.message : '')) : '');
       return { ok: false, reason: 'not-linked', error: re ? ((re.code || '') + (re.message ? ' — ' + re.message : '')) : '' };
     }
   }
-  if (bridgeState.busy) return { ok: false, reason: 'busy' };
+  if (bridgeState.busy) {
+    const sinceMs = bridgeState.busySince ? (Date.now() - new Date(bridgeState.busySince).getTime()) : 0;
+    if (bridgeState.busySince && sinceMs > BRIDGE_BUSY_WATCHDOG_MS) {
+      audit('bridge.busyReset', 'busy flag held for ' + Math.round(sinceMs / 1000) + 's (since ' + bridgeState.busySince + ') — force-reset by watchdog');
+      bridgeState.busy = false;
+      bridgeState.busySince = null;
+    } else {
+      noteCycleSkipped('busy');
+      return { ok: false, reason: 'busy' };
+    }
+  }
   bridgeState.busy = true;
+  bridgeState.busySince = new Date().toISOString();
   try {
     /* v2.4.2 (F2/F3): auth ব্যর্থতায় (401 / insufficientPermissions)
        একবার পুনরুদ্ধার করে পুরো চক্র আবার চালানো হয় — হাতে চাপলে
@@ -1472,6 +1573,7 @@ async function runBridgeCycle(opts) {
     return { ok: false, reason: 'error', error: driveErrorText(e) };
   } finally {
     bridgeState.busy = false;
+    bridgeState.busySince = null;
   }
 }
 async function driveRestoreFromDrive() {
@@ -1508,7 +1610,16 @@ function updaterResultHtml() {
     case 'uptodate': return esc(t('upd.upToDate')) + (updaterState.latest ? ' (v' + esc(updaterState.latest) + ')' : '');
     case 'available': return '<b>' + esc(t('upd.available')) + ' — v' + esc(updaterState.latest || '') + '</b>' +
       (updaterState.notes ? '<br><small class="muted">' + esc(t('upd.releaseNotes')) + ': ' + esc(updaterState.notes.slice(0, 200)) + '</small>' : '');
-    case 'failed': return esc(t('upd.failed')) + (updaterState.error ? ' (' + esc(updaterState.error) + ')' : '') + '<br><small class="muted">' + esc(t('upd.failedHint')) + '</small>';
+    case 'failed': {
+      /* v2.4.4 — ব্যর্থতার কারণ অনুযায়ী হিন্ট: rate-limit মানে রিপো
+         ঠিক আছে, GitHub শুধু এই নেটওয়ার্ক থেকে অনুরোধ সীমিত করছে;
+         not-found মানে রিলিজ পাওয়া যায়নি; বাকিগুলোতে সাধারণ হিন্ট।
+         "রিপো প্রাইভেট হতে পারে" লেখাটা ভুল ছিল — রিপো পাবলিক। */
+      const hint = updaterState.error === 'rate-limit' ? t('upd.failedRateLimit')
+        : updaterState.error === 'not-found' ? t('upd.failedNotFound')
+        : t('upd.failedHint');
+      return esc(t('upd.failed')) + (updaterState.error ? ' (' + esc(updaterState.error) + (updaterState.message ? ': ' + esc(updaterState.message) : '') + ')' : '') + '<br><small class="muted">' + esc(hint) + '</small>';
+    }
     default: return '';
   }
 }
@@ -1522,7 +1633,7 @@ async function checkUpdate() {
     apiUrl: testUpdaterApiUrl || undefined
   });
   if (!r.ok) {
-    updaterState = { status: 'failed', latest: null, notes: '', asset: null, downloadedPath: null, error: String(r.error || '') };
+    updaterState = { status: 'failed', latest: null, notes: '', asset: null, downloadedPath: null, error: String(r.error || ''), message: String(r.message || '') };
   } else if (r.available) {
     updaterState = { status: 'available', latest: r.latest, notes: r.notes || '', asset: DriveUpdater.pickUpdateAsset(r, updaterPlatform()), downloadedPath: null, error: '' };
   } else {
@@ -1568,29 +1679,6 @@ async function runDownloadedUpdate() {
   } else {
     toast(t('upd.manualFile') + ': ' + updaterState.downloadedPath);
   }
-}
-
-/* ---------- Settings → MCP বাক্স (v2.2.0 Phase D) ---------- */
-async function refreshMcpSection() {
-  if (!isElectron() || !window.api.mcp) return;
-  const stEl = $('#mcpStatusLine'), btn = $('#mcpToggleBtn'), conn = $('#mcpConnDetails'), list = $('#mcpAuditList');
-  try {
-    const st = await window.api.mcp.status();
-    if (stEl) stEl.textContent = st.running ? t('mcp.running') : (st.status === 'error' ? t('mcp.error') + (st.error ? ': ' + st.error : '') : t('mcp.stopped'));
-    if (btn) { btn.textContent = (db.settings.mcpEnabled ? t('mcp.disable') : t('mcp.enable')); btn.classList.toggle('danger', !!db.settings.mcpEnabled); }
-    if (conn) {
-      if (!st.serverExists) conn.textContent = t('mcp.notFound') + ': ' + st.serverPath;
-      else { const det = await window.api.mcp.connection(); conn.textContent = JSON.stringify(det, null, 2); }
-    }
-  } catch (e) { if (stEl) stEl.textContent = t('mcp.error') + ': ' + e.message; }
-  try {
-    /* v2.3.0 Phase 1 (Q3): একই তালিকায় MCP + অ্যাপের সব পরিবর্তন —
-       Audit.list() Electron-এ main-এর audit.log পড়ে (নতুন আগে)। */
-    const entries = Audit ? await Audit.list(50) : [];
-    if (list) {
-      list.innerHTML = entries.length ? entries.map(auditEntryHtml).join('') : '<span class="muted">' + esc(t('mcp.auditEmpty')) + '</span>';
-    }
-  } catch (e) { if (list) list.innerHTML = '<span class="muted">' + esc(e.message) + '</span>'; }
 }
 
 /* ---------- ড্যাশবোর্ড ---------- */
@@ -2176,7 +2264,7 @@ async function viewSettings(v, top) {
   v.innerHTML = `<div class="set-stack">
   <section class="card span2"><h3>${esc(t('set.aboutTitle'))}</h3>
     <div class="about-logo"><img src="assets/cas/CAS-Primary-Horizontal-1200x617.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
-    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))} · ${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.4.3')}</p>
+    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))} · ${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.4.4')}</p>
     <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
     <details><summary>${esc(t('set.aboutMore'))}</summary><p class="muted" style="line-height:1.8">${esc(t('set.dataDesc'))}<br><span class="data-path-line" style="font-size:12.5px;word-break:break-all">${esc(t('set.dataPath'))} ${esc(meta.dataPath || '')}</span><span class="phone-only">${esc(t('set.dataLocalOnly'))}</span></p></details>
   </section>
@@ -2219,22 +2307,6 @@ async function viewSettings(v, top) {
     <div class="form" style="margin-top:10px"><label class="full">${esc(t('set.deviceLabel'))}<input id="sDevice" value="${esc(s.deviceName || '')}" placeholder="e.g. My PC / আমার ফোন"></label></div>
     <div class="row" style="margin-top:10px"><span class="sp"></span><button class="btn sm" data-act="saveDeviceName">${esc(t('common.save'))}</button></div>
   </section>
-  ${isElectron() ? `<section class="card" id="mcpSection"><h3>${esc(t('mcp.title'))}</h3>
-    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('mcp.desc'))}</p>
-    <div class="sect">${esc(t('mcp.toolsTitle'))}</div>
-    <p class="hint" style="margin-top:0">${esc(t('mcp.toolsDesc'))}</p>
-    <div class="list">
-      <div class="it"><span>${esc(t('mcp.status'))}</span><b id="mcpStatusLine">${esc(t('mcp.stopped'))}</b></div>
-    </div>
-    <div class="row" style="margin-top:12px"><button class="btn" id="mcpToggleBtn" data-act="mcpToggle">${esc(db.settings.mcpEnabled ? t('mcp.disable') : t('mcp.enable'))}</button><button class="btn sm" data-act="mcpCopyConn">${esc(t('mcp.copyConn'))}</button><button class="btn sm" data-act="mcpRefreshAudit">${esc(t('mcp.refreshAudit'))}</button></div>
-    <div class="sect">${esc(t('mcp.connectionTitle'))}</div>
-    <p class="hint" style="margin-top:0">${esc(t('mcp.connectionDesc'))}</p>
-    <pre id="mcpConnDetails" class="mcp-conn">${esc(t('common.loading'))}</pre>
-    <div class="sect">${esc(t('mcp.auditTitle'))}</div>
-    <p class="hint" style="margin-top:0">${esc(t('mcp.auditDesc'))}</p>
-    <div id="mcpAuditList" class="list list-scroll"><span class="muted">${esc(t('common.loading'))}</span></div></section>`
-  : `<section class="card" id="mcpSection"><h3>${esc(t('mcp.title'))}</h3>
-    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('mcp.unavailable'))} — ${esc(t('mcp.unavailableDesc'))}</p></section>`}
   <section class="card" id="auditSection"><h3>${esc(t('audit.title'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('audit.desc'))}</p>
     <div class="row" style="margin-top:12px"><button class="btn sm" data-act="auditRefresh">${esc(t('audit.refresh'))}</button></div>
@@ -2282,13 +2354,15 @@ async function viewSettings(v, top) {
     <p class="hint" id="bridgeAutoOffLine" style="display:none"></p>
     <div class="row" style="margin-top:10px;display:none" id="bridgeAutoOnRow"><button class="btn sm" data-act="bridgeAutoEnable">${esc(t('bridge.autoRefreshTurnOn'))}</button></div>
     <div class="row" style="margin-top:10px"><button class="btn sm" data-act="checkBridge">${esc(t('bridge.checkCommands'))}</button></div>
+    <p class="hint" id="bridgeScopeLine" style="display:none"></p>
+    <div class="row" style="margin-top:10px;display:none" id="bridgeRelinkRow"><button class="btn sm" data-act="driveRelink">${esc(t('bridge.relinkGoogle'))}</button></div>
     <p class="hint">${esc(t('bridge.commandsHint'))}</p>
     <p class="hint">${esc(t('drive.onlyOneFile'))}</p>
     <p class="hint">${esc(t('drive.unverifiedNote'))}</p></section>
   <section class="card" id="updaterSection"><h3>${esc(t('upd.title'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('upd.desc'))}</p>
     <div class="list">
-      <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.4.3')}</b></div>
+      <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.4.4')}</b></div>
     </div>
     <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
     <div class="row" style="margin-top:12px"><button class="btn pri sm" data-act="updCheck">${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.downloadedPath && isElectron() ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>
@@ -2301,7 +2375,7 @@ async function viewSettings(v, top) {
     <div class="hint" style="margin:-6px 0 10px">${esc(t('set.tplHint'))}</div>
     ${tplRows.map(([id, key, val]) => `<details class="tpl-item"><summary>${esc(t(key))} — <span class="muted">${tplPreview(val)}</span></summary><textarea id="${id}">${esc(val)}</textarea></details>`).join('')}
     <div class="row" style="margin-top:10px"><button class="btn sm" data-act="resetTpl">${esc(t('set.resetTpl'))}</button><span class="sp"></span><button class="btn pri" data-act="saveSettings">${esc(t('common.save'))}</button></div></section>
-  <section class="card"><details><summary><b>${esc(t('diag.title'))}</b></summary><p class="muted" style="margin-top:10px;line-height:1.8" id="diagLine">${esc(diagLineText())}</p>
+  <section class="card diag-mini"><details><summary><b>${esc(t('diag.title'))}</b></summary><p class="muted" style="margin-top:10px;line-height:1.8" id="diagLine">${esc(diagLineText())}</p>
     <div class="row"><button class="btn sm" data-act="testSave">${esc(t('diag.testSave'))}</button></div>
     <div class="sect">${esc(t('bridge.title'))}</div>
     <p class="muted" style="line-height:1.8">${esc(bridgeDescText())}</p>
@@ -2322,8 +2396,8 @@ async function viewSettings(v, top) {
   }
   /* v2.2.0 Phase C: ডিভাইস তালিকা লোড (লগইন থাকলে Firestore থেকে)। */
   refreshDeviceList();
-  /* v2.2.0 Phase D: MCP স্ট্যাটাস + সংযোগের বিবরণ + অডিট লগ। */
-  refreshMcpSection();
+  /* v2.2.0 Phase D: MCP স্ট্যাটাস + সংযোগের বিবরণ + অডিট লগ — v2.4.4-এ
+     MCP তুলে দেওয়া হয়েছে, তাই এই কলটি আর নেই (অডিট সেকশন আলাদা)। */
   /* v2.3.0 Phase 1 (Q3): ফোন/ওয়েবে (MCP নেই) আলাদা অডিট সেকশন। */
   refreshAuditSection();
   /* v2.2.0 Phase E: Drive ব্যাকআপের অবস্থা (লিংকড থাকলে খুঁজে দেখায়)। */
@@ -2749,22 +2823,8 @@ const actions = {
   },
   saveDeviceName: () => { const old = db.settings.deviceName || ''; db.settings.deviceName = $('#sDevice').value.trim(); commit(t('set.savedSettings')); if (old !== db.settings.deviceName) audit('settings.change', 'device: ' + (old || '—') + ' → ' + (db.settings.deviceName || '—')); maybeRegisterDevice(true); },
   refreshDevices: () => refreshDeviceList(),
-  /* v2.2.0 Phase D — MCP টগল / কপি / লগ আপডেট। */
-  mcpToggle: async () => {
-    if (!isElectron() || !window.api.mcp) return;
-    const on = !db.settings.mcpEnabled;
-    db.settings.mcpEnabled = on;
-    await commit(on ? t('mcp.enabledToast') : t('mcp.disabledToast'));
-    audit('settings.change', 'MCP ' + (on ? 'enabled' : 'disabled'));
-    try { await window.api.mcp.setEnabled(on); } catch (e) { toast(t('mcp.error') + ': ' + e.message, true); }
-    refreshMcpSection();
-  },
-  mcpCopyConn: async () => {
-    const el = $('#mcpConnDetails'); if (!el) return;
-    try { await navigator.clipboard.writeText(el.textContent); toast(t('mcp.copied')); }
-    catch (e) { toast(t('mcp.copyFailed'), true); }
-  },
-  mcpRefreshAudit: () => refreshMcpSection(),
+  /* v2.4.4 — MCP অ্যাকশন (mcpToggle/mcpCopyConn/mcpRefreshAudit) তুলে
+     দেওয়া হয়েছে: MCP আর নেই, চালু করার কোনো পথও নেই। */
   auditRefresh: () => refreshAuditSection(),
   removeDevice: async d => {
     if (!syncAdapter || !syncAdapter.removeDevice) return toast(t('devices.loadFailed'), true);
@@ -2991,10 +3051,26 @@ const actions = {
       toast(re ? (t('bridge.reauthFailed') + ': ' + (re.code ? '[' + re.code + '] ' : '') + (re.message || '')) : t('bridge.notLoggedIn'), true);
       return;
     }
-    if (!r.ok) { toast(t('bridge.checkFailed') + (r.error ? ': ' + r.error : ''), true); return; }
-    if (!r.received) { toast(t('bridge.checkedNone')); return; }
+    /* v2.4.4 — ট্যাপে সবসময় নির্দিষ্ট ফল: কতটা চলেছে / কোনো কমান্ড
+       নেই / কেন বাদ গেছে — খালি এররসহ "Could not check for
+       commands: " আর কখনো নয়। */
+    if (!r.ok) {
+      const reasonText = t('bridge.cycleReason.' + (r.reason || 'error')) !== ('bridge.cycleReason.' + (r.reason || 'error'))
+        ? t('bridge.cycleReason.' + (r.reason || 'error'))
+        : (r.reason || 'error');
+      toast(t('bridge.skipped').replace('{reason}', reasonText) + (r.error ? ' — ' + r.error : ''), true);
+      return;
+    }
+    if (!r.received) {
+      toast(driveState.scopeMissing && driveState.scopeMissing.length
+        ? t('bridge.checkedNone') + ' ' + t('bridge.scopeMissingShort')
+        : t('bridge.checkedNone'));
+      return;
+    }
     toast(t('bridge.checkedDone').replace('{done}', String(r.executed)).replace('{dup}', String(r.duplicates)).replace('{rej}', String(r.rejected)));
   },
+  /* v2.4.4 — Google আবার লিংক করা (নতুন Drive স্কোপ পেতে)। */
+  driveRelink: async () => { await relinkGoogleForDriveScope(); },
   bridgeAutoToggle: async () => {
     db.settings.bridgeAutoRefresh = !bridgeAutoRefreshEnabled();
     await commit(t('set.savedSettings'));
@@ -3117,6 +3193,9 @@ window.__CMSDB_TEST__ = {
      কোড কখনো ডাকে না): re-auth stub বসানো, "Mumax-কে দেখাও" ট্যাপ
      চালানো, প্রথম চক্রের টাইমার নিয়ন্ত্রণ ও শেষ re-auth এরর পড়া। */
   setReauthForTest: (fn) => { testReauthImpl = fn || null; },
+  /* v2.4.4 — re-auth ৯০s টাইমআউটের টেস্ট-ওভাররাইড (ms) + স্কোপ ঘাটতি পড়া। */
+  setReauthTimeoutForTest: (ms) => { testReauthTimeoutMs = (ms == null ? null : Number(ms)); },
+  getDriveScopeMissing: () => driveState.scopeMissing,
   setForcePhoneForTest: (on) => { testForcePhone = !!on; },
   ensureDriveToken: (opts) => ensureDriveToken(opts),
   getLastReauthError: () => driveState.lastReauthError || null,
@@ -3246,13 +3325,11 @@ window.addEventListener('offline', () => updateSyncPill());
   } catch (e) { /* ignore */ }
   // v2.1.2: boot watchdog (boot-diag.js) — অ্যাপ চালু হয়েছে জানাও, আর দেরিতে
   // চালু হলে দেখানো ডায়াগনস্টিক ওভারলে থাকলে সরিয়ে দাও।
-  /* v2.2.0 Phase D: বাইরের বদল (standalone MCP সার্ভার data.json লিখেছে)
-     main.js জানালে renderer আবার লোড করে — handleExternalDbChange-এ
-     মোডাল খোলা থাকলে reload পিছিয়ে যায়। */
+  /* v2.2.0 Phase D: বাইরের বদল (main.js জানালে renderer আবার লোড
+     করে — handleExternalDbChange-এ মোডাল খোলা থাকলে reload পিছিয়ে
+     যায়)। v2.4.4: MCP তুলে দেওয়া হয়েছে — mcp:navigate লিসেনারও
+     নেই। */
   try { if (window.api && window.api.onExternalChange) window.api.onExternalChange(() => handleExternalDbChange()); } catch (e) { /* উপেক্ষা */ }
-  /* v2.2.2: MCP go_to_view — main থেকে mcp:navigate এলে নির্দিষ্ট
-     ভিউতে যাওয়া (NAV-এর বাইরের নাম এলে কিছু করা হয় না)। */
-  try { if (window.api && window.api.mcp && window.api.mcp.onNavigate) window.api.mcp.onNavigate(v => { if (typeof v === 'string' && NAV.some(n => n[0] === v)) go(v); }); } catch (e) { /* উপেক্ষা */ }
   window.__CMSDB_READY__ = true;
   var __ov = document.getElementById('cmsdb-bootdiag'); if (__ov) __ov.remove();
 })();

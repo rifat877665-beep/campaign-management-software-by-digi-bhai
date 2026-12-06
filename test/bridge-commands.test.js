@@ -4,14 +4,14 @@
       unknown kind / missing id / wrong arg types / forbidden settings),
       executed-id store (cap 200, survives a settings round-trip =
       restart), auto-refresh toggle default ON.
-   2. Shared executors (same code path as MCP): add_daily_spend dedup
-      (same date+amount -> duplicate:true, no change; changed amount ->
-      delta only), overspend, customer-not-found, no-Running-tx;
-      add_customer (+ duplicate name); update_setting allow-list
-      (baseRate / fund / unknown setting rejected, safe change applied).
-   3. MCP + bridge share one allow-list and one spend identity:
-      the SAME object (not a copy) and an MCP-written spend is a
-      duplicate for the bridge.
+   2. Bridge executors: add_daily_spend dedup (same date+amount ->
+      duplicate:true, no change; changed amount -> delta only),
+      overspend, customer-not-found, no-Running-tx; add_customer
+      (+ duplicate name); update_setting allow-list (baseRate / fund /
+      unknown setting rejected, safe change applied).
+   3. (v2.4.4: MCP তুলে দেওয়া হয়েছে — shared-with-MCP পরীক্ষাটি
+      এখন bridge-only: একই allow-list অবজেক্ট, আর bridge দিয়ে
+      লেখা খরচ দ্বিতীয়বার bridge-এ ডুপ্লিকেট ধরা পড়ে।)
    4. Drive client against a MOCK Drive server (local HTTP): list
       command files (result files excluded, old-first), download,
       upload result round-trip, delete (consumed = never runs twice).
@@ -26,7 +26,6 @@ const Core = require('../src/core.js');
 const SpendImport = require('../src/spend-import.js');
 const Bridge = require('../src/bridge-commands.js');
 const DU = require('../src/drive-updater.js');
-const Mcp = require('../mcp-server.js');
 
 function seedDb() {
   const db = Core.defaultDb();
@@ -296,28 +295,28 @@ console.log('bridge naming: ok');
   console.log('bridge result shape: ok');
 })();
 
-/* ---------- 10. MCP + bridge share ONE allow-list and ONE spend identity ---------- */
+/* ---------- 10. Bridge-only: one allow-list, one spend identity ----------
+   (v2.4.4: MCP তুলে দেওয়া হয়েছে — এই অংশে আগে MCP দিয়ে লেখা খরচ
+   bridge-এ ডুপ্লিকেট ধরা পড়ত কি না, তা যাচাই হতো। এখন একই যাচাই
+   bridge দিয়েই দুইবার: প্রথমবার লেখে, দ্বিতীয়বার duplicate:true।) */
 async function sharedWithMcp() {
-  assert.strictEqual(Mcp.SETTING_VALIDATORS, Bridge.SETTING_VALIDATORS, 'MCP must use the bridge allow-list object, not a copy');
-  assert.strictEqual(Mcp.TEMPLATE_KEYS, Bridge.TEMPLATE_KEYS);
-  // MCP's own refusal message is built from the same rule:
-  const dir0 = fs.mkdtempSync(path.join(os.tmpdir(), 'cmsdb-bridge-mcp0-'));
-  fs.writeFileSync(path.join(dir0, 'data.json'), JSON.stringify(Core.ensure(seedDb())), 'utf8');
+  assert.ok(Array.isArray(Bridge.TEMPLATE_KEYS) && Bridge.TEMPLATE_KEYS.length === 7, 'bridge allow-list has 7 templates');
+  assert.ok(Bridge.SETTING_VALIDATORS && typeof Bridge.SETTING_VALIDATORS.theme === 'function', 'bridge validators present');
+  // Refusal message comes from the shared rule:
+  const db0 = Core.ensure(seedDb());
   let refuse = null;
-  try { await Mcp.callTool(dir0, 'update_setting', { settings: { baseRate: 140 } }); } catch (e) { refuse = e; }
-  assert.ok(refuse && refuse.message.includes(Bridge.forbiddenSettingReason('baseRate')), 'MCP refusal must come from the shared rule');
-  // MCP writes a spend; the bridge sees the same date+amount as a duplicate.
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmsdb-bridge-mcp-'));
-  fs.writeFileSync(path.join(dir, 'data.json'), JSON.stringify(Core.ensure(seedDb())), 'utf8');
-  const viaMcp = await Mcp.callTool(dir, 'add_daily_spend', { code: 'CUST-001', amount: 5, date: '2026-12-06' });
-  assert.strictEqual(viaMcp.duplicate, false);
-  const db = JSON.parse(fs.readFileSync(path.join(dir, 'data.json'), 'utf8'));
-  assert.strictEqual(db.tx[0].used, 15, 'MCP wrote $5');
-  const viaBridge = Bridge.executeCommand(db, goodCmd(), bridgeDeps(db));
-  assert.strictEqual(viaBridge.result.duplicate, true, 'bridge must see the MCP-written spend as a duplicate');
-  assert.strictEqual(viaBridge.changed, false);
-  assert.strictEqual(db.tx[0].used, 15, 'no double-count across MCP + bridge');
-  console.log('bridge/MCP shared path: ok (same validators, same spend identity)');
+  try { Bridge.executeCommand(db0, { id: 'x-1', kind: 'update_setting', args: { settings: { baseRate: 140 } } }, bridgeDeps(db0)); } catch (e) { refuse = e; }
+  assert.ok(refuse && refuse.message.includes(Bridge.forbiddenSettingReason('baseRate')), 'bridge refusal must come from the shared rule');
+  // Bridge writes a spend; the bridge sees the same date+amount as a duplicate.
+  const db = Core.ensure(seedDb());
+  const first = Bridge.executeCommand(db, goodCmd(), bridgeDeps(db));
+  assert.strictEqual(first.result.duplicate, false);
+  assert.strictEqual(db.tx[0].used, 15, 'bridge wrote $5');
+  const second = Bridge.executeCommand(db, goodCmd(), bridgeDeps(db));
+  assert.strictEqual(second.result.duplicate, true, 'bridge must see its own earlier spend as a duplicate');
+  assert.strictEqual(second.changed, false);
+  assert.strictEqual(db.tx[0].used, 15, 'no double-count across two bridge runs');
+  console.log('bridge-only shared path: ok (same validators, same spend identity)');
 }
 
 /* ---------- 11. Drive client: command files on a mock Drive ---------- */

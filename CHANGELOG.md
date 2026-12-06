@@ -4,6 +4,37 @@
 
 ---
 
+## v2.4.4 — Drive bridge-এর নীরব ব্যর্থতা ঠিক করা + MCP তুলে দেওয়া (6 Dec 2026)
+
+**আগের সংস্করণ:** v2.4.3। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.4.4 / Android versionCode 20।
+
+> ⚠️ **ইনস্টলের পর একবার Google আবার লিংক করতে হবে (PC + ফোন, দুটোতেই):** এই সংস্করণ থেকে অ্যাপ Drive-এর পুরো স্কোপ (`https://www.googleapis.com/auth/drive`) চায় — পুরনো টোকেনে এই স্কোপ নিজে থেকে আসে না, Google শুধু নতুন consent-এই দেয়। Settings → Drive → "🔍 Check Drive permission" চাপলে কোন স্কোপ নেই তা দেখাবে, আর Bridge অংশে "🔗 Google আবার লিংক করুন" বোতাম আসবে — একবার চাপলেই নতুন স্কোপসহ টোকেন আসে, ডেটা কিছু মোছা হয় না। **ফোনে** আপডেটের পর আগের মতো একবার আবার লগইনও চাইবে (versionCode 19 → 20) — ডেটা Firestore থেকে আবার সিঙ্ক হয়।
+
+### কেন এই সংস্করণ
+
+6 Dec 2026 রাতে Drive bridge-এর ৬টি কমান্ড (Mumax-এর লেখা `cmd-mumax-20261206-2156-*.json`) ঘণ্টার পর ঘণ্টা Drive-এ পড়ে ছিল — অ্যাপ টোকেন সচল থাকা সত্ত্বেও কিছুই চালায়নি, কোনো অডিট লেখেনি, কোনো result ফাইল বানায়নি, Bridge status-এ "Ready" আর "Last command: No commands yet" দেখাচ্ছিল। কোড + Drive প্রমাণ থেকে মূল কারণ পাওয়া গেছে: **OAuth স্কোপ**। অ্যাপ শুধু `drive.appdata` + `drive.file` চাইত — `drive.file`-এ অ্যাপ শুধু নিজের বানানো/খোলা ফাইলই দেখতে পায়; Mumax-এর cmd ফাইল বানিয়েছিল আরেকটি OAuth ক্লায়েন্ট (Hatch Drive কানেক্টর), তাই অ্যাপের `listCommandFiles` প্রশ্ন সবসময় `[]` ফেরাত। প্রতিটা চক্র তাই "সফলভাবে" ০ ফাইল পেত, `state.json` রিফ্রেশ করত (22:01/22:17-এর লেখাগুলো এটাই), আর কিছুই করত না। বোতামের ওয়্যারিং, প্রশ্ন, ফোল্ডার, টোকেন, চক্রের লজিক — সব ঠিক ছিল; শুধু স্কোপটাই ভুল ছিল।
+
+একই রাতে ব্যবহারকারী দুটো সিদ্ধান্ত জানিয়েছেন: (1) **MCP আর দরকার নেই — তুলে দাও**; (2) **"Save diagnostics" অংশটা বিভ্রান্তিকর — ছোট করো**। আর আপডেটার স্ক্রিনে "Could not check for updates (http-403)" দেখাচ্ছিল — রিপো PUBLIC হওয়া সত্ত্বেও — সেটাও তদন্ত করতে বলেছেন।
+
+### ঠিক করা
+
+- **Bridge — পুরো Drive স্কোপ (মূল কাজ):** `src/sync-firebase.js`-এর `googleProvider()` আর ফোনের `GoogleAuth.java`-র `DRIVE_AUTH_TOKEN_TYPE` — দুই পথেই এখন `https://www.googleapis.com/auth/drive` চাওয়া হয় (`drive.appdata` + `drive.file`-এর সঙ্গে)। `drive.readonly` + `drive.file` যথেষ্ট নয় — bridge-কে Mumax-এর লেখা ফাইল পড়তে হয়, result ফাইল লিখতে হয়, আর cmd ফাইল মুছতে হয় যা অ্যাপ নিজে বানায়নি। `src/drive-updater.js`-এ `DRIVE_FULL_SCOPE` ধ্রুবক + `DRIVE_SCOPES_NEEDED` (৩ স্কোপ) যোগ করা হয়েছে; পুরনো "পুরো Drive কখনো চাওয়া হয় না" দাবি সরিয়ে কেন লাগে তা লেখা হয়েছে।
+- **Bridge — স্কোপ নেই তা ধরা পড়ে, আবার লিংক করতে বলা হয়:** `src/app.js`-এর `checkDrivePermissionNow()` এখন ৩ স্কোপই চায়; কোনটা নেই তা `driveState.scopeMissing`-এ রেখে Bridge অংশে দেখায় ("⚠️ এই স্কোপটি নেই" লাইন + "🔗 Google আবার লিংক করুন" বোতাম → `relinkGoogleForDriveScope()`; পরের re-auth-এ নতুন স্কোপ আসে)। সব নতুন স্ট্রিং EN+BN।
+- **Bridge — প্রতিটা চক্রের ফলাফল দেখা যায়:** `runBridgeCycle`-এর সব early return এখন `noteCycleSkipped(reason)`-এ অডিট হয় (`bridge.cycleSkipped` + কারণ: unavailable/not-linked/busy/error) আর Bridge status লাইনে শেষ চক্রের সময় + কারণ দেখায় — একটা ট্যাপেই বোঝা যাবে কেন কিছু চলেনি।
+- **Bridge — busy watchdog:** `bridgeState.busy` ৩ মিনিটের বেশি আটকে থাকলে পরের চক্র জোর করে রিসেট করে আর অডিট করে (`bridge.busyReset`)।
+- **Bridge — re-auth কখনো চিরকাল আটকায় না:** `ensureDriveToken`-এর re-auth অপেক্ষা ৯০ সেকেন্ডে ক্যাপ করা হয়েছে (`Promise.race`; timeout-এ `lastReauthError` = `reauth-timeout`, false ফেরে)।
+- **Bridge — "Check for commands now" সবসময় নির্দিষ্ট উত্তর দেয়:** চালানো হয়েছে Nটি / ০টি কমান্ড পাওয়া গেছে / বাদ গেছে: কারণ — খালি "Could not check for commands: " আর আসে না।
+- **MCP পুরোপুরি তুলে দেওয়া:** Settings-এর MCP অংশ (UI + `refreshMcpSection` + `mcpToggle`/`mcpCopyConn`/`mcpRefreshAudit` অ্যাকশন + `mcp:navigate` লিসনার), `main.js`-এর MCP সার্ভার spawn + `mcp:*` IPC, `preload.js`-এর `mcp` অবজেক্ট, `mcp-server.js` + `test/mcp.test.js` + `package.json`-এর MCP এন্ট্রি — সব গেছে। `src/bridge-commands.js` আছে (bridge ব্যবহার করে); `main.js`-এর ফাইল-ওয়াচার/`handleExternalDbChange` আছে; খরচের নির্ধারিত পরিচয় `{date, source:'mcp'}` আগের মতোই (পুরনো spendLog এন্ট্রির সঙ্গে dedup মিল রাখতে)। ডকুমেন্টে "removed in v2.4.4" নোট: DRIVE-BRIDGE.md, PC-SCHEDULE.md (Mode 1 আর চলে না), README.md, `scripts/pc-firestore-sync.js`। ২৪টি `mcp.*` i18n কী প্রতি ভাষায় সরানো হয়েছে।
+- **"Save diagnostics" ছোট করা:** এখন ছোট "Diagnostics (for support)" / "ডায়াগনস্টিক (সাপোর্টের জন্য)" collapsed `<details>` সারি — Test save বোতাম ভেতরে, কাজ আগের মতোই।
+- **আপডেটার http-403 — তদন্ত + ঠিক করা:** `checkForUpdate` এখন GitHub API-র এরর body পড়ে: rate-limit (403 + "rate limit" বার্তা) আলাদা, not-found (404) আলাদা, অন্য http-XXX আলাদা — GitHub-এর আসল বার্তা রাখা হয়। "repo may be private" বিভ্রান্তিকর বার্তা সরানো হয়েছে। ফলব্যাক: API ব্যর্থ হলে `https://github.com/<repo>/releases/latest` পাতা থেকে ট্যাগ পড়ে (redirect URL, তারপর HTML-এর প্রথম `/releases/tag/vX.Y.Z` লিংক) — ফলব্যাকের ফলে `viaFallback:true`, `assets:[]`। হেডলেস যাচাইয়ে: 403 rate-limit বার্তা সঠিকভাবে ধরা পড়ে, আর ফলব্যাক সত্যিই কাজ করে (নিচে দেখুন)।
+- **সংস্করণ:** `package.json` 2.4.4; `src/drive-updater.js` APP_VERSION 2.4.4 + APP_VERSION_CODE 20; `android/app/build.gradle` versionCode 19 → 20, versionName 2.4.4; `MainActivity.java` error.html `?v=2.4.4`; `src/index.html` verTxt 2.4.4; `src/app.js`-এর দুটো fallback `'2.4.4'`। নতুন স্ট্রিং EN+BN (স্কোপ-নেই, আবার লিংক, বাদ-গেছে, শেষ চক্র, চক্রের কারণ ৪টি, আপডেটার rate-limit/not-found)। `src/core.js`-এর গণিত ছোঁয়া হয়নি; লোগো ছোঁয়া হয়নি।
+
+### যাচাই (Verification)
+
+- **টেস্ট:** `npm test` — সব স্যুট পাস (নতুন `test/drive-bridge-244.test.js` 24/24: দুই OAuth পথে স্কোপ, permission চেক + স্কোপ সারফেসিং, দৃশ্যমান skip, watchdog, ৯০ সেকেন্ড timeout, নির্দিষ্ট টোস্ট, MCP অপসারণ, bridge-commands থাকে, আপডেটার rate-limit/not-found/fallback, ডায়াগনস্টিক, i18n parity, সংস্করণ 2.4.4/code 20; পুরনো স্যুটগুলো v2.4.4 চুক্তি অনুযায়ী হালনাগাদ — drive-bridge-241 19/19, drive-bridge-242 43/43)।
+- **Smoke (headless Electron, scratch প্রোফাইল + DEMO ডাটা, 0 JS console error):** PACKAGED `app.asar` থেকে লোড করে মক Drive-এ কমান্ড ফাইল দিয়ে পূর্ণ চক্র চালানো হয়েছে — কমান্ড প্রসেস হয়, result ফাইল লেখা হয়, ব্যালেন্স আপডেট হয়। আসল ব্যবহারকারীর `data.json` অপরিবর্তিত (SHA-256 `a2d2cc8a…e9325`, 10,372 বাইট)।
+- **রিলিজ:** GitHub Release v2.4.4 — ৬টি ফাইল (Setup.exe, APK, Portable, Windows zip, source zip, INSTALL-BINARIES.md)। aapt2: versionCode 20, versionName 2.4.4, minSdk 29, targetSdk 34; apksigner OK, একই সার্টিফিকেট (SHA-1 `35e1d6e5…`)।
+
 ## v2.4.3 — মোট খরচে ডিউ লেখা যায় + আধুনিক ON/OFF সুইচ (6 Dec 2026)
 
 **আগের সংস্করণ:** v2.4.2। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.4.3 / Android versionCode 19।

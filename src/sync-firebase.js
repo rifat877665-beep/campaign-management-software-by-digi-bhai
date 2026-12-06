@@ -521,7 +521,12 @@
        সাইন-ইনে `drive.file` স্কোপও চাওয়া হয়, যাতে অ্যাপ
        ব্যবহারকারীর দৃশ্যমান Drive-এ "CM Software" ফোল্ডার বানিয়ে
        screen.png + state.json লিখতে পারে। drive.file শুধু অ্যাপের
-       বানানো/খোলা ফাইলেই লেখার অনুমতি দেয় — পুরো Drive নয়। */
+       বানানো/খোলা ফাইলেই লেখার অনুমতি দেয় — পুরো Drive নয়।
+     - v2.4.4 — একই সাইন-ইনে পুরো `drive` স্কোপও চাওয়া হয়:
+       bridge-কে Mumax-এর (অন্য OAuth ক্লায়েন্টের) লেখা cmd ফাইল
+       পড়তে হয় — drive.file দিয়ে সেই ফাইল list-এ আসেই না, তাই
+       চক্র সবসময় ০ ফাইল পেত। পুরনো টোকেনে এই স্কোপ নিজে থেকে
+       আসে না — একবার আবার Google লিংক করতে হয়। */
   let _googleAccessToken = null;
   // v2.3.4 — নেটিভ সাইন-ইনে Drive টোকেন না এলে (অনুমতি দেওয়া হয়নি)
   // সাইন-ইন তবুও হয় — শুধু এই ফ্ল্যাগটা true থাকে, যাতে Drive ব্যাকআপ/
@@ -533,6 +538,13 @@
   function clearGoogleAccessToken() { _googleAccessToken = null; _driveTokenMissing = false; }
   const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
   const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+  /* v2.4.4 — পুরো Drive স্কোপ: bridge-কে Mumax-এর (অন্য অ্যাপের)
+     লেখা cmd ফাইল পড়তে হয় — drive.file শুধু অ্যাপের নিজের
+     বানানো/খোলা ফাইল দেখে, তাই Mumax-এর ফাইল list-এ আসতই না
+     (চক্র সবসময় ০ ফাইল পেয়ে "সফল" হতো)। drive.readonly +
+     drive.file দিয়েও হয় না — bridge-কে ফল লিখতে আর cmd মুছতে
+     হয়, যা শুধু পুরো স্কোপেই চলে। GOOGLE_SCOPES-এও আছে। */
+  const DRIVE_FULL_SCOPE = 'https://www.googleapis.com/auth/drive';
   // টেস্ট-হুক: মক SDK-তে credentialFromResult না থাকলে টোকেন সরাসরি
   // বসানো যায় — প্রোডাকশন কোড কখনো ডাকে না।
   function _setGoogleAccessTokenForTest(token) { _googleAccessToken = token || null; }
@@ -553,6 +565,7 @@
     if (typeof provider.addScope === 'function') {
       provider.addScope(DRIVE_SCOPE);
       provider.addScope(DRIVE_FILE_SCOPE); // v2.3.0 Phase 3b (D1): দৃশ্যমান "CM Software" ফোল্ডারে screen.png + state.json লেখার জন্য
+      provider.addScope(DRIVE_FULL_SCOPE); // v2.4.4: bridge-কে Mumax-এর লেখা cmd ফাইল পড়তে + ফল লিখতে + cmd মুছতে হয় — drive.file দিয়ে হয় না
     }
     return provider;
   }
@@ -583,7 +596,7 @@
   // টেস্ট-হুক: মক প্লাগইন দিয়ে নেটিভ পথ পরীক্ষা করতে আসল ID ছাড়াই
   // একটি পরীক্ষামূলক ID বসানো যায় — প্রোডাকশন কোড কখনো ডাকে না।
   function _setGoogleWebClientIdForTest(id) { GOOGLE_WEB_CLIENT_ID = id ? String(id) : GOOGLE_WEB_CLIENT_ID_DEFAULT; }
-  const GOOGLE_SCOPES = ['profile', 'email', DRIVE_SCOPE, DRIVE_FILE_SCOPE];
+  const GOOGLE_SCOPES = ['profile', 'email', DRIVE_SCOPE, DRIVE_FILE_SCOPE, DRIVE_FULL_SCOPE];
   function getNativeGoogleAuthPlugin() {
     if (typeof window === 'undefined') return null;
     if (window.GoogleAuthNative) return window.GoogleAuthNative;
@@ -959,7 +972,7 @@
     fetchSignInMethods, handleGoogleRedirectResult, waitForAuthUser,
     getGoogleAccessToken, hasGoogleAccessToken, clearGoogleAccessToken, isDriveTokenMissing,
     describeNativeGoogleError, requestDriveToken, reauthGoogleForDrive, refreshDriveToken,
-    _setGoogleAccessTokenForTest, DRIVE_SCOPE, DRIVE_FILE_SCOPE,
+    _setGoogleAccessTokenForTest, DRIVE_SCOPE, DRIVE_FILE_SCOPE, DRIVE_FULL_SCOPE, // v2.4.4: full drive scope exported too (bridge needs it)
     // v2.3.3 (A/B): নেটিভ Google লগইন + আপডেটের পর আবার লগইন।
     GOOGLE_WEB_CLIENT_ID, GOOGLE_SCOPES,
     getNativeGoogleAuthPlugin, isNativeGoogleAuthAvailable,

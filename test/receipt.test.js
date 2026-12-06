@@ -1,17 +1,17 @@
 'use strict';
 /* Campaign Management Software by Digi Bhai — পেমেন্টের রসিদ + "Campaign
    started" টেমপ্লেট টেস্ট (v2.3.0 Phase 3 — Q1 + W1)
-   শুধু pure লজিক (src/receipt.js + src/core.js + mcp-server.js) —
+   শুধু pure লজিক (src/receipt.js + src/core.js + src/bridge-commands.js) —
    কোনো DOM, কোনো Firebase, কোনো আসল অ্যাকাউন্ট নয়।
    Covers: রসিদের প্রতিটি সংখ্যা আসল tx/fund রেকর্ডের সমান (প্রদত্ত ৳,
    ডলার, রেট, ব্যবহৃত, অবশিষ্ট); গড় কেনার রেট Phase 1-এর
    purchaseAvgRate-এর সমান; শেয়ার টেক্সটে গ্রাহকের সংখ্যাই থাকে;
    started টেমপ্লেটের {date} {time} ক্যাম্পেইনের রেকর্ড থেকে আসে;
-   MCP allow-list-এ ৭টি টেমপ্লেটই আছে। */
+   Bridge allow-list-এ ৭টি টেমপ্লেটই আছে (v2.4.4: MCP তুলে দেওয়া হয়েছে)। */
 const assert = require('assert');
 const C = require('../src/core.js');
 const Receipt = require('../src/receipt.js');
-const Mcp = require('../mcp-server.js');
+const Bridge = require('../src/bridge-commands.js');
 
 function freshDb() {
   const db = C.ensure(C.defaultDb());
@@ -101,13 +101,13 @@ function freshDb() {
   const merged = C.ensure(oldDb);
   assert.strictEqual(merged.settings.templates.started, EXPECTED, 'existing users get the started template automatically');
 
-  // 4. MCP allow-list — ৭টি টেমপ্লেটই।
-  assert.deepStrictEqual(Mcp.TEMPLATE_KEYS,
+  // 4. Bridge allow-list — ৭টি টেমপ্লেটই (v2.4.4: MCP তুলে দেওয়া হয়েছে)।
+  assert.deepStrictEqual(Bridge.TEMPLATE_KEYS,
     ['update', 'due', 'paused', 'lowbalance', 'complete', 'payment', 'started'],
-    'MCP update_setting allow-list covers all 7 templates');
-  const desc = Mcp.TOOLS.find(function (x) { return x.name === 'update_setting'; }).description;
-  assert.ok(desc.includes('7 WhatsApp templates'), 'tool description says 7 templates');
-  assert.ok(desc.includes('started'), 'tool description lists started');
+    'bridge update_setting allow-list covers all 7 templates');
+  // সাতটি টেমপ্লেট একসঙ্গে যাচাইয়ে পাস করে (started-সহ)।
+  const all7 = Bridge.validateSettingsUpdate({ templates: { update: 'a', due: 'b', paused: 'c', lowbalance: 'd', complete: 'e', payment: 'f', started: 'g' } });
+  assert.ok(all7 && all7.templates && all7.templates.started === 'g', 'all 7 templates validate together');
 
-  console.log('receipt tests passed (receipt values + started template + MCP allow-list)');
+  console.log('receipt tests passed (receipt values + started template + bridge allow-list)');
 })();

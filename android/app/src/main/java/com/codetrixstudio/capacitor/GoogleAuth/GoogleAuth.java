@@ -47,7 +47,18 @@ package com.codetrixstudio.capacitor.GoogleAuth;
  *      I/O must never run on it) and resolved as
  *      { accessToken, expires, expiresIn }. JS calls it from the Drive
  *      backup/bridge flow only — never during sign-in.
- * If the upstream plugin is ever updated, re-apply (1), (2), (4), (5), (6) to the new file.
+ * FORK PATCH (v2.4.4):
+ *  (7) DRIVE_AUTH_TOKEN_TYPE gains the full Drive scope
+ *      https://www.googleapis.com/auth/drive: the bridge must read
+ *      command files written by Mumax (a DIFFERENT OAuth client), and
+ *      drive.file only sees files this app created or opened — with
+ *      drive.file alone the bridge cycle always listed 0 files and
+ *      "succeeded" with nothing done. drive.readonly + drive.file is
+ *      not enough either: the bridge must also write result files and
+ *      delete command files it did not create. Existing tokens do NOT
+ *      gain the new scope automatically — the user must re-link Google
+ *      once (the app detects the missing scope and says so).
+ * If the upstream plugin is ever updated, re-apply (1), (2), (4), (5), (6), (7) to the new file.
  */
 
 import android.accounts.Account;
@@ -99,7 +110,10 @@ public class GoogleAuth extends Plugin {
   private final static String FIELD_TOKEN_EXPIRES = "expires";
   // FORK (v2.3.4, patches 5-6): Drive scopes, shared by getAuthToken()
   // (silent, sign-in path) and requestDriveToken() (with consent UI).
-  private final static String DRIVE_AUTH_TOKEN_TYPE = "oauth2:profile email https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/drive.file";
+  // FORK (v2.4.4, patch 7): full Drive scope added — the bridge must
+  // read command files written by Mumax (a different OAuth client);
+  // drive.file alone never lists those files.
+  private final static String DRIVE_AUTH_TOKEN_TYPE = "oauth2:profile email https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive";
   // Sentinel thrown by getAuthToken() when AccountManager has no token to
   // give silently (user never consented — bundle carries KEY_INTENT).
   private final static String DRIVE_CONSENT_REQUIRED = "drive-consent-required";

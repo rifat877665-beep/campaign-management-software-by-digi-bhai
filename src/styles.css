@@ -464,3 +464,10 @@ body.gated .app{display:none}
 .switch:focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:12px}
 [data-theme=dark] .switch .sw-track{background:#3a4260}
 [data-theme=dark] .switch.on .sw-track{background:var(--ok)}
+
+/* v2.4.4 — Diagnostics (for support): ছোট করে দেওয়া হয়েছে — পুরো
+   কার্ড নয়, শুধু ভাঁজ করা ছোট সারি (collapsed <details>), Test save
+   বোতাম ভেতরেই থাকে। কাজ আগের মতোই — শুধু চোখে কম পড়ে। */
+.diag-mini{padding:8px 14px}
+.diag-mini summary{font-size:13px;cursor:pointer}
+.diag-mini summary b{font-weight:600}
