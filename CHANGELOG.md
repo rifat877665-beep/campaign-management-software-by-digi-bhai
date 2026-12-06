@@ -4,6 +4,39 @@
 
 ---
 
+## v2.4.2 — Drive এরর এখন আসল কারণ দেখায়: 403/400/401 আর লুকানো নয় (6 Dec 2026)
+
+**আগের সংস্করণ:** v2.4.1। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.4.2 / Android versionCode 18।
+
+> ⚠️ **ফোনে আপডেটের পর একবার আবার লগইন চাইবে** (শুধু ফোন): versionCode 17 → 18 হওয়ায় v2.4.1 থেকে আপডেট করলে প্রথমবার খুললে একবার আবার লগইন চাইবে — ডেটা কিছু মোছা হয় না, একই অ্যাকাউন্টে লগইন করলেই Firestore থেকে ডেটা আবার সিঙ্ক হয়। দ্বিতীয়বার আর চাইবে না। PC-তে এই নিয়ম নেই।
+
+### কেন এই সংস্করণ
+
+v2.4.1 ফোনে (6 Dec 2026 ~05:11–05:13, ব্যবহারকারীর স্ক্রিনশট) প্রতিটি Drive কাজে শুধু জেনেরিক `drive-error` দেখাত — \"Drive backup failed: drive-error\", \"Bridge error (drive-error)\" — আসল কারণটা কোডের ভেতরেই ফেলে দেওয়া হতো (`src/drive-updater.js`-এর `driveError`/`authed()` HTTP status আর Google-এর এরর বডি পড়তই না)। তাই আসল ফোনে কী ভুল — টোকেনের Drive স্কোপ নেই (`insufficientPermissions`), নাকি প্রজেক্টে Drive API-ই চালু নেই (`accessNotConfigured`) — তা জানার কোনো উপায় ছিল না। এই সংস্করণের মূল কাজ সেই কারণটা দৃশ্যমান করা; নতুন কোনো ফিচার নয়।
+
+### ঠিক করা
+
+- **এররের আসল কারণ দেখানো (F1 — মূল কাজ):** প্রতিটি Drive এরর এখন `Drive API <status>: <google code>: <google message>` আকারে দেখায় — যেমন `Drive API 403: insufficientPermissions: Insufficient Permission: Request had insufficient authentication scopes.` বা `Drive API 403: accessNotConfigured: Access Not Configured. Drive API has not been used in project … before or it is disabled.`। টোস্ট, Settings → Drive-এর স্ট্যাটাস লাইন আর Activity log — তিন জায়গাতেই একই লেখা; কোথাও আর খালি `drive-error` নেই (নেটওয়ার্ক ভাঙলে `Failed to fetch`, আটকে গেলে `drive-timeout` — আসল বার্তাটাই)। সব Drive catch এখন একটাই `driveErrorText(e)` helper ব্যবহার করে।
+- **Drive অনুমতি যাচাই (F6 — নতুন ডায়াগনস্টিক):** Settings → Drive-এ \"🔍 Check Drive permission\" বোতাম — টোকেনে কোন Drive স্কোপ আছে তা Google tokeninfo থেকে দেখায় (\"Drive permission OK — scopes: drive.appdata, drive.file\" বা \"missing scopes: drive.appdata, drive.file — Google দিয়ে আবার সাইন-ইন করে Drive অনুমতি দিন\")। `insufficientPermissions` আর `accessNotConfigured` — এই দুই সন্দেহের ফারাক এখানেই ধরা পড়ে। tokeninfo কলে Bearer হেডারও পাঠানো হয় (কঠোর মক/প্রক্সিতে হেডার ছাড়া 401 হতো)।
+- **আংশিক স্বয়ংক্রিয় ঠিক-করা (F2 — শুধু নিরাপদ দুটি পথ):** 5xx/429-এ একবার backoff retry (শুধু GET/DELETE — POST/PATCH-এ কখনো নয়, ডুপ্লিকেট ফোল্ডার/ফাইলের ঝুঁকি বলে); `insufficientPermissions`-এ একবার re-consent (আবার Google অনুমতি) চেষ্টা — শুধু হাতে চাপা কাজে, স্বয়ংক্রিয় চক্রে পপ-আপ/consent কখনো নয়। এর বাইরে আর কোনো শাখা অনুমান করে বানানো হয়নি — পরের শাখা একটিমাত্র আসল ট্যাপের টোস্ট দেখে ঠিক হবে।
+- **টোকেনের পথের ফাঁক (F3):** 401 (টোকেনের মেয়াদ শেষ) হলে প্রথমে একবার নীরব `plugin.refresh()` চেষ্টা হয়; ফোনে redirect-লগইনে আটকে গেলে (নেটিভ সাইন-ইন ব্যর্থ) এখন ওয়েব পথে ফিরে যাওয়া হয় — আগের মতো dead-end নয়। `markGoogleLogin` ফ্ল্যাগের ভুল মন্তব্য ঠিক করা হয়েছে — \"Google লিংক আছে\" আর \"Drive টোকেন আছে\" এখন আলাদা দুটি ফ্ল্যাগ (`cmsdb_drive_token`)।
+- **Auto-refresh OFF দেখানো (F4 — নীরব রিসেট নয়):** সংরক্ষিত OFF এখন আর চুপচাপ ON করা হয় না — OFF থাকলে Settings-এ তার পরিণতি + কখন বন্ধ করা হয়েছিল + \"সংযোগ এখনো একবারও সফল হয়নি\" (যদি তাই হয়) দেখায়, আর এক চাপে চালু করার বোতাম থাকে।
+- **ডিভাইসের পথ (F5):** ডিভাইসের রেকর্ড এখন `users/{uid}/devices/{deviceId}`-এ (আগের `users/{uid}/meta/devices/{deviceId}` পথটি গঠনগতভাবেই অসম্ভব ছিল — সেখানে কখনো কিছু লেখা হয়নি, তাই মাইগ্রেশন লাগে না)। ডিভাইস রেজিস্ট্রেশন ব্যর্থ হলে এখন Activity log-এ অডিট হয় — আগে চুপচাপ গিলে ফেলা হতো।
+- **সংস্করণ:** `package.json` 2.4.2; `mcp-server.js` SERVER_VERSION 2.4.2; `android/app/build.gradle` versionCode 17 → 18, versionName 2.4.2; `MainActivity.java` error.html `?v=2.4.2`; `src/index.html` verTxt 2.4.2; `src/drive-updater.js` APP_VERSION 2.4.2 + APP_VERSION_CODE 18; `src/app.js`-এর দুটো fallback `'2.4.2'`। নতুন স্ট্রিং ১২টি EN+BN (Drive অনুমতি যাচাই ৬টি + auto-refresh OFF ৪টি + অডিট ২টি)। `src/core.js`-এর গণিত ছোঁয়া হয়নি; লোগো ছোঁয়া হয়নি। টাইমআউট আগের মতোই (৬০s মেটা / ১৮০s মিডিয়া) + নেটওয়ার্কে একবার retry।
+
+### যাচাই (Verification)
+
+- **টেস্ট:** `npm test` — ১৭টি স্যুটই পাস (নতুন `test/drive-bridge-242.test.js` **৪৩/৪৩**: 403 `insufficientPermissions` বনাম `accessNotConfigured` আলাদা করা যায়, 400, 401, 500-এ একবার retry, no-id, `driveErrorText` সর্বত্র, redirect ফলব্যাক, নীরব refresh, re-consent, auto-refresh OFF-এর দৃশ্যমানতা, ডিভাইসের নতুন পথ, tokeninfo স্কোপ — দুই স্কোপ থাকা/না-থাকা/400)।
+- **Smoke (headless Electron, scratch প্রোফাইল + DEMO ডাটা, 0 JS console error):** `~/workspace/.build-tools/scratch/v242-verify/smoke242.js` — **৬৫/৬৫ চেক পাস** — মক Drive-এ 403 `insufficientPermissions` টোস্টে `Drive API 403: insufficientPermissions: …`, 403 `accessNotConfigured` আলাদা টোস্ট + স্ট্যাটাস লাইনে, 400 `Drive API 400: invalid:`, 401-এ একবার re-auth করে ব্যাকআপ সফল, 403-এ একবার re-consent করে ব্যাকআপ সফল, নেটওয়ার্ক ভাঙলে `Failed to fetch` (খালি `drive-error` নয়), tokeninfo-তে দুই স্কোপ OK / স্কোপ না-থাকলে missing দেখায়, auto-refresh OFF লাইন + শেষ-বন্ধের সময় + এক চাপে চালু, প্রথম চক্র ~৬০ সেকেন্ডে (আলাদা প্রোব: ৬০,২৫০ms-এ done), v2.4.1-এর সব চেকও পাস। আসল ব্যবহারকারীর `data.json` অপরিবর্তিত (SHA-256 `a2d2cc8a…e9325`, 10,372 বাইট)।
+- **APK যাচাই:** `aapt2 dump badging` — package `com.digibhai.campaignmanager`, versionCode 18, versionName 2.4.2, targetSdk 34, **minSdk 29**, label `CM Software`; সাইনিং সার্টিফিকেট SHA-1 `35e1d6e5…` / SHA-256 `a007c3e0…` (v2.4.1-এর কি-ই — উপরে সরাসরি ইনস্টল হবে)। প্যাকেজ করা `src/app.js`-এর SHA-256 রিপোর সোর্সের সঙ্গে মিলেছে; `classes5.dex` (GoogleAuth প্লাগইন) v2.4.1-এর সঙ্গে byte-identical; `classes4.dex` নতুন করে বানানো (MainActivity `?v=2.4.2`)। Setup.exe যাচাই: PE32 Nullsoft Installer।
+- **লাইভ যাচাই হয়নি (আসল ফোনে/PC-তে করতে হবে):** আসল ফোনে \"Mumax-কে দেখাও\" একবার চাপলে যে টোস্ট আসে সেটাই আসল এরর — সেটা না দেখা পর্যন্ত `insufficientPermissions` বনাম `accessNotConfigured` চূড়ান্তভাবে বলা যাবে না। আর Cloud Console-এ প্রজেক্ট `digi-bhai-campaign`-এ Drive API চালু আছে কি না — সেটা মালিকের দিকের আলাদা যাচাই।
+
+### ব্যবহারকারীকে যা জানাতে হবে (ইনস্টলের পর)
+
+- ফোনে আপডেট করলে প্রথমবার একবার আবার লগইন চাইবে (উপরে দেখুন) — ডেটা কিছু মোছা হয় না।
+- **ফোনে \"Mumax-কে দেখাও\" একবার চাপুন — এবার যে বার্তাটা আসবে সেটাই আসল কারণ** (যেমন `Drive API 403: insufficientPermissions: …` বা `Drive API 403: accessNotConfigured: …`)। সেই পুরো বার্তাটা জানাবেন — এরপরের ঠিক-করা সেটা দেখেই হবে।
+- Settings → Drive-এ নতুন \"🔍 Check Drive permission\" বোতামও চাপতে পারেন — টোকেনে Drive স্কোপ আছে কি না সেটা দেখাবে।
+
 ## v2.4.1 — Drive সংযোগ ঠিক করা: ফোনের ট্যাপ, টোকেন ফেরানো, প্রথম লেখা তাড়াতাড়ি (6 Dec 2026)
 
 **আগের সংস্করণ:** v2.4.0। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.4.1 / Android versionCode 17।

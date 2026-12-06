@@ -311,7 +311,7 @@ function makePluginStub() {
     assert.ok(elapsed < 5000, 'failed fast (' + elapsed + 'ms), did not hang');
   });
 
-  await check('F4 network failure is retried once, then surfaces (HTTP errors are not retried)', async () => {
+  await check('F4 network failure is retried once, then surfaces (4xx never retried; v2.4.2 retries 5xx GET once)', async () => {
     let nNet = 0;
     const netFail = async () => { nNet++; throw new TypeError('Failed to fetch'); };
     const clientNet = DriveUpdater.createDriveClient({ fetchImpl: netFail, getToken: () => 'tok-1', timeoutMetaMs: 5000 });
@@ -321,7 +321,7 @@ function makePluginStub() {
     const httpFail = async () => { nHttp++; return { ok: false, status: 500, json: async () => ({ error: { code: 500 } }), text: async () => '{}' }; };
     const clientHttp = DriveUpdater.createDriveClient({ fetchImpl: httpFail, getToken: () => 'tok-1', timeoutMetaMs: 5000 });
     await assert.rejects(clientHttp.ensureBridgeFolder(), (e) => e.code === 'drive-error');
-    assert.strictEqual(nHttp, 1, 'HTTP 500 is not retried, got ' + nHttp + ' calls');
+    assert.strictEqual(nHttp, 2, 'v2.4.2: HTTP 500 GET is retried once with backoff, got ' + nHttp + ' calls');
   });
 
   /* ============ F5/F6: static checks on app.js ============ */
@@ -363,14 +363,14 @@ function makePluginStub() {
     assert.ok(!i18nSrc.includes('Control from a PC stays with the local MCP connection'), 'outdated MCP-only control claim removed');
     assert.ok(i18nSrc.includes('Drive bridge is a control path too'), 'bridge-as-control-path stated');
   });
-  await check('version is 2.4.1 / code 17 everywhere it matters', async () => {
-    assert.strictEqual(DriveUpdater.APP_VERSION, '2.4.1');
-    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 17);
+  await check('version is 2.4.2 / code 18 everywhere it matters', async () => {
+    assert.strictEqual(DriveUpdater.APP_VERSION, '2.4.2');
+    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 18);
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-    assert.strictEqual(pkg.version, '2.4.1');
+    assert.strictEqual(pkg.version, '2.4.2');
     const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-    assert.ok(gradle.includes('versionCode 17'), 'gradle versionCode 17');
-    assert.ok(gradle.includes('versionName "2.4.1"'), 'gradle versionName 2.4.1');
+    assert.ok(gradle.includes('versionCode 18'), 'gradle versionCode 18');
+    assert.ok(gradle.includes('versionName "2.4.2"'), 'gradle versionName 2.4.2');
   });
 
   console.log(results.join('\n'));

@@ -76,7 +76,7 @@ service cloud.firestore {
 3. **Publish**-এ ক্লিক করুন।
 
 > v2.2.0 Phase C-র ডিভাইস তালিকার জন্য নিয়মে কোনো বদল লাগে না:
-> প্রতিটি ডিভাইস `users/{uid}/meta/devices/{deviceId}`-এ নিজের রেকর্ড
+> প্রতিটি ডিভাইস `users/{uid}/devices/{deviceId}`-এ নিজের রেকর্ড
 > লেখে — `{document=**}` পুনরাবৃত্ত (recursive) wildcard বলে
 > `users/{uid}/`-এর নিচের যেকোনো গভীরতার পথই এই নিয়মের আওতায় পড়ে।
 

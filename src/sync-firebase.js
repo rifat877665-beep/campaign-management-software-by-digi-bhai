@@ -9,7 +9,7 @@
      Firestore security rules শুধু নিজের uid-তেই পড়া/লেখা দেয় (SYNC-SETUP.md দেখুন)।
    - v2.2.0 Phase C: Google লগইনও আছে (loginWithGoogle — Electron-এ popup,
      Capacitor/Android-এ redirect); লগইন গেটের শুদ্ধ নিয়ম (decideGate) ও
-     ডিভাইস রেকর্ড (users/{uid}/meta/devices/{deviceId}) এখানেই থাকে।
+     ডিভাইস রেকর্ড (users/{uid}/devices/{deviceId}) এখানেই থাকে।
    - v2.2.0 Phase E: Google লগইনে `drive.appdata` স্কোপও চাওয়া হয় —
      Drive ব্যাকআপ শুধু লুকানো appDataFolder-এ যায়, পুরো Drive কখনো নয়।
      OAuth access token মেমরিতেই থাকে (getGoogleAccessToken) — কখনো
@@ -365,25 +365,29 @@
       } catch (e) { return () => {}; }
     }
 
-    /* --- ডিভাইস তালিকা (v2.2.0 Phase C) ---
-       প্রতিটি ডিভাইস users/{uid}/meta/devices/{deviceId}-এ নিজের রেকর্ড
-       লেখে: { deviceId, deviceName, platform, lastSeen }।
+    /* --- ডিভাইস তালিকা (v2.2.0 Phase C; পথ v2.4.2 F5-এ ঠিক করা) ---
+       প্রতিটি ডিভাইস users/{uid}/devices/{deviceId}-এ নিজের রেকর্ড
+       লেখে: { deviceId, deviceName, platform, lastSeen }। আগের পথ
+       users/{uid}/meta/devices/{deviceId} Firestore-এ কাঠামোগতভাবে
+       অসম্ভব ছিল (collection-এ জোড় সংখ্যক অংশ — 'Invalid collection
+       reference' — তাই কোনো ডিভাইস কখনো রেজিস্টারই হয়নি; পুরনো পথে
+       কিছু লেখা হয়নি বলে migration লাগে না)।
        Firestore Rules-এ কোনো বদল লাগে না — নিয়মটি
        match /users/{userId}/{document=**} (SYNC-SETUP.md ধাপ ৩), আর
-       {document=**} পুনরাবৃত্ত (recursive) wildcard বলে meta/devices/…
+       {document=**} পুনরাবৃত্ত (recursive) wildcard বলে devices/…
        সহ users/{uid}/-এর নিচের যেকোনো গভীরতার পথই ওই নিয়মের আওতায় পড়ে।
        Remove = শুধু সাইন-আউট: এই রেকর্ড মুছলেই ওই ডিভাইস নিজে থেকে
        সাইন-আউট হয়ে গেটে ফেরে; ওই ডিভাইসের লোকাল ডাটা মোছা হয় না। */
     async function registerDevice(device) {
       await init();
       const rec = deviceRecord(device.deviceId, device.deviceName, device.platform, device.lastSeen);
-      await fns.setDoc(fns.doc(db, 'users', uid, 'meta', 'devices', String(rec.deviceId)), rec, { merge: true });
+      await fns.setDoc(fns.doc(db, 'users', uid, 'devices', String(rec.deviceId)), rec, { merge: true });
       return rec;
     }
 
     async function listDevices() {
       await init();
-      const snap = await fns.getDocs(fns.collection(db, 'users', uid, 'meta', 'devices'));
+      const snap = await fns.getDocs(fns.collection(db, 'users', uid, 'devices'));
       const out = [];
       snap.forEach(d => out.push({ deviceId: d.id, ...d.data() }));
       return out;
@@ -391,14 +395,14 @@
 
     async function getDevice(deviceId) {
       await init();
-      const snap = await fns.getDoc(fns.doc(db, 'users', uid, 'meta', 'devices', String(deviceId)));
+      const snap = await fns.getDoc(fns.doc(db, 'users', uid, 'devices', String(deviceId)));
       if (!snap.exists()) return null;
       return { deviceId: String(deviceId), ...snap.data() };
     }
 
     async function removeDevice(deviceId) {
       await init();
-      await fns.deleteDoc(fns.doc(db, 'users', uid, 'meta', 'devices', String(deviceId)));
+      await fns.deleteDoc(fns.doc(db, 'users', uid, 'devices', String(deviceId)));
     }
 
     return { isConfigured, push, pull, pushSettings, subscribe, registerDevice, listDevices, getDevice, removeDevice, _init: init };
@@ -657,6 +661,33 @@
     _driveTokenMissing = false;
     return token;
   }
+  // v2.4.2 (F3) — Drive টোকেন নীরবে তাজা করা (একবার, পপ-আপ ছাড়া)।
+  // ফোনে নেটিভ প্লাগইনের refresh() (Java-র silent getAuthToken);
+  // Drive স্কোপে consent না থাকলে প্লাগইন 'drive-consent-required'
+  // দেয় — তখন requestDriveToken() (consent UI) দিয়ে চাওয়া হয়।
+  // অ্যাকাউন্ট না থাকলে ("User not logged in.") বা প্লাগইনে
+  // refresh() না থাকলে null ফেরে — কলার তখন interactive re-auth
+  // করে। PC/ওয়েবে নেটিভ প্লাগইন নেই, তাই সেখানে সবসময় null।
+  async function refreshDriveToken() {
+    const plugin = await getNativeGoogleAuth();
+    if (!plugin || typeof plugin.refresh !== 'function') return null;
+    let res;
+    try {
+      res = await plugin.refresh();
+    } catch (e) {
+      const raw = String((e && (e.code || e.message)) || '') + ' ' +
+        String((e && (e.nativeCode || e.message)) || '');
+      if (/drive-consent-required/i.test(raw)) return requestDriveToken();
+      if (/User not logged in/i.test(String((e && e.message) || ''))) return null;
+      throw normalizeNativeGoogleError(e);
+    }
+    const authn = (res && res.authentication) || res || {};
+    const token = (authn.accessToken || authn.token || '') || '';
+    if (!token) return null;
+    _googleAccessToken = token;
+    _driveTokenMissing = false;
+    return token;
+  }
   // নেটিভ Google সাইন-ইন → Firebase লগইন। সফল হলে {uid, email}।
   function loginWithGoogleNative(modules) {
     return ensureAuth(modules).then(async a => {
@@ -784,12 +815,31 @@
   //   লিঙ্ক করা হয় (সাইন-ইন করা থাকলে)। টোকেন কখনো ডিস্কে/
   //   localStorage-এ লেখা হয় না — আগের memory-only নকশাই থাকে;
   //   আবার সাইন-ইন করাই সঠিক পদ্ধতি।
-  // ফেরায় টোকেন (string)। ব্যর্থ হলে আসল Firebase এরর (.code সহ)
-  // throw করে — কলার সেটাই দেখায়, জেনেরিক বার্তা নয়।
+  // v2.4.2 (F3) — redirect-লগইনের ব্যবহারকারী: নেটিভ প্লাগইনে
+  // GoogleSignIn অ্যাকাউন্ট না থাকলে requestDriveToken() "User not
+  // logged in." দেয় — তখন ওয়েব ফ্লোতে ফিরে যাওয়া হয় (PC-তে পপ-আপ,
+  // ফোনে linkWithRedirect/signInWithRedirect + ফিরে এলে
+  // handleGoogleRedirectResult)। টোকেনের মেয়াদ শেষ হলে (401) আগে
+  // refreshDriveToken() (নীরব refresh) চেষ্টা করা হয় — app.js-এর
+  // tryRecoverDriveAuth দেখুন।
+  // ফেরায় টোকেন (string) — redirect ফ্লোতে { pendingRedirect: true }।
+  // ব্যর্থ হলে আসল Firebase এরর (.code সহ) throw করে — কলার সেটাই
+  // দেখায়, জেনেরিক বার্তা নয়।
   async function reauthGoogleForDrive(modules, opts) {
     opts = opts || {};
     if (opts.method === 'native' || (!opts.method && isNativeGoogleAuthAvailable())) {
-      return requestDriveToken();
+      try {
+        return await requestDriveToken();
+      } catch (e) {
+        // v2.4.2 (F3) — redirect-লগইনের ব্যবহারকারী: GoogleSignIn-এ
+        // কোনো অ্যাকাউন্ট নেই, তাই নেটিভ পথে "User not logged in." /
+        // auth/native-signin-failed আসে। তখন ওয়েব ফ্লোতে ফিরে যাওয়া
+        // হয় (নিচে) — PC-তে পপ-আপ, ফোনে redirect। অন্য এরর (যেমন
+        // consent বাতিল) আগের মতোই ওপরে যায়।
+        const msg = String((e && e.message) || '');
+        const noAccount = (e && e.code === 'auth/native-signin-failed') || /User not logged in/i.test(msg);
+        if (!noAccount) throw e;
+      }
     }
     const a = await ensureAuth(modules);
     const provider = googleProvider();
@@ -798,6 +848,24 @@
       e.code = 'auth/native-token-failed';
       return e;
     };
+    // v2.4.2 (F3) — Capacitor (ফোন): WebView-এ পপ-আপ চলে না, তাই
+    // redirect ফ্লো — Google-এ গিয়ে অ্যাপে ফেরা হয়; ফিরে এলে
+    // handleGoogleRedirectResult() টোকেন ধরে (বুটে ডাকা হয়)।
+    // ফেরায় { pendingRedirect: true } — টোকেন নয়।
+    if (isCapacitorEnv()) {
+      if (a.currentUser) {
+        if (!_authMod.linkWithRedirect || typeof _authMod.linkWithRedirect !== 'function') {
+          const e = new Error('operation-not-supported'); e.code = 'auth/operation-not-supported'; throw e;
+        }
+        await _authMod.linkWithRedirect(a.currentUser, provider);
+      } else {
+        if (!_authMod.signInWithRedirect || typeof _authMod.signInWithRedirect !== 'function') {
+          const e = new Error('operation-not-supported'); e.code = 'auth/operation-not-supported'; throw e;
+        }
+        await _authMod.signInWithRedirect(a, provider);
+      }
+      return { pendingRedirect: true };
+    }
     try {
       if (a.currentUser) {
         if (!_authMod.linkWithPopup || typeof _authMod.linkWithPopup !== 'function') {
@@ -890,7 +958,7 @@
     loginWithGoogle, linkWithGoogle, linkGoogleWithPendingCredential,
     fetchSignInMethods, handleGoogleRedirectResult, waitForAuthUser,
     getGoogleAccessToken, hasGoogleAccessToken, clearGoogleAccessToken, isDriveTokenMissing,
-    describeNativeGoogleError, requestDriveToken, reauthGoogleForDrive,
+    describeNativeGoogleError, requestDriveToken, reauthGoogleForDrive, refreshDriveToken,
     _setGoogleAccessTokenForTest, DRIVE_SCOPE, DRIVE_FILE_SCOPE,
     // v2.3.3 (A/B): নেটিভ Google লগইন + আপডেটের পর আবার লগইন।
     GOOGLE_WEB_CLIENT_ID, GOOGLE_SCOPES,

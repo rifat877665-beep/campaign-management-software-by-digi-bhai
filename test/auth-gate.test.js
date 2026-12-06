@@ -8,7 +8,8 @@
    collection, in-memory).
    Also verifies the Firestore-rules claim: the rule in SYNC-SETUP.md is
    match /users/{userId}/{document=**} — a recursive wildcard, so
-   users/{uid}/meta/devices/{deviceId} needs NO rules change. */
+   users/{uid}/devices/{deviceId} needs NO rules change (v2.4.2 F5: the old
+   users/{uid}/meta/devices/{deviceId} path was structurally impossible). */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -131,27 +132,27 @@ function makeMockFirebase(opts) {
     where: (field, op, value) => ({ field, op, value }),
     setDoc: async (ref, data) => {
       const p = ref._path;
-      if (p[2] === 'meta' && p[3] === 'devices') {
+      if (p[2] === 'devices') {
         if (!devicesStore[p[1]]) devicesStore[p[1]] = {};
-        devicesStore[p[1]][p[4]] = { ...data };
+        devicesStore[p[1]][p[3]] = { ...data };
         return;
       }
       throw new Error('unexpected setDoc path: ' + p.join('/'));
     },
     deleteDoc: async (ref) => {
       const p = ref._path;
-      if (p[2] === 'meta' && p[3] === 'devices' && devicesStore[p[1]]) delete devicesStore[p[1]][p[4]];
+      if (p[2] === 'devices' && devicesStore[p[1]]) delete devicesStore[p[1]][p[3]];
     },
     getDocs: async (q) => {
       const colRef = q._query ? q._col : q;
-      const p = colRef._path; // ['users', uid, 'meta', 'devices']
+      const p = colRef._path; // ['users', uid, 'devices']
       const rows = Object.values(devicesStore[p[1]] || {});
       const docs = rows.map(r => ({ id: r.deviceId, data: () => ({ ...r }) }));
       return { forEach: (cb) => docs.forEach(cb) };
     },
     getDoc: async (ref) => {
       const p = ref._path;
-      const data = (devicesStore[p[1]] || {})[p[4]];
+      const data = (devicesStore[p[1]] || {})[p[3]];
       return { exists: () => !!data, data: () => (data ? { ...data } : null) };
     },
     onSnapshot: () => () => {}
@@ -457,8 +458,8 @@ function makeMockFirebase(opts) {
   const setupMd = fs.readFileSync(path.join(__dirname, '..', 'SYNC-SETUP.md'), 'utf8');
   assert.ok(setupMd.includes('match /users/{userId}/{document=**}'),
     'SYNC-SETUP.md must contain the recursive users/{userId}/{document=**} rule');
-  assert.ok(setupMd.includes('meta/devices'),
-    'SYNC-SETUP.md must document that meta/devices is covered by that rule');
+  assert.ok(setupMd.includes('users/{uid}/devices/{deviceId}'),
+    'SYNC-SETUP.md must document that devices live under users/{uid}/devices and are covered by that rule');
 
   console.log('auth-gate tests: OK (gate, devices, Google login + linking)');
 })().catch(e => { console.error('auth-gate tests FAILED:', e); process.exit(1); });

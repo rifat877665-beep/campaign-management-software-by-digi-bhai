@@ -489,8 +489,8 @@ function freshFirebase() {
   assert.ok(mockVisible.calls.some(c => c.url.includes('state.json')), 'state.json was uploaded on the state-only tap');
   assert.ok(!mockVisible.calls.slice(callsBeforeBad).some(c => c.url.includes('screen.png')), 'no screen.png call on a state-only tap');
   const callsBeforeRejects = mockVisible.calls.length;
-  await assert.rejects(bridgeClient.showMumax({ screenPng: fakePng, stateJson: '' }), /drive-error/);
-  await assert.rejects(bridgeClient.showMumax({}), /drive-error/);
+  await assert.rejects(bridgeClient.showMumax({ screenPng: fakePng, stateJson: '' }), /no-id/);
+  await assert.rejects(bridgeClient.showMumax({}), /no-id/); // v2.4.2: missing stateJson -> 'Drive API: no-id: ...', never bare drive-error
   assert.strictEqual(mockVisible.calls.length, callsBeforeRejects, 'refused tap sends nothing');
   // Bad token → 401 → drive-token-expired, never a silent success.
   const badBridge = DU.createDriveClient({ fetchImpl: fetch, getToken: () => 'expired-token', apiBase: visBase });

@@ -46,14 +46,14 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const APP_VERSION = '2.4.1';
+  const APP_VERSION = '2.4.2';
   /* v2.3.3 (B): Android versionCode — build.gradle-এর versionCode-এর
-     সঙ্গে মিলিয়ে রাখতে হবে (এখন 17, v2.4.1)। বুটে এই কোডের সঙ্গে
+     সঙ্গে মিলিয়ে রাখতে হবে (এখন 18, v2.4.2)। বুটে এই কোডের সঙ্গে
      localStorage-এর `cmsdb_last_version_code` মার্কার মেলানো হয় —
      না মিললে ফোনে একবার আবার লগইন করতে হয় (sync-firebase.js-এর
      shouldForceRelogin দেখুন)। শুধু ফোনের (Capacitor) পথে ব্যবহৃত হয়;
      PC (Electron) এই কোড দেখে না। */
-  const APP_VERSION_CODE = 17;
+  const APP_VERSION_CODE = 18;
   const GITHUB_REPO = 'rifat877665-beep/campaign-management-software-by-digi-bhai';
   const RELEASES_API_URL = 'https://api.github.com/repos/' + GITHUB_REPO + '/releases/latest';
   const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
@@ -401,12 +401,101 @@
 
   /* ---------- Drive ক্লায়েন্ট (fetch ইনজেকশন) ---------- */
 
-  function driveError(status, fallbackCode) {
-    const e = new Error(status === 401 ? 'drive-token-expired' : (fallbackCode || 'drive-error'));
-    e.status = status;
-    e.code = status === 401 ? 'drive-token-expired' : (fallbackCode || 'drive-error');
+  /* v2.4.2 (F1) — Drive এররের আসল রূপ, আর কখনো শুধু 'drive-error' নয়:
+     e.message সবসময় চুক্তির স্ট্রিং —
+     'Drive API <status>: <google code>: <google message>' (যেমন
+     'Drive API 403: insufficientPermissions: Insufficient Permission:
+     Request had insufficient authentication scopes.')। e.code
+     যন্ত্রের জন্য স্থির থাকে: 401-এ 'drive-token-expired', অন্য HTTP
+     এররে Google-এর reason (যেমন 'insufficientPermissions' /
+     'accessNotConfigured'), HTTP ছাড়া ব্যর্থতায় 'no-id'। HTTP status
+     + Google-এর reason/message/domain — সবই এররে লাগানো থাকে
+     (e.status / e.googleCode / e.googleMessage / e.googleDomain),
+     যাতে টোস্ট, Settings-এর স্ট্যাটাস লাইন আর অডিট লগ — তিন জায়গাতেই
+     একই আসল বার্তা দেখানো যায়। Google reason না দিলে (খালি/HTML
+     বডি) code 'drive-error'-ই থাকে — কিন্তু তখনো status-সহ চুক্তির
+     স্ট্রিংয়ে আসে, শুধু 'drive-error' হিসেবে নয়। */
+  function driveError(status, fallbackCode, detail) {
+    const d = (detail && typeof detail === 'object') ? detail : {};
+    const st = Number(status) || 0;
+    const googleCode = d.googleCode || (st === 401 ? 'authError' : null);
+    const googleMessage = d.googleMessage || null;
+    const googleDomain = d.googleDomain || null;
+    const code = st === 401 ? 'drive-token-expired' : (googleCode || fallbackCode || 'drive-error');
+    const msgPart = String(googleMessage || d.message || '');
+    let message;
+    if (st > 0) message = 'Drive API ' + st + ': ' + code + (msgPart ? ': ' + msgPart : '');
+    else if (code) message = 'Drive API: ' + code + (msgPart ? ': ' + msgPart : '');
+    else message = fallbackCode || 'drive-error';
+    const e = new Error(message);
+    e.status = st;
+    e.code = code;
+    if (googleCode) e.googleCode = googleCode;
+    if (googleMessage) e.googleMessage = googleMessage;
+    if (googleDomain) e.googleDomain = googleDomain;
     return e;
   }
+
+  // যেকোনো Drive এররকে চুক্তির স্ট্রিংয়ে বদলানো — app.js-এর সব
+  // Drive catch-এ এটাই ব্যবহার করা হয় (driveErrorText)। HTTP এরর
+  // হলে status + google code + message; নেটওয়ার্ক/timeout এররে
+  // আসল বার্তাটাই ফেরে ('Failed to fetch' / 'drive-timeout')।
+  // HTTP-ছাড়া এররে code থাকলে (যেমন re-auth এরর
+  // 'auth/popup-closed-by-user') সেটাও '[code] message' আকারে
+  // দেখানো হয় — v2.4.1-এর মতোই, শুধু বার্তাটা আর হারায় না।
+  function driveErrorText(e) {
+    if (!e) return '';
+    const msg = String((e && e.message) || '');
+    if (msg.indexOf('Drive API ') === 0) return msg;
+    const st = (e && typeof e.status === 'number') ? e.status : null;
+    const code = (e && (e.googleCode || e.code)) || '';
+    const gmsg = String((e && e.googleMessage) || '');
+    if (st !== null && st > 0) {
+      return 'Drive API ' + st + ': ' + (code || 'error') +
+        (gmsg ? ': ' + gmsg : (msg && msg !== code ? ': ' + msg : ''));
+    }
+    if (st === 0 && code) {
+      return 'Drive API: ' + code + (gmsg ? ': ' + gmsg : (msg && msg !== code ? ': ' + msg : ''));
+    }
+    if (code && msg && msg.indexOf(code) !== 0) return '[' + code + '] ' + msg;
+    return msg || code || String(e);
+  }
+
+  // Google-এর Drive এরর বডি থেকে reason/message/domain তোলা —
+  // খালি/JSON-নয়/HTML বডিতেও কখনো throw করে না (lenient parse)।
+  // Google-এর ডকুমেন্ট করা আকার: { error: { code, message,
+  // errors: [{ domain, reason, message }] } }।
+  function parseDriveErrorBody(text) {
+    let parsed = null;
+    try { parsed = JSON.parse(String(text || '')); } catch (e) { parsed = null; }
+    const errObj = (parsed && parsed.error && typeof parsed.error === 'object') ? parsed.error : null;
+    const first = (errObj && Array.isArray(errObj.errors) && errObj.errors[0] &&
+      typeof errObj.errors[0] === 'object') ? errObj.errors[0] : null;
+    const reason = (first && first.reason) || null;
+    const domain = (first && first.domain) || null;
+    const message = (first && first.message) || (errObj && errObj.message) || '';
+    const code = (errObj && typeof errObj.code === 'string') ? errObj.code : null;
+    return { googleCode: reason || code || null, googleMessage: String(message || ''), googleDomain: domain };
+  }
+
+  // এরর উত্তরের বডি একবার পড়ে detail বানানো — authed() আর
+  // checkTokenScopes() — দুই জায়গাতেই একই পথ। .text() না থাকা
+  // (পুরনো মক) fetch-এও কখনো throw করে না।
+  async function readDriveErrorDetail(res) {
+    let text = '';
+    try {
+      if (res && typeof res.text === 'function') text = await res.text();
+    } catch (e) { text = ''; }
+    return parseDriveErrorBody(text);
+  }
+
+  // v2.4.2 (F6) — টোকেনের স্কোপ যাচাই (tokeninfo): Google-এর
+  // tokeninfo এন্ডপয়েন্টে টোকেন পাঠিয়ে granted scope দেখায় —
+  // insufficientPermissions নাকি accessNotConfigured, এই দুই
+  // সন্দেহের ফারাক এখানেই ধরা পড়ে। টোকেন আর কোথাও পাঠানো হয় না,
+  // কখনো লগে লেখা হয় না। ফেরায় { ok, scopes, expiresIn, ... }।
+  const TOKENINFO_URL = 'https://www.googleapis.com/oauth2/v1/tokeninfo';
+  const DRIVE_SCOPES_NEEDED = [DRIVE_SCOPE, DRIVE_FILE_SCOPE];
 
   function createDriveClient(opts) {
     const o = opts || {};
@@ -416,18 +505,60 @@
     // টেস্ট-ওভাররাইড (শুধু টেস্ট): প্রোডাকশনে ডিফল্ট 60s/180s-ই চলে।
     const timeoutMeta = Number(o.timeoutMetaMs) || DRIVE_TIMEOUT_META_MS;
     const timeoutMedia = Number(o.timeoutMediaMs) || DRIVE_TIMEOUT_MEDIA_MS;
+    // v2.4.2 (F2 partial) — 5xx/429-এ backoff retry-র দেরি (শুধু
+    // টেস্ট-ওভাররাইড; প্রোডাকশনে ১ সেকেন্ড)।
+    const retryDelayMs = (o.retryDelayMs == null) ? 1000 : Number(o.retryDelayMs);
+    const sleep = ms => new Promise(r => setTimeout(r, Math.max(0, Number(ms) || 0)));
     if (!fetchImpl) throw new Error('no fetch available');
 
     async function authed(url, init, timeoutMs) {
       const token = getToken();
       if (!token) throw driveError(401, 'drive-token-expired');
-      const res = await fetchWithTimeout(fetchImpl, url, {
-        ...(init || {}),
-        headers: { ...(init && init.headers ? init.headers : {}), Authorization: 'Bearer ' + token }
-      }, timeoutMs || timeoutMeta);
-      if (res.status === 401) throw driveError(401, 'drive-token-expired');
-      if (!res.ok) throw driveError(res.status, 'drive-error');
-      return res;
+      const method = String((init && init.method) || 'GET').toUpperCase();
+      // v2.4.2 (F2 partial) — 5xx/429-এ একবার backoff retry, শুধু
+      // idempotent কলে (GET/DELETE)। POST/PATCH-এ (ফোল্ডার/ফাইল বানানো,
+      // আপলোড) retry নেই — হারিয়ে যাওয়া উত্তরে retry করলে ডুপ্লিকেট
+      // ফোল্ডার/ফাইল হতে পারে। 4xx-এ কখনো retry নয়।
+      const safeToRetry = method === 'GET' || method === 'DELETE';
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const res = await fetchWithTimeout(fetchImpl, url, {
+          ...(init || {}),
+          headers: { ...(init && init.headers ? init.headers : {}), Authorization: 'Bearer ' + token }
+        }, timeoutMs || timeoutMeta);
+        if (res.ok) return res;
+        // v2.4.2 (F1) — এরর বডি একবার পড়ে তবে throw: HTTP status +
+        // Google-এর reason/message/domain — আর কিছুই ফেলে দেওয়া হয় না।
+        const detail = await readDriveErrorDetail(res);
+        if (res.status === 401) throw driveError(401, 'drive-token-expired', detail);
+        if (safeToRetry && attempt === 0 && (res.status === 429 || res.status >= 500)) {
+          await sleep(retryDelayMs);
+          continue;
+        }
+        throw driveError(res.status, 'drive-error', detail);
+      }
+    }
+
+    // v2.4.2 (F6) — টোকেনে কোন Drive স্কোপ আছে, tokeninfo থেকে।
+    async function checkTokenScopes() {
+      const token = getToken();
+      if (!token) throw driveError(401, 'drive-token-expired');
+      const res = await fetchWithTimeout(fetchImpl,
+        TOKENINFO_URL + '?access_token=' + encodeURIComponent(token),
+        // v2.4.2 — Bearer হেডারও পাঠানো হয়: tokeninfo-তে টোকেন
+        // কোয়েরিতেই যায়, তবে হেডার থাকলে কঠোর মক/প্রক্সিতেও 401
+        // হয় না (স্মোকের স্টাবও এই হেডারেই প্রমাণ চায়)।
+        { method: 'GET', headers: { Authorization: 'Bearer ' + token } }, timeoutMeta);
+      if (!res.ok) throw driveError(res.status, 'drive-error', await readDriveErrorDetail(res));
+      let json = {};
+      try { json = await res.json(); } catch (e) { json = {}; }
+      const scopes = String((json && json.scope) || '').split(/\s+/).filter(Boolean);
+      return {
+        ok: true,
+        scopes,
+        expiresIn: (json && json.expires_in != null) ? Number(json.expires_in) : null,
+        audience: (json && json.audience) || null,
+        email: (json && json.email) || null
+      };
     }
 
     // appDataFolder-এ আমাদের ব্যাকআপ ফাইলটি আছে কি না।
@@ -495,7 +626,7 @@
         body: JSON.stringify({ name: String(name), mimeType: BRIDGE_FOLDER_MIME })
       });
       const json = await res.json().catch(() => ({}));
-      if (!json.id) throw driveError(0, 'drive-error');
+      if (!json.id) throw driveError(0, 'no-id', { googleCode: 'no-id', googleMessage: 'createFolder returned no file id' });
       return { id: String(json.id), name: String(json.name || name), mimeType: BRIDGE_FOLDER_MIME };
     }
 
@@ -533,7 +664,7 @@
         body: JSON.stringify({ name, mimeType, parents: [folderId] })
       });
       const meta = await metaRes.json().catch(() => ({}));
-      if (!meta.id) throw driveError(0, 'drive-error');
+      if (!meta.id) throw driveError(0, 'no-id', { googleCode: 'no-id', googleMessage: 'uploadMediaFile metadata response had no file id' });
       try {
         return await uploadMediaFile(String(meta.id), folderId, name, mimeType, content);
       } catch (e) {
@@ -561,7 +692,7 @@
     // ফলাফলে screenError-সহ ok:true ফেরে (best-effort স্ক্রিনশট)।
     async function showMumax(opts) {
       const o = opts || {};
-      if (!o.stateJson) throw driveError(0, 'drive-error');
+      if (!o.stateJson) throw driveError(0, 'no-id', { googleCode: 'no-id', googleMessage: 'showMumax called without stateJson' });
       const folder = await ensureBridgeFolder();
       const state = await uploadBridgeFile(folder.id, BRIDGE_STATE_NAME, 'application/json', o.stateJson);
       let screen = null, screenError = null;
@@ -615,7 +746,7 @@
       return { ok: true };
     }
 
-    return { findBackup, uploadBackup, downloadBackup, findFolder, createFolder, ensureBridgeFolder, findFileInFolder, uploadMediaFile, uploadBridgeFile, showMumax, listCommandFiles, downloadCommandFile, uploadResultFile, deleteFile };
+    return { findBackup, uploadBackup, downloadBackup, findFolder, createFolder, ensureBridgeFolder, findFileInFolder, uploadMediaFile, uploadBridgeFile, showMumax, listCommandFiles, downloadCommandFile, uploadResultFile, deleteFile, checkTokenScopes };
   }
 
   return {
@@ -628,7 +759,8 @@
     driveListUrl, driveDownloadUrl, buildDriveUploadBody, driveCreateMetadata,
     driveVisibleListUrl, bridgeFolderQuery, bridgeFileQuery, bridgeCommandListQuery,
     sanitizeBridgeValue, assertNoSecrets, buildBridgeState, BRIDGE_SETTINGS_KEYS,
-    isTokenExpiredError, shouldAutoBackup, createDriveClient,
+    isTokenExpiredError, shouldAutoBackup, createDriveClient, driveErrorText, parseDriveErrorBody,
+    TOKENINFO_URL, DRIVE_SCOPES_NEEDED,
     DRIVE_TIMEOUT_META_MS, DRIVE_TIMEOUT_MEDIA_MS, isTimeoutError
   };
 });
