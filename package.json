@@ -36,7 +36,7 @@
     "productName": "Campaign Management Software by Digi Bhai",
     "win": {
       "icon": "build/icon.ico",
-      "signAndEditExecutable": false,
+      "signAndEditExecutable": true,
       "target": [
         {
           "arch": [
@@ -79,7 +79,7 @@
     "cap:sync": "npx cap sync android",
     "dist": "electron-builder --win nsis portable --x64",
     "start": "electron .",
-    "test": "node test/core.test.js && node test/total-spend-243.test.js && node test/i18n.test.js && node test/sync.test.js && node test/audit.test.js && node test/report.test.js && node test/spend-import.test.js && node test/receipt.test.js && node test/firebase-auth.test.js && node test/native-google-auth.test.js && node test/auth-gate.test.js && node test/proof.test.js && node test/bridge-commands.test.js && node test/drive-updater.test.js && node test/interval.test.js && node test/drive-bridge-241.test.js && node test/drive-bridge-242.test.js && node test/drive-bridge-244.test.js"
+    "test": "node test/core.test.js && node test/total-spend-243.test.js && node test/i18n.test.js && node test/sync.test.js && node test/audit.test.js && node test/report.test.js && node test/spend-import.test.js && node test/receipt.test.js && node test/firebase-auth.test.js && node test/native-google-auth.test.js && node test/auth-gate.test.js && node test/proof.test.js && node test/bridge-commands.test.js && node test/drive-updater.test.js && node test/interval.test.js && node test/drive-bridge-241.test.js && node test/drive-bridge-242.test.js && node test/drive-bridge-244.test.js && node test/icon-245.test.js"
   },
-  "version": "2.4.4"
+  "version": "2.4.5"
 }

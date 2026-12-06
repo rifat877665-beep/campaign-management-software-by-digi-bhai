@@ -4,6 +4,27 @@
 
 ---
 
+## v2.4.5 — আইকন আপডেট (7 Dec 2026)
+
+**আগের সংস্করণ:** v2.4.4। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.4.5 / Android versionCode 21।
+
+> ℹ️ **ফোনে** আপডেটের পর আগের মতো একবার আবার লগইন চাইবে (versionCode 20 → 21) — ডেটা Firestore থেকে আবার সিঙ্ক হয়। **Google আবার লিংক করতে হবে না** — v2.4.4-এর Drive স্কোপই আছে, নতুন consent লাগে না।
+
+### কেন এই সংস্করণ
+
+ব্যবহারকারী 7 Dec 2026-এ নতুন CAS আইকন ফাইল (৪টি PNG) দিয়েছেন। PC-তে অ্যাপের আইকন ভুল দেখাত (টাস্কবার/উইন্ডোতে অন্য আইকন আসত), আর ফোন ও PC দুটোতেই আইকন বদলে নতুন CAS লোগো বসানো দরকার ছিল। শুধু আইকন/লোগো বদলানো হয়েছে — কোনো ফিচার, সেটিং বা আচরণ বদলায়নি।
+
+### কী বদলেছে
+
+- **Launcher / taskbar / window আইকন — symbol-only (মেগাফোন + বার চার্ট, লেখা ছাড়া):** ব্যবহারকারীর `icon-1.png` থেকে। ছোট সাইজে লেখা পড়া যায় না বলেই symbol-only। PC: `build/icon.png` (512) + `build/icon.ico` (16/20/24/32/40/48/64/128/256) একসঙ্গে একই আর্টওয়ার্ক থেকে বানানো। Android: পুরো mipmap সেট (`ic_launcher.png` + `ic_launcher_round.png`: 48/72/96/144/192) + adaptive foreground (`ic_launcher_foreground.png`: 108/162/216/324/432)।
+- **PC-তে ভুল আইকনের আসল কারণ ঠিক করা:** `package.json`-এ `signAndEditExecutable: false` ছিল v2.1.0 থেকে — তাই electron-builder অ্যাপের exe-তে কখনো আইকন বসাতই না; ইনস্টলারের নিজের আইকন ঠিক ছিল, কিন্তু ভেতরের অ্যাপের exe-তে Electron-এর ডিফল্ট (atom) আইকন থাকত — এটাই ব্যবহারকারী টাস্কবারে দেখতেন। এখন `true` করা হয়েছে। VM-এ rcedit-এর ৩২-বিট Wine সাপোর্ট নেই বলে electron-builder-এর ক্যাশে `rcedit-ia32.exe`-এর জায়গায় ৬৪-বিট `rcedit-x64.exe` বসানো হয়েছে (VM টুলচেইন ঠিক করা, অ্যাপের কোড নয়) — dist এখন exe-তে নতুন আইকন বসায় (48px পিক্সেল-মিল যাচাই করা হয়েছে)।
+- **অ্যাপের ভেতরে — full glossy artwork (লেখাসহ):** ব্যবহারকারীর `Glossy_CAS_Campaign_Management_Icon__1.png` (1254×1254) থেকে `src/assets/logo-full.png` (1024, শুধু resize)। Login gate-এর লোগো আর About অংশে এখন এটাই; sidebar/topbar-এর ছোট মার্ক symbol-only (`src/assets/logo.png`) আগের মতোই।
+- **Splash:** ১০টি drawable (port/land × mdpi–xxxhdpi) — full glossy artwork সাদা ব্যাকগ্রাউন্ডে মাঝখানে।
+- **ডান-ধারের ত্রুটি পরীক্ষা:** পুরনো মাস্টারের ডান-ধার কাটা (dark blue sliver) নতুন ফাইলগুলোতে নেই — নতুন glossy ফাইলগুলোর ডান ধার মাঝ-উচ্চতায় পুরো transparent, আর্টওয়ার্ক ক্যানভাসের ১৬px ভেতরে শেষ হয়। তবে glossy মাস্টার থেকে symbol crop করলে ডান ধারে "CAS"-এর C ঢুকে পড়ে (x≥470) — তাই symbol-এর বড় সাইজগুলো (512/432/256) `icon-1.png` থেকে Lanczos upscale + sharpening দিয়ে বানানো হয়েছে, আঁকা/রং বদলানো হয়নি। 16/32/48px-এ যাচাই করা হয়েছে।
+- **সংস্করণ:** `package.json` 2.4.5; `src/drive-updater.js` APP_VERSION 2.4.5 + APP_VERSION_CODE 21; `android/app/build.gradle` versionCode 20 → 21, versionName 2.4.5; `MainActivity.java` error.html `?v=2.4.5`; `src/index.html` verTxt 2.4.5; `src/app.js`-এর দুটো fallback `'2.4.5'`। `src/core.js`-এর গণিত ছোঁয়া হয়নি; লোগো আঁকা/রং বদলানো হয়নি — শুধু resize/crop।
+
+---
+
 ## v2.4.4 — Drive bridge-এর নীরব ব্যর্থতা ঠিক করা + MCP তুলে দেওয়া (6 Dec 2026)
 
 **আগের সংস্করণ:** v2.4.3। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.4.4 / Android versionCode 20।
