@@ -36,7 +36,11 @@
         ownerName: 'এম হক মান্না', theme: 'light', templates: { ...DEFAULT_TEMPLATES },
         invoiceText: DEFAULT_INVOICE_TEXT, invoiceLogo: ''
       },
-      customers: [], tx: [], fund: [], dollarPurchases: []
+      customers: [], tx: [], fund: [], dollarPurchases: [],
+      /* v2.5.3 — Profit ledger: settled orders' leftover (profit) lives
+         here as synced records {id, customerId, txId, amount, date,
+         createdAt}. The fund is never touched by settlement. */
+      profit: []
     };
   }
 
@@ -49,6 +53,7 @@
     db.tx = Array.isArray(db.tx) ? db.tx : [];
     db.fund = Array.isArray(db.fund) ? db.fund : [];
     db.dollarPurchases = Array.isArray(db.dollarPurchases) ? db.dollarPurchases : [];
+    db.profit = Array.isArray(db.profit) ? db.profit : [];
     db.version = 1;
     return db;
   }
@@ -84,7 +89,10 @@
     return d;
   }
 
-  /* একটি লেনদেনের হিসাব। marginPct ও rate লেনদেনের সময়ের মান ধরে রাখা হয়। */
+  /* একটি লেনদেনের হিসাব। marginPct ও rate লেনদেনের সময়ের মান ধরে রাখা হয়।
+     v2.5.3 (additive only): settled লেনদেনের remaining 0, status 'Settled';
+     লাভ tx.settledProfit-এ আর db.profit লেজারে থাকে। অমীমাংসিত লেনদেনের
+     হিসাব আগের মতোই — একটাও সূত্র বদলায়নি। */
   function calcTx(tx) {
     const paid = +tx.paid || 0;
     const pct = (+tx.marginPct || 0) / 100;
@@ -93,13 +101,16 @@
     const rate = +tx.rate || 0;
     const dollars = rate > 0 ? net / rate : 0;
     const used = +tx.used || 0;
-    const remaining = dollars - used;
+    const settled = !!tx.settled;
+    const settledProfit = settled ? Math.max(0, +tx.settledProfit || 0) : 0;
+    const remaining = settled ? 0 : dollars - used;
     let status;
-    if (remaining < -EPS) status = 'Due';
+    if (settled) status = 'Settled';
+    else if (remaining < -EPS) status = 'Due';
     else if (!tx.status || tx.status === 'Running') status = 'Active';
     else status = tx.status;
     const perDollarCommission = dollars > 0 ? marginCost / dollars : 0;
-    return { paid, marginCost, net, rate, dollars, used, remaining, status, perDollarCommission };
+    return { paid, marginCost, net, rate, dollars, used, remaining, status, perDollarCommission, settled, settledProfit };
   }
 
   /* v2.3.0 Phase 1 (Q2): ডলার কেনার লগের ভারিত গড় রেট —
@@ -124,14 +135,21 @@
 
   function customerSummary(db, c) {
     const txs = db.tx.filter(t => t.customerId === c.id);
-    let paid = 0, received = 0, used = 0, margin = 0, running = 0, pending = 0;
+    let paid = 0, received = 0, used = 0, margin = 0, running = 0, pending = 0, remaining = 0;
     for (const t of txs) {
       const k = calcTx(t);
       paid += k.paid; received += k.dollars; used += k.used; margin += k.marginCost;
+      /* v2.5.3: remaining সরাসরি k.remaining-এর যোগফল — settled
+         লেনদেনের remaining calcTx-এই 0, তাই Profit-এ যাওয়া লাভ আর
+         বাকি হিসেবে গোনা হয় না। অমীমাংসিত লেনদেনের জন্য k.remaining =
+         dollars − used, তাই আগের (received − used) হিসাবের সঙ্গে একই।
+         (আগের settledLeft-ভিত্তিক হিসাব ভুল ছিল: settledProfit সেন্টে
+         গোল করা (8.21) কিন্তু dollars গোল করা নয় (28.2051…), ফলে
+         −$0.005-এর মতো অবশিষ্টাংশ থেকে যেত।) */
+      remaining += k.remaining;
       if (t.status === 'Running') running++;
       if (t.status === 'Pending') pending++;
     }
-    const remaining = received - used;
     let status;
     if (!txs.length) status = 'New';
     else if (remaining < -EPS) status = 'Due'; /* v2.4.6: 'Running with Due' নয় — লেনদেনের মতোই 'Due' (একই অবস্থা, একই ভাষা) */
@@ -141,6 +159,15 @@
     else status = 'Active';
     const rate = customerRate(db.settings);
     return { count: txs.length, paid, received, used, remaining, margin, status, dueBdt: remaining < -EPS ? -remaining * rate : 0 };
+  }
+
+  /* v2.5.3 — সমন্বিত (settled) লাভের হিসাব: db.profit লেজারের যোগফল।
+     এটা আসল লাভ (প্রাপ্ত − খরচ), profitOf()-এর আনুমানিক লাভের মতো নয়। */
+  function profitSummary(db) {
+    const entries = (db && Array.isArray(db.profit)) ? db.profit : [];
+    let total = 0;
+    for (const p of entries) total += +p.amount || 0;
+    return { total, count: entries.length, entries };
   }
 
   function profitOf(db, txs) {
@@ -198,6 +225,6 @@
 
   return {
     EPS, DEFAULT_TEMPLATES, DEFAULT_INVOICE_TEXT, defaultDb, ensure, uid, todayISO, nextCustId, customerRate, waNumber,
-    calcTx, fundSummary, purchaseAvgRate, customerSummary, profitOf, messageFor, waLink, campaignDateTime
+    calcTx, fundSummary, purchaseAvgRate, customerSummary, profitOf, profitSummary, messageFor, waLink, campaignDateTime
   };
 });

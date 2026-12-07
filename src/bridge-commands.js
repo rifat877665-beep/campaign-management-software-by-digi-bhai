@@ -31,7 +31,8 @@
 
   const COMMAND_KINDS = ['add_daily_spend', 'add_customer', 'update_setting', 'get_state',
     'update_customer', 'add_transaction', 'update_transaction', 'delete_transaction',
-    'delete_customer', 'add_fund', 'update_fund', 'delete_fund', 'set_total_spend', 'get_data'];
+    'delete_customer', 'add_fund', 'update_fund', 'delete_fund', 'set_total_spend', 'get_data',
+    'settle_transaction'];
   const COMMAND_FILE_PREFIX = 'cmd-';
   const COMMAND_FILE_SUFFIX = '.json';
   const RESULT_FILE_SUFFIX = '.result.json';
@@ -264,6 +265,18 @@
     if (args.campaign.trim().length > 200) throw bridgeError('invalid-args', 'set_total_spend: campaign name is too long');
     if (typeof args.total !== 'number' || !isFinite(args.total) || args.total < 0) throw bridgeError('invalid-amount', 'set_total_spend needs total (cumulative used $) as a number of 0 or more (got: ' + JSON.stringify(args.total) + ')');
   }
+  /* v2.5.3 — settle_transaction: match by transaction id, or by Page
+     name + date (a customer can have several transactions, so the date
+     is required when matching by Page). */
+  function validateSettleTransactionArgs(args) {
+    const extra = unknownArgs(args, ['id', 'campaign', 'date']);
+    if (extra.length) throw bridgeError('invalid-args', 'settle_transaction: unknown arg(s): ' + extra.join(', '));
+    const hasId = typeof args.id === 'string' && !!args.id.trim();
+    const hasPage = typeof args.campaign === 'string' && !!args.campaign.trim();
+    if (!hasId && !hasPage) throw bridgeError('invalid-args', 'settle_transaction needs a transaction id, or a campaign (Page name) + date');
+    if (hasPage && (typeof args.date !== 'string' || !isValidDateString(args.date))) throw bridgeError('invalid-date', 'settle_transaction needs a valid date YYYY-MM-DD when matching by campaign (got: ' + JSON.stringify(args.date) + ')');
+    if (hasPage && args.campaign.trim().length > 200) throw bridgeError('invalid-args', 'settle_transaction: campaign name is too long');
+  }
 
   /* কমান্ড অবজেক্ট যাচাই → সাধারণীকৃত কমান্ড (args ডিফল্ট {}),
      অথবা bridgeError throw। */
@@ -288,6 +301,7 @@
       case 'update_fund': validateUpdateFundArgs(args); break;
       case 'delete_fund': validateDeleteFundArgs(args); break;
       case 'set_total_spend': validateSetTotalSpendArgs(args); break;
+      case 'settle_transaction': validateSettleTransactionArgs(args); break;
       case 'get_data':
         if (Object.keys(args).length) throw bridgeError('invalid-args', 'get_data takes no args');
         break;
@@ -672,6 +686,88 @@
     };
   }
 
+  /* ---------- v2.5.3 — Order Complete → Profit settlement ----------
+     Two steps by design: (1) the transaction is marked Complete in the
+     app (status 'Completed') — nothing is finalized yet, the leftover
+     shows as expected profit; (2) Settle finalizes with the CURRENT
+     recorded spend: profit = dollars received − spend used. The
+     leftover moves to the db.profit ledger, the transaction's remaining
+     becomes $0 and its status 'Settled'. The fund is never touched.
+     Settle is shared by the bridge command and the app's Settle button
+     (settleTransaction below) so both paths do exactly the same thing. */
+
+  /* Match the transaction to settle: by id, or by Page name + date.
+     Ambiguous or missing matches error — never guess. */
+  function resolveSettleTx(db, args) {
+    if (typeof args.id === 'string' && args.id.trim()) {
+      const tx = (db.tx || []).find(x => x.id === args.id.trim());
+      if (!tx) throw bridgeError('not-found', 'no transaction with id "' + args.id.trim() + '" (use get_data to list transaction ids)');
+      const c = (db.customers || []).find(x => x.id === tx.customerId);
+      return { customer: c || null, tx };
+    }
+    const page = String(args.campaign || '').trim();
+    const matches = ((db && db.customers) || []).filter(c => normPage(c.page) === normPage(page));
+    if (!matches.length) throw bridgeError('customer-not-found', 'no customer with Page "' + page + '"');
+    if (matches.length > 1) throw bridgeError('multiple-customers', 'more than one customer has Page "' + page + '" — use a unique Page name');
+    const c = matches[0];
+    const txs = (db.tx || []).filter(x => x.customerId === c.id && String(x.date || '').slice(0, 10) === args.date);
+    if (!txs.length) throw bridgeError('not-found', 'no transaction for ' + c.code + ' (' + c.name + ') on ' + args.date + ' (use get_data to list transaction ids)');
+    if (txs.length > 1) throw bridgeError('multiple-tx', 'more than one transaction for ' + c.code + ' (' + c.name + ') on ' + args.date + ' — settle by transaction id instead');
+    return { customer: c, tx: txs[0] };
+  }
+
+  /* The settle itself (pure logic, shared by bridge + app UI).
+     Idempotent: settling an already-settled transaction is a no-op
+     returning the settled state. A Due transaction cannot settle —
+     profit is $0 and it stays Due. */
+  function settleTransaction(db, tx, deps) {
+    const Core = deps.Core;
+    const now = deps.nowISO || new Date().toISOString();
+    const c = (db.customers || []).find(x => x.id === tx.customerId) || null;
+    if (tx.settled) {
+      return {
+        result: {
+          alreadySettled: true,
+          customer: c ? { code: c.code, name: c.name } : null,
+          transactionId: tx.id, date: tx.date || '',
+          profitUsd: r2(+tx.settledProfit || 0), remainingUsd: 0, status: 'Settled',
+          settledAt: tx.settledAt || ''
+        },
+        changed: false, outbox: []
+      };
+    }
+    if (tx.status !== 'Completed') throw bridgeError('not-completed', 'transaction ' + tx.id + ' is not marked Complete yet (status: ' + (tx.status || 'Running') + ') — mark it Complete first, then settle', { code: 'not-completed', transactionId: tx.id, status: tx.status || 'Running' });
+    const k = Core.calcTx(tx);
+    if (k.remaining < -Core.EPS) throw bridgeError('due', 'transaction ' + tx.id + ' is Due ($' + r2(-k.remaining).toFixed(2) + ') — it cannot settle; profit is $0 and the Due stays. Settle only after the Due is cleared.', { code: 'due', transactionId: tx.id, dueUsd: r2(-k.remaining) });
+    const profit = r2(Math.max(0, k.remaining));
+    tx.settled = true;
+    tx.settledAt = now;
+    tx.settledProfit = profit;
+    tx.updatedAt = now;
+    db.profit = db.profit || [];
+    const entry = {
+      id: Core.uid(), customerId: tx.customerId, txId: tx.id, amount: profit,
+      date: String(tx.date || '').slice(0, 10) || Core.todayISO(), createdAt: now, updatedAt: now
+    };
+    db.profit.push(entry);
+    return {
+      result: {
+        alreadySettled: false,
+        customer: c ? { code: c.code, name: c.name } : null,
+        transactionId: tx.id, date: tx.date || '',
+        profitUsd: profit, remainingUsd: 0, status: 'Settled',
+        settledAt: now, profitId: entry.id
+      },
+      changed: true, outbox: [{ type: 'tx', id: tx.id }, { type: 'profit', id: entry.id }]
+    };
+  }
+
+  function execSettleTransaction(db, args, deps) {
+    const target = resolveSettleTx(db, args);
+    if (!target.tx) throw bridgeError('invalid-args', 'settle_transaction needs a transaction to settle');
+    return settleTransaction(db, target.tx, deps);
+  }
+
   function execGetData(db, args, deps) {
     const copy = v => JSON.parse(JSON.stringify(v == null ? [] : v));
     return {
@@ -679,10 +775,12 @@
         generatedAt: deps.nowISO || new Date().toISOString(),
         counts: {
           customers: (db.customers || []).length, transactions: (db.tx || []).length,
-          fund: (db.fund || []).length, dollarPurchases: (db.dollarPurchases || []).length
+          fund: (db.fund || []).length, dollarPurchases: (db.dollarPurchases || []).length,
+          profit: (db.profit || []).length
         },
         customers: copy(db.customers), transactions: copy(db.tx),
-        fund: copy(db.fund), dollarPurchases: copy(db.dollarPurchases)
+        fund: copy(db.fund), dollarPurchases: copy(db.dollarPurchases),
+        profit: copy(db.profit)
       },
       changed: false, outbox: []
     };
@@ -705,6 +803,7 @@
       case 'update_fund': return execUpdateFund(db, command.args || {}, deps);
       case 'delete_fund': return execDeleteFund(db, command.args || {}, deps);
       case 'set_total_spend': return execSetTotalSpend(db, command.args || {}, deps);
+      case 'settle_transaction': return execSettleTransaction(db, command.args || {}, deps);
       case 'get_data': return execGetData(db, command.args || {}, deps);
       case 'get_state':
         /* no-op — আসল state লেখা app.js-এর কাজ (refreshBridgeStateFile),
@@ -726,6 +825,7 @@
     resolveCustomerByCodeOrPage,
     execAddDailySpend, execAddCustomer, execUpdateSetting, executeCommand,
     execUpdateCustomer, execAddTransaction, execUpdateTransaction, execDeleteTransaction,
-    execDeleteCustomer, execAddFund, execUpdateFund, execDeleteFund, execSetTotalSpend, execGetData
+    execDeleteCustomer, execAddFund, execUpdateFund, execDeleteFund, execSetTotalSpend, execGetData,
+    execSettleTransaction, settleTransaction, resolveSettleTx
   };
 });

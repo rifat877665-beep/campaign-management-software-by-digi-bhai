@@ -261,15 +261,15 @@ check('NEW Spend buttons added unchanged to profile + PC customers row', () => {
 });
 
 /* ---------- Versions ---------- */
-check('V1 version is 2.5.2 / code 25 everywhere', () => {
+check('V1 version is 2.5.3 / code 26 everywhere', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '2.5.2');
+  assert.strictEqual(pkg.version, '2.5.3');
   const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-  assert.ok(gradle.includes('versionCode 25') && gradle.includes('versionName "2.5.2"'));
+  assert.ok(gradle.includes('versionCode 26') && gradle.includes('versionName "2.5.3"'));
   const main = fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8');
-  assert.ok(main.includes('error.html?v=2.5.2'));
-  assert.ok(htmlSrc.includes('Version 2.5.2'));
-  assert.ok(!appSrc.includes("'2.5.1'"), 'no stale 2.5.1 fallback in app.js');
+  assert.ok(main.includes('error.html?v=2.5.3'));
+  assert.ok(htmlSrc.includes('Version 2.5.3'));
+  assert.ok(!appSrc.includes("'2.5.2'"), 'no stale 2.5.2 fallback in app.js');
 });
 
 console.log(`review-fixes-246 tests passed (${passed} checks)`);

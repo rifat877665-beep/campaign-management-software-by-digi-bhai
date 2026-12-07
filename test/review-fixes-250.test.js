@@ -117,11 +117,12 @@ check('invoice: buildInvoice + view + Settings (text/logo) + profile Print opens
 });
 
 /* ---------- 7. Bridge full plan ---------- */
-check('bridge: 14 kinds, confirm-required deletes, tombstones reach sync', () => {
+check('bridge: 15 kinds, confirm-required deletes, tombstones reach sync', () => {
   const kinds = ['add_daily_spend', 'add_customer', 'update_setting', 'get_state',
     'update_customer', 'add_transaction', 'update_transaction', 'delete_transaction',
-    'delete_customer', 'add_fund', 'update_fund', 'delete_fund', 'set_total_spend', 'get_data'];
-  assert.deepStrictEqual([...Bridge.COMMAND_KINDS].sort(), [...kinds].sort(), 'all 14 command kinds are registered');
+    'delete_customer', 'add_fund', 'update_fund', 'delete_fund', 'set_total_spend', 'get_data',
+    'settle_transaction']; /* v2.5.3 — Order Complete -> Profit settlement */
+  assert.deepStrictEqual([...Bridge.COMMAND_KINDS].sort(), [...kinds].sort(), 'all 15 command kinds are registered');
   assert.ok(Bridge.parseCommandFile(JSON.stringify({ id: 'x-1', kind: 'get_data' })).ok, 'get_data parses with no args');
   assert.ok(Bridge.parseCommandFile(JSON.stringify({ id: 'x-1', kind: 'get_data', args: {} })).ok, 'get_data parses with empty args');
   assert.ok(Bridge.parseCommandFile(JSON.stringify({ id: 'x-1', kind: 'update_customer', args: { customer: 'CUST-001', phone: '01' } })).ok, 'update_customer parses');

@@ -208,8 +208,13 @@ thead th.name-col{position:sticky;top:0;left:0;z-index:4;background:var(--card);
 td.name-col{position:sticky;left:0;z-index:1;background:var(--card);box-shadow:1px 0 0 var(--line)}
 tbody tr:hover td.name-col{background:var(--card)}
 .badge{display:inline-block;padding:3px 10px;border-radius:99px;font-size:12.5px;font-weight:700}
-.b-Active,.b-Running{background:#dcf5e6;color:#0b7a3b}.b-Completed,.b-Settled{background:#e6e9f5;color:#3d4670}
+.b-Active,.b-Running{background:#dcf5e6;color:#0b7a3b}.b-Completed{background:#e6e9f5;color:#3d4670}
+/* v2.5.3 — Settled (Complete): clear BLUE badge so a settled order is
+   unmistakable; Settling (Complete — হিসাব চলছে): amber, like Pending. */
+.b-Settled{background:#dbeafe;color:#1d4ed8}.b-Settling{background:#fff1d6;color:#9a6200}
 .b-Pending{background:#fff1d6;color:#9a6200}.b-Due,.b-Running\ with\ Due{background:#fde2e0;color:#b42318}.b-New{background:#e3efff;color:#175cd3}
+/* v2.5.3 — settlement note under a status badge (final/expected profit). */
+.settle-note{font-size:11.5px;color:var(--muted);margin-top:3px;white-space:nowrap}
 .neg{color:var(--bad);font-weight:700}.pos{color:var(--ok)}
 /* v2.3.0 Phase 2 (H1) — দৈনিক ব্যালেন্স রিপোর্টে ফ্ল্যাগ করা সারি:
    কম ব্যালেন্স হালকা অ্যাম্বার, Due হালকা লাল (থিমের --warn/--bad)। */
@@ -409,8 +414,11 @@ body.gated .app{display:none}
   .pc-remaining{text-align:right;flex-shrink:0}
   .pc-remaining .amt{font-size:20px}
   .pc-sub{display:flex;flex-direction:column;align-items:flex-end;font-size:12.5px;color:var(--muted);text-align:right}
-  .pc-actions{display:flex;gap:8px;margin-top:10px}
-  .pc-actions .btn{flex:1;min-height:44px;padding:8px 6px;font-size:13.5px;min-width:0}
+  /* v2.5.3 — card action rows: one consistent alignment — all buttons
+     the same height, labels/icons centred, icon-only buttons fixed 44px.
+     Mixed `btn` / `btn sm` in one row used to sit at different heights. */
+  .pc-actions{display:flex;gap:8px;margin-top:10px;align-items:center}
+  .pc-actions .btn{flex:1;min-height:44px;padding:8px 6px;font-size:13.5px;min-width:0;display:inline-flex;align-items:center;justify-content:center;gap:4px}
   /* v2.5.0 — ফোন কার্ডে মুছার বোতাম ছোট আইকন-মাত্র (🗑), এক পাশে:
      বড় পুরো-চওড়া "🗑 Delete" নয় — ভুলে চাপা কঠিন, জায়গাও কম নেয়। */
   .pc-actions .btn.icon-only{flex:0 0 auto;min-width:44px;width:44px;padding:0;font-size:17px}
@@ -457,7 +465,9 @@ body.gated .app{display:none}
   .toolbar .search-toggle{display:inline-flex;align-items:center;justify-content:center;min-width:44px;width:44px;min-height:44px;height:44px;padding:0;font-size:18px;border:1px solid var(--line);border-radius:50%;background:var(--card);color:var(--ink);cursor:pointer;flex-shrink:0}
   .search-collapsed{display:none}
   .toolbar .filter-toggle{width:auto;margin:0;flex:0 0 auto}
-  .toast{bottom:84px}
+  /* v2.5.3 — toast above the FAB (56px, above the nav) so a toast never
+     covers the floating "+" button on phones. */
+  .toast{bottom:calc(60px + env(safe-area-inset-bottom) + 16px + 56px + 12px)}
   /* Modals (§2.7): quick = bottom sheet ≤55% height; forms = sticky footer; delete = small centred dialog */
   .overlay{padding:0;align-items:flex-end}
   .overlay:has(.modal.confirm){align-items:center;padding:20px}

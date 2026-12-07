@@ -317,8 +317,8 @@
 
     async function pull(since) {
       await init();
-      const out = { customers: [], tx: [], fund: [], dollarPurchases: [], settings: null, syncMeta: { tombstones: [] } };
-      for (const type of ['customers', 'tx', 'fund', 'dollarPurchases']) {
+      const out = { customers: [], tx: [], fund: [], dollarPurchases: [], profit: [], settings: null, syncMeta: { tombstones: [] } };
+      for (const type of ['customers', 'tx', 'fund', 'dollarPurchases', 'profit']) {
         let q = col(type);
         // '>=' (not '>'): updatedAt মিলিসেকেন্ড রেজোলিউশনের — একই মিলিসেকেন্ডে
         // তৈরি রেকর্ড '>' দিলে পরের pull-এ বাদ পড়ে যেত। mergeDb idempotent,
@@ -351,7 +351,7 @@
       try {
         await init();
         const unsubs = [];
-        for (const type of ['customers', 'tx', 'fund', 'dollarPurchases']) {
+        for (const type of ['customers', 'tx', 'fund', 'dollarPurchases', 'profit']) {
           unsubs.push(fns.onSnapshot(col(type), snap => {
             const rows = [];
             snap.docChanges().forEach(ch => {

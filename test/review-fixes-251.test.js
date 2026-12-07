@@ -117,16 +117,16 @@ check('no Portable anywhere in the build config', () => {
   assert.ok(pkg.build.win.signAndEditExecutable === true, 'signAndEditExecutable stays true');
 });
 
-/* ---------- 5. Version 2.5.2 / versionCode 25 everywhere (bumped per release; v2.5.1 fixture below stays) ---------- */
-check('version 2.5.2 / versionCode 25 stamped everywhere', () => {
-  assert.strictEqual(pkg.version, '2.5.2', 'package.json version');
-  assert.strictEqual(DU.APP_VERSION, '2.5.2', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 25, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 25\b/.test(gradle), 'build.gradle versionCode 25');
-  assert.ok(/versionName "2\.5\.2"/.test(gradle), 'build.gradle versionName 2.5.2');
-  assert.ok(mainActivity.includes('?v=2.5.2'), 'MainActivity error.html ?v=2.5.2');
-  assert.ok(htmlSrc.includes('Version 2.5.2'), 'index.html verTxt 2.5.2');
-  assert.ok(!/2\.5\.1/.test(appSrc.replace(/v2\.5\.1/g, '')), 'no bare 2.5.1 version stamp left in app.js');
+/* ---------- 5. Version 2.5.3 / versionCode 26 everywhere (bumped per release; v2.5.1 fixture below stays) ---------- */
+check('version 2.5.3 / versionCode 26 stamped everywhere', () => {
+  assert.strictEqual(pkg.version, '2.5.3', 'package.json version');
+  assert.strictEqual(DU.APP_VERSION, '2.5.3', 'drive-updater APP_VERSION');
+  assert.strictEqual(DU.APP_VERSION_CODE, 26, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 26\b/.test(gradle), 'build.gradle versionCode 26');
+  assert.ok(/versionName "2\.5\.3"/.test(gradle), 'build.gradle versionName 2.5.3');
+  assert.ok(mainActivity.includes('?v=2.5.3'), 'MainActivity error.html ?v=2.5.3');
+  assert.ok(htmlSrc.includes('Version 2.5.3'), 'index.html verTxt 2.5.3');
+  assert.ok(!/2\.5\.2/.test(appSrc.replace(/v2\.5\.2/g, '')), 'no bare 2.5.2 version stamp left in app.js');
 });
 
 /* ---------- pickUpdateAsset still: Setup on PC, APK on phone ---------- */

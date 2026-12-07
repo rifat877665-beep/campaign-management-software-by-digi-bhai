@@ -303,20 +303,20 @@ function resp(status, body, extra) {
     assert.ok(I18n.STRINGS.en['mcp.externalChange'], 'mcp.externalChange kept (watcher path)');
   });
 
-  await check('J1 version is 2.5.2 / code 25 everywhere it matters', async () => {
-    assert.strictEqual(DriveUpdater.APP_VERSION, '2.5.2');
-    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 25);
+  await check('J1 version is 2.5.3 / code 26 everywhere it matters', async () => {
+    assert.strictEqual(DriveUpdater.APP_VERSION, '2.5.3');
+    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 26);
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-    assert.strictEqual(pkg.version, '2.5.2');
+    assert.strictEqual(pkg.version, '2.5.3');
     const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-    assert.ok(gradle.includes('versionCode 25'), 'gradle versionCode 25');
-    assert.ok(gradle.includes('versionName "2.5.2"'), 'gradle versionName 2.5.2');
+    assert.ok(gradle.includes('versionCode 26'), 'gradle versionCode 26');
+    assert.ok(gradle.includes('versionName "2.5.3"'), 'gradle versionName 2.5.3');
     const main = fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8');
-    assert.ok(main.includes('error.html?v=2.5.2'), 'MainActivity error.html ?v=2.5.2');
+    assert.ok(main.includes('error.html?v=2.5.3'), 'MainActivity error.html ?v=2.5.3');
     const html = fs.readFileSync(path.join(SRC, 'index.html'), 'utf8');
-    assert.ok(html.includes('Version 2.5.2'), 'index.html verTxt 2.5.2');
-    assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.2'"), 'app.js fallback version 2.5.2');
-    assert.ok(!appSrc.includes("'2.4.5'"), 'no stale 2.4.5 fallback left in app.js');
+    assert.ok(html.includes('Version 2.5.3'), 'index.html verTxt 2.5.3');
+    assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.3'"), 'app.js fallback version 2.5.3');
+    assert.ok(!appSrc.includes("'2.5.2'"), 'no stale 2.5.2 fallback left in app.js');
   });
 
   console.log(results.join('\n'));

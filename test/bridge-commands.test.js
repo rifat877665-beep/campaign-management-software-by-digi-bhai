@@ -564,7 +564,7 @@ async function driveClientTests() {
   // --- get_data: full read ---
   out = exec(db, { id: 'g-1', kind: 'get_data', args: {} });
   assert.strictEqual(out.changed, false);
-  assert.deepStrictEqual(out.result.counts, { customers: 2, transactions: 2, fund: 1, dollarPurchases: 0 });
+  assert.deepStrictEqual(out.result.counts, { customers: 2, transactions: 2, fund: 1, dollarPurchases: 0, profit: 0 });
   assert.strictEqual(out.result.customers.length, 2);
   assert.strictEqual(out.result.transactions[0].id, 'tx-1');
   assert.strictEqual(out.result.fund[0].id, 'f-1');
