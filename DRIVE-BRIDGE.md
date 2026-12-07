@@ -1,5 +1,10 @@
 # Drive Bridge — দ্বিমুখী সংযোগ (v2.4.0)
 
+> **v2.5.4 (8 Dec 2026) — কমান্ড এখন ১৬টি:** v2.5.3-এ `settle_transaction`
+> (অর্ডার Complete → হিসাব শেষ, বাকি টাকা Additional Profit-এ) আর
+> v2.5.4-এ `unsettle_transaction` (আবার খুলুন — হিসাব শেষ উল্টে দেওয়া)
+> যোগ হয়েছে। নিচের ৩.১৫–৩.১৬ দেখুন।
+
 > **v2.5.0 (7 Dec 2026) — সম্পূর্ণ সংযোগ:** কমান্ড এখন ৪টি নয়, **১৪টি** —
 > কাস্টমার/লেনদেন/ফান্ড এডিট, মোট খরচ বসানো, পুরো ডাটা পড়া, আর
 > confirm:true-সহ মোছা। নিচের ৩.৫–৩.১৩ আর ৮ নম্বর দেখুন। ডলার রেট
@@ -58,12 +63,12 @@
 | ফিল্ড | নিয়ম |
 |---|---|
 | `id` | **আবশ্যক।** ছোট অনন্য স্ট্রিং — শুধু অক্ষর, সংখ্যা, `-`, `_` (প্রথম অক্ষর অক্ষর/সংখ্যা)। `/`, `.`, ফাঁকা — কিছুই চলবে না। উদাহরণ: `mumax-20261206-013000-a1b2`। **ফাইলের নামের id আর body-র id হুবহু এক হতে হবে** — না মিললে কমান্ড চলবে না (`id-mismatch`)। |
-| `kind` | **আবশ্যক।** নিচের ১৪টির একটা — আর কিছু নয়। |
+| `kind` | **আবশ্যক।** নিচের ১৬টির একটা — আর কিছু নয়। |
 | `args` | **আবশ্যক** (শুধু `get_state`-এ `{}` বা না থাকলেও চলে)। kind অনুযায়ী আকার নিচে। অচেনা key থাকলে বাতিল। |
 | `requestedAt` | ঐচ্ছিক। থাকলে ISO তারিখ-সময় হতে হবে (যেমন `2026-12-06T01:30:00.000Z`)। |
 | `requestedBy` | ঐচ্ছিক। থাকলে শুধু `"mumax"` হতে হবে — অন্য কিছু হলে বাতিল। |
 
-## ৩. অনুমোদিত কমান্ড (শুধু এই ১৪টি — v2.5.0-এ পূর্ণ করা হয়েছে; আগে MCP-র allow-list-এর হুবহু একই ছিল, v2.4.4-এ MCP তুলে দেওয়া হয়েছে, তালিকাটা এখন শুধু bridge-এর)
+## ৩. অনুমোদিত কমান্ড (শুধু এই ১৬টি — v2.5.0-এ পূর্ণ করা হয়েছে; আগে MCP-র allow-list-এর হুবহু একই ছিল, v2.4.4-এ MCP তুলে দেওয়া হয়েছে, তালিকাটা এখন শুধু bridge-এর। v2.5.3-এ `settle_transaction` (৩.১৫) আর v2.5.4-এ `unsettle_transaction` (৩.১৬) যোগ হয়েছে।)
 
 ### ৩.১ `add_daily_spend` — দৈনিক খরচ যোগ করা
 
@@ -210,7 +215,7 @@ spendLog এন্ট্রির সঙ্গে মিল রাখতে)। 
 
 | arg | নিয়ম |
 |---|---|
-| `id` | **আবশ্যক।** লেনদেনের id — `get_data` (৩.১৩) থেকে পাওয়া যায়। |
+| `id` | **আবশ্যক।** লেনদেনের id — `get_data` (৩.১৪) থেকে পাওয়া যায়। |
 | `paid` | ঐচ্ছিক। ০-এর বেশি সংখ্যা। |
 | `rate` | ঐচ্ছিক। ০-এর বেশি সংখ্যা। |
 | `date` | ঐচ্ছিক। বৈধ `YYYY-MM-DD`। |
@@ -277,7 +282,7 @@ spendLog এন্ট্রির সঙ্গে মিল রাখতে)। 
 
 | arg | নিয়ম |
 |---|---|
-| `id` | **আবশ্যক।** ফান্ড এন্ট্রির id — `get_data` (৩.১৩) থেকে। |
+| `id` | **আবশ্যক।** ফান্ড এন্ট্রির id — `get_data` (৩.১৪) থেকে। |
 | `date` / `source` / `rate` / `usd` / `note` | ঐচ্ছিক — ৩.১০-এর নিয়মই। অন্তত একটা দিতে হবে। |
 
 লিংকড কেনার লগ এন্ট্রি থাকলে সেটাও আপডেট হয় (ফান্ড ফর্মের মতোই)।
@@ -322,9 +327,70 @@ Running** লেনদেনের `used`-এ সরাসরি বসে (ক�
 ```
 
 কিছুই বদলায় না — শুধু পুরো ডাটা ফেরে (লেনদেন/ফান্ডের id পেতে এটাই
-ব্যবহার করুন): `{ "generatedAt": "…", "counts": { "customers": …, "transactions": …, "fund": …, "dollarPurchases": … }, "customers": […], "transactions": […], "fund": […], "dollarPurchases": […] }`।
+ব্যবহার করুন): `{ "generatedAt": "…", "counts": { "customers": …, "transactions": …, "fund": …, "dollarPurchases": …, "profit": … }, "customers": […], "transactions": […], "fund": […], "dollarPurchases": […], "profit": […] }`।
 এতে টোকেন/পাসওয়ার্ড/কনফিগ কিছু থাকে না — শুধু ব্যবহারকারীর নিজের
 রেকর্ড (নাম, Page, ফোন, টাকা, খরচ)।
+
+### ৩.১৫ `settle_transaction` — অর্ডার Complete → হিসাব শেষ (v2.5.3)
+
+```json
+{ "id": "…", "kind": "settle_transaction",
+  "args": { "id": "tx-2" },
+  "requestedAt": "…", "requestedBy": "mumax" }
+```
+
+```json
+{ "id": "…", "kind": "settle_transaction",
+  "args": { "campaign": "Karim Store", "date": "2026-11-20" },
+  "requestedAt": "…", "requestedBy": "mumax" }
+```
+
+| arg | নিয়ম |
+|---|---|
+| `id` | লেনদেনের id — `get_data` (৩.১৪) থেকে পাওয়া যায়। `campaign` + `date`-এর বদলে এটা দিলেই হয়। |
+| `campaign` | কাস্টমারের **Page নাম, হুবহু** (৩.১-এর মতোই) — `date`-সহ দিতে হয়। |
+| `date` | বৈধ `YYYY-MM-DD` — `campaign` দিয়ে খুঁজলে **আবশ্যক** (একই Page-এ একাধিক লেনদেন থাকতে পারে)। |
+
+দুই ধাপের দ্বিতীয় ধাপ: লেনদেনটি আগেই অ্যাপে **Complete** করা থাকতে
+হবে — Running/Pending লেনদেনে `not-completed`। Due লেনদেন হিসাব শেষ
+করা যায় না (`due` — লাভ $0, Due-ই থাকে)। একই Page + তারিখে একাধিক
+লেনদেন থাকলে `multiple-tx` — তখন id দিয়ে লিখুন (আন্দাজে নয়)।
+
+সফল হলে বাকি টাকা (প্রাপ্ত ডলার − ব্যবহৃত ডলার, সেন্টে গোল করা)
+**Additional Profit** লেজারে (`db.profit`) যায়, লেনদেনের বাকি $0
+হয়, স্ট্যাটাস `Settled` হয়, খরচ ১০০% দেখায়। **ফান্ড কখনো ছোঁয়া
+হয় না** — লাভ শুধু লেজারে লেখা হয়। ইতিমধ্যে হিসাব-শেষ লেনদেনে
+আবার চালালে ভুল নয় — no-op, ফল `{ "alreadySettled": true, … }`।
+সফল ফল: `{ "alreadySettled": false, "customer": { "code": "…", "name": "…" }, "transactionId": "…", "date": "…", "profitUsd": …, "remainingUsd": 0, "status": "Settled", "settledAt": "…", "profitId": "…" }`।
+
+### ৩.১৬ `unsettle_transaction` — আবার খুলুন: হিসাব শেষ উল্টে দেওয়া (v2.5.4)
+
+```json
+{ "id": "…", "kind": "unsettle_transaction",
+  "args": { "id": "tx-2" },
+  "requestedAt": "…", "requestedBy": "mumax" }
+```
+
+```json
+{ "id": "…", "kind": "unsettle_transaction",
+  "args": { "campaign": "Karim Store", "date": "2026-11-20" },
+  "requestedAt": "…", "requestedBy": "mumax" }
+```
+
+| arg | নিয়ম |
+|---|---|
+| `id` / `campaign` + `date` | ৩.১৫-এর মতোই — id, বা Page নাম + তারিখ। |
+
+`settle_transaction`-এর ঠিক উল্টো: ওই লেনদেনের **সব** Profit
+লেজার এন্ট্রি মুছে যায়, `settled` / `settledProfit` / `settledAt`
+মুছে যায়, আর স্ট্যাটাস আগের মতোই `Completed`-এ ফেরে (অন্য কোনো
+স্ট্যাটাসে নয়, নিজে থেকে নয়) — বাকি টাকা আবার প্রাপ্ত − ব্যবহৃত,
+খরচের % আবার আসল মান, খরচের বোতাম ফিরে আসে। **ফান্ড কখনো ছোঁয়া
+হয় না।** হিসাব-শেষ হয়নি এমন লেনদেনে চালালে no-op, ফল
+`{ "alreadyUnsettled": true, … }` (ভুল নয়)। Due লেনদেন কখনো
+হিসাব শেষ হয়নি, তাই সেটা খোলাও no-op। মুছে যাওয়া Profit এন্ট্রি
+tombstone হয়ে অন্য ডিভাইসেও মোছে। সফল ফল:
+`{ "alreadyUnsettled": false, "customer": { "code": "…", "name": "…" }, "transactionId": "…", "date": "…", "profitUsd": …, "removedProfitEntries": 1, "remainingUsd": …, "status": "Completed" }`।
 
 ## ৪. ফল ফাইলের আকার
 
@@ -405,7 +471,7 @@ Running** লেনদেনের `used`-এ সরাসরি বসে (ক�
 | `not-an-object` | JSON অবজেক্ট নয় (অ্যারে/সংখ্যা/লেখা) |
 | `invalid-id` | id নেই বা ভুল আকারের |
 | `id-mismatch` | ফাইলের নামের id আর body-র id মেলে না |
-| `unknown-kind` | kind ১৪টির একটা নয় |
+| `unknown-kind` | kind ১৬টির একটা নয় |
 | `invalid-requested-by` | `requestedBy` `"mumax"` নয় |
 | `invalid-args` | args ভুল আকারের / অচেনা key / `get_state`/`get_data`-এ args আছে / বদলানোর মতো কিছু দেওয়া হয়নি |
 | `invalid-date` | `date` বৈধ `YYYY-MM-DD` নয় |
@@ -463,7 +529,7 @@ Activity log-এ অডিট এন্ট্রি হিসেবে থাক
 2. ফাইলের নাম: `cmd-<id>.json` — id ছোট, অনন্য, শুধু
    অক্ষর/সংখ্যা/`-`/`_`।
 3. body-র `id` আর ফাইলের নামের `id` **একই** হতে হবে।
-4. `kind` শুধু ১৪টির একটা; `args` ঠিক আকারে; `requestedBy: "mumax"`।
+4. `kind` শুধু ১৬টির একটা; `args` ঠিক আকারে; `requestedBy: "mumax"`।
 5. `campaign` = Page নাম **হুবহু** (অ্যাপে যেমন লেখা আছে)।
 6. ফল দেখতে `cmd-<id>.result.json` পড়ুন — `ok: true` হলে চলেছে,
    `ok: false` হলে `error` কোড দেখুন (উপরে ৭ নম্বর)।

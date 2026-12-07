@@ -8,7 +8,9 @@
    3. Low-balance threshold stays 5 (item 3 — a setting, not code).
    4. Delete buttons small icon-only on phone + PC, confirm kept (item 5).
    5. Proper invoice generator + Settings (item 6).
-   6. Bridge full plan: 14 kinds, tombstones reach sync (item 7). */
+   6. Bridge full plan: 14 kinds, tombstones reach sync (item 7).
+      v2.5.3 added settle_transaction (15 kinds); v2.5.4 added
+      unsettle_transaction (16 kinds). */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -46,7 +48,7 @@ check('header Command Check button sits next to the sync pill (no last-checked s
   assert.ok(pillIdx > 0 && btnIdx > pillIdx, 'button is right after the sync pill');
   assert.ok(appSrc.includes('function updateBridgeHeader()'), 'updateBridgeHeader exists');
   assert.ok(appSrc.includes("$('#bridgeCheckBtn').addEventListener('click', () => actions.checkBridge())"), 'header button calls the same checkBridge action');
-  assert.ok(appSrc.includes('updateBridgeHeader();\n  updateFab();\n  refreshProofBadges();'), 'render() refreshes the header, then the FAB, then the badges');
+  assert.ok(appSrc.includes('updateBridgeHeader();\n  updateFab();\n  refreshProofBadges().then('), 'render() refreshes the header, then the FAB, then the badges (v2.5.4: scroll is re-applied after the badges resolve)');
   assert.ok(appSrc.includes('bridgeLastCommand') && appSrc.includes('bridgeLastStateAt'), 'last-checked time comes from bridgeLastCommand / bridgeLastStateAt');
   assert.ok(I18n.STRINGS.en['bridge.checkHeader'] && I18n.STRINGS.bn['bridge.checkHeader'], 'checkHeader key EN+BN');
   assert.ok(I18n.STRINGS.en['bridge.lastCheckedShort'] && I18n.STRINGS.bn['bridge.lastCheckedShort'], 'lastCheckedShort key EN+BN');
@@ -117,12 +119,12 @@ check('invoice: buildInvoice + view + Settings (text/logo) + profile Print opens
 });
 
 /* ---------- 7. Bridge full plan ---------- */
-check('bridge: 15 kinds, confirm-required deletes, tombstones reach sync', () => {
+check('bridge: 16 kinds, confirm-required deletes, tombstones reach sync', () => {
   const kinds = ['add_daily_spend', 'add_customer', 'update_setting', 'get_state',
     'update_customer', 'add_transaction', 'update_transaction', 'delete_transaction',
     'delete_customer', 'add_fund', 'update_fund', 'delete_fund', 'set_total_spend', 'get_data',
-    'settle_transaction']; /* v2.5.3 — Order Complete -> Profit settlement */
-  assert.deepStrictEqual([...Bridge.COMMAND_KINDS].sort(), [...kinds].sort(), 'all 15 command kinds are registered');
+    'settle_transaction', 'unsettle_transaction']; /* v2.5.3 — Order Complete -> Profit settlement; v2.5.4 — Reopen */
+  assert.deepStrictEqual([...Bridge.COMMAND_KINDS].sort(), [...kinds].sort(), 'all 16 command kinds are registered');
   assert.ok(Bridge.parseCommandFile(JSON.stringify({ id: 'x-1', kind: 'get_data' })).ok, 'get_data parses with no args');
   assert.ok(Bridge.parseCommandFile(JSON.stringify({ id: 'x-1', kind: 'get_data', args: {} })).ok, 'get_data parses with empty args');
   assert.ok(Bridge.parseCommandFile(JSON.stringify({ id: 'x-1', kind: 'update_customer', args: { customer: 'CUST-001', phone: '01' } })).ok, 'update_customer parses');

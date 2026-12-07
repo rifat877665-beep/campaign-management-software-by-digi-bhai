@@ -59,8 +59,10 @@ let db = null, meta = {}, view = 'dashboard';
    খোলা থাকায় এখনো reload হয়নি। */
 let profileOpenId = null, pendingExternalReload = false;
 /* Margin privacy: profit figure is hidden by default on every load.
-   marginVisible is never persisted; it resets whenever the view changes. */
-let marginVisible = false, lastView = 'dashboard';
+   marginVisible is never persisted; it resets whenever the view changes.
+   profitVisible is the same pattern for the Dashboard Additional Profit
+   section (v2.5.4) — clients sometimes see the screen. */
+let marginVisible = false, profitVisible = false, lastView = 'dashboard';
 let syncAdapter = null, syncing = false, lastSyncError = null;
 let syncKind = null, lastSave = null;
 let authUser = null;
@@ -146,21 +148,30 @@ async function custPhotoRemove(custId) {
 async function custPhotoDeleteBestEffort(custId) { try { await custPhotoRemove(custId); } catch (e) { /* উপেক্ষা */ } }
 
 /* render()-এর পর 📎 ব্যাজগুলোতে আসল সংখ্যা বসানো হয় (async — render
-নিজে sync থাকে)। সংখ্যা ০ হলে ব্যাজ লুকিয়ে যায়। */
+নিজে sync থাকে)। সংখ্যা ০ হলে ব্যাজ লুকিয়ে যায়।
+v2.5.4 — ফেরত promise সব ব্যাজের কাজ শেষ হলে resolve হয়, যাতে
+render() ব্যাজ-বদলের পর স্ক্রল আবার বসাতে পারে; একটা ব্যাজের ব্যর্থতা
+অন্যগুলোকে আটকায় না। */
 async function refreshProofBadges() {
-  document.querySelectorAll('[data-proof-for]').forEach(async el => {
-    const n = await proofCount(el.dataset.proofFor);
-    el.textContent = n > 0 ? '📎' + n : '📎';
-    el.style.display = n > 0 ? '' : 'none';
+  const jobs = [];
+  document.querySelectorAll('[data-proof-for]').forEach(el => {
+    jobs.push((async () => {
+      const n = await proofCount(el.dataset.proofFor);
+      el.textContent = n > 0 ? '📎' + n : '📎';
+      el.style.display = n > 0 ? '' : 'none';
+    })().catch(() => {}));
   });
-  document.querySelectorAll('[data-proof-for-cust]').forEach(async el => {
-    const ids = db.tx.filter(x => x.customerId === el.dataset.proofForCust).map(x => x.id);
-    let n = 0;
-    if (isElectron()) { for (const id of ids) n += await proofCount(id); }
-    else n = new Proofs.WebProofStore().countForTxIds(ids);
-    el.textContent = n > 0 ? '📎' + n : '';
-    const btn = el.closest('button'); if (btn) btn.style.display = n > 0 ? '' : 'none';
+  document.querySelectorAll('[data-proof-for-cust]').forEach(el => {
+    jobs.push((async () => {
+      const ids = db.tx.filter(x => x.customerId === el.dataset.proofForCust).map(x => x.id);
+      let n = 0;
+      if (isElectron()) { for (const id of ids) n += await proofCount(id); }
+      else n = new Proofs.WebProofStore().countForTxIds(ids);
+      el.textContent = n > 0 ? '📎' + n : '';
+      const btn = el.closest('button'); if (btn) btn.style.display = n > 0 ? '' : 'none';
+    })().catch(() => {}));
   });
+  await Promise.all(jobs);
 }
 function relTime(iso) {
   if (!iso) return t('sync.never');
@@ -663,7 +674,7 @@ function render() {
   if (!db) return;
   /* Leaving a page hides the margin again (privacy: clients must never see profit). */
   if (view !== lastView) {
-    marginVisible = false; lastView = view;
+    marginVisible = false; profitVisible = false; lastView = view;
     /* Search state never persists across pages (v2.2.0 Phase B §8):
        পেজ ছাড়লেই খোঁজ মুছে যাবে — ফিরে এলে খালি সার্চের মৃত প্রান্ত নয়। */
     ui.cust = { q: '', status: '', filtersOpen: false, searchOpen: false };
@@ -674,13 +685,16 @@ function render() {
   renderNav();
   renderLangSwitch();
   const v = $('#view'), top = $('#topActions');
-  const scroll = v.scrollTop;
+  /* v2.5.4 — scroll preservation: BOTH directions are saved and
+     restored, and re-applied once the async proof badges resolve —
+     a badge-driven height change must not shift the view. */
+  const scrollTop = v.scrollTop, scrollLeft = v.scrollLeft;
   ({ dashboard: viewDashboard, customers: viewCustomers, tx: viewTx, fund: viewFund, reports: viewReports, settings: viewSettings })[view](v, top);
-  v.scrollTop = scroll;
+  v.scrollTop = scrollTop; v.scrollLeft = scrollLeft;
   updateSyncPill();
   updateBridgeHeader();
   updateFab();
-  refreshProofBadges();
+  refreshProofBadges().then(() => { v.scrollTop = scrollTop; v.scrollLeft = scrollLeft; }).catch(() => {});
 }
 /* v2.5.2 — FAB (phone-only): ভিউ অনুযায়ী প্রধান তৈরি-অ্যাকশন।
    ড্যাশবোর্ড/লেনদেন → নতুন লেনদেন; কাস্টমার → নতুন কাস্টমার;
@@ -744,6 +758,10 @@ async function runIntervalCheck() {
   try {
     if (!db) return;
     lastBalanceCheckAt = new Date().toISOString();
+    /* v2.5.4 — চক্রের শুরুতে ফিঙ্গারপ্রিন্ট: ডাটা না বদলালে রি-রেন্ডার
+       নয় (স্ক্রল ঝাঁকুনি থাকে না) — শুধু সিঙ্ক পিল / bridge হেডার
+       জায়গাতেই তাজা হয়। */
+    const beforeFp = C.dbFingerprint(db);
     const res = Report.lowBalanceAlerts(db, C, (db.settings && db.settings.lowBalanceAlerted) || {}, C.todayISO());
     if (lowBalanceAlertsEnabled() && res.newlyLow.length) {
       db.settings.lowBalanceAlerted = res.alerted;
@@ -758,7 +776,10 @@ async function runIntervalCheck() {
        ব্যর্থ হলেও এই চেক থামে না, পরের চক্রে আবার হবে। */
     try { await runBridgeCycle({ manual: false }); } catch (e) { /* চক্র নিজেই অডিট করে */ }
     const ov = $('#overlay');
-    if (!ov || ov.classList.contains('hidden')) render();
+    if (!ov || ov.classList.contains('hidden')) {
+      if (C.dbFingerprint(db) !== beforeFp) render();
+      else { updateSyncPill(); updateBridgeHeader(); }
+    }
   } catch (e) { /* চেক ব্যর্থ হলেও অ্যাপ চলবে; পরের চক্রে আবার হবে */ }
 }
 
@@ -772,7 +793,18 @@ async function handleExternalDbChange() {
   if (ov && !ov.classList.contains('hidden')) { pendingExternalReload = true; toast(t('mcp.externalChangeDeferred')); return; }
   try {
     const r = await Store.load();
-    if (r.db) { db = C.ensure(r.db); Store.ensureSyncMeta(db); render(); toast(t('mcp.externalChange')); }
+    if (r.db) {
+      /* v2.5.4 — লোড করা db আসলেই আলাদা হলেই রি-রেন্ডার; একই ডাটা
+         আবার এলে স্ক্রল/ভিউ নড়ে না। ভিন্ন না হলেও নতুন db-টাই নেওয়া
+         হয় (সিঙ্ক-মেটা / টেমপ্লেটের মতো ভিউ-বহির্ভূত অংশ তাজা থাকে)। */
+      const loaded = C.ensure(r.db);
+      Store.ensureSyncMeta(loaded);
+      if (C.dbFingerprint(loaded) !== C.dbFingerprint(db)) {
+        db = loaded; render(); toast(t('mcp.externalChange'));
+      } else {
+        db = loaded;
+      }
+    }
   } catch (e) { /* উপেক্ষা */ }
 }
 
@@ -1775,9 +1807,19 @@ function viewDashboard(v, top) {
      আছে; ফোনে FAB-ও সেখানে নতুন কাস্টমার দেয়)। */
   top.innerHTML = `<button class="btn" data-act="goTx">+ ${esc(t('tx.new'))}</button>`;
   const s = db.settings, f = C.fundSummary(db), all = C.profitOf(db, db.tx);
-  /* v2.5.3 — settled profit (Profit ledger): total + per-order list. */
+  /* v2.5.4 — Additional Profit (সমন্বিত লাভ): মোট + ফান্ডে বসানো +
+     বকেয়া ক্রেডিট + এখনো হিসাব-শেষ-না-হওয়া Complete অর্ডারের
+     প্রত্যাশিত বাকি। Main Profit (মার্জিন) আলাদাই থাকে — এটা শুধু
+     সমন্বিত অর্ডারের বাকি টাকা। */
   const ps = C.profitSummary(db);
+  const pc = C.profitCreditSummary(db);
   const psTop = ps.entries.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))).slice(0, 6);
+  const expectedAdditional = db.tx.reduce((a, tx) => {
+    if (tx.status !== 'Completed') return a;
+    const k = C.calcTx(tx);
+    if (k.settled || k.status === 'Due') return a;
+    return a + Math.max(0, k.remaining);
+  }, 0);
   const sums = db.customers.map(c => ({ c, s: C.customerSummary(db, c) }));
   const dueUsd = sums.reduce((a, x) => a + (x.s.remaining < -C.EPS ? -x.s.remaining : 0), 0);
   /* v2.1.5: ফান্ডের তিন অবস্থা — লোড করা ডলার বনাম ক্লায়েন্টদের দেওয়া
@@ -1807,9 +1849,11 @@ function viewDashboard(v, top) {
     <div class="card kpi"><small>${esc(t('dash.totalUsed'))}</small><b>${usd(all.used)}</b><div class="sub">${esc(t('dash.totalUsedSub'))} ${usd(all.dollars - all.used)}</div></div>
     <div class="card kpi ${dueUsd > C.EPS ? 'bad' : 'ok'}"><small>${esc(t('dash.totalDue'))}</small><b>${usd(dueUsd)}</b><div class="sub">${esc(dueCountText(dues.length))}</div></div>
     <div class="card kpi ok margin-kpi"><div class="kpi-head"><small class="lbl-full">${esc(t('dash.margin'))}</small><small class="lbl-short">${esc(t('dash.marginShort'))}</small><button class="eye-btn icon-only" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}" aria-label="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈' : '👁️'}</button></div><b class="${marginVisible ? '' : 'masked-val'}">${marginVisible ? bdt(all.margin) : '•••'}</b><div class="sub">${esc(t('dash.marginSub'))} ${marginVisible ? bdt(all.estProfit) : '•••'}</div></div>
-    <div class="card kpi ok"><small>${esc(t('settle.totalProfit'))}</small><b>${usd(ps.total)}</b><div class="sub">${ps.count} ${esc(t('settle.settledOrders'))}</div></div>
   </div>
-  ${ps.count ? `<div class="card" style="margin-bottom:14px"><h3>${esc(t('settle.profitListTitle'))}</h3><div class="list">${psTop.map(p => `<div class="it"><span>${esc(custName(p.customerId))} <small class="muted">${fdate(p.date)}</small></span><b class="pos">${usd(p.amount)}</b></div>`).join('')}</div></div>` : ''}
+  ${(ps.count || expectedAdditional > C.EPS) ? `<div class="card" style="margin-bottom:14px"><div class="kpi-head"><h3 style="margin:0">${esc(t('settle.additionalProfitTitle'))}</h3><button class="eye-btn icon-only" data-act="toggleProfit" title="${esc(t(profitVisible ? 'settle.hideProfit' : 'settle.showProfit'))}" aria-label="${esc(t(profitVisible ? 'settle.hideProfit' : 'settle.showProfit'))}">${profitVisible ? '🙈' : '👁️'}</button></div>
+    <div class="list" style="margin-top:10px"><div class="it"><span>${esc(t('settle.additionalProfit'))}</span><b class="${profitVisible ? '' : 'masked-val'}">${profitVisible ? usd(ps.total) : '•••'}</b></div><div class="it"><span>${esc(t('settle.appliedToFund'))}</span><b class="${profitVisible ? '' : 'masked-val'}">${profitVisible ? usd(pc.applied) : '•••'}</b></div><div class="it"><span>${esc(t('settle.outstandingCredit'))}</span><b class="${profitVisible ? '' : 'masked-val'}">${profitVisible ? usd(pc.outstanding) : '•••'}</b></div>${expectedAdditional > C.EPS ? `<div class="it"><span>${esc(t('settle.expectedAdditional'))}</span><b class="${profitVisible ? '' : 'masked-val'}">${profitVisible ? usd(expectedAdditional) : '•••'}</b></div>` : ''}</div>
+    ${psTop.length ? `<div class="list" style="margin-top:8px">${psTop.map(p => `<div class="it"><span>${esc(custName(p.customerId))} <small class="muted">${fdate(p.date)}</small></span><b class="pos ${profitVisible ? '' : 'masked-val'}">${profitVisible ? usd(p.amount) : '•••'}</b></div>`).join('')}</div>` : ''}
+    <div class="sub" style="margin-top:8px">${ps.count} ${esc(t('settle.settledOrders'))}</div></div>` : ''}
   <div class="card" style="margin-bottom:14px"><h3>${esc(t('dash.morningTitle'))}</h3>
     <p class="muted" style="margin-top:0">${esc(t('dash.morningSub'))} · ${fdate(C.todayISO())}</p>
     ${morn.length ? `<div class="list">${morn.map(it => `<div class="it"><span>${esc(it.c.name)} <small class="muted">${esc(mornReason(it))}</small></span><span>${mornAmt(it)} ${it.c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${it.c.id}" data-kind="${Report.waKindForItem(it)}">WhatsApp</button>` : ''}</span></div>`).join('')}</div>` : '<div class="muted">' + esc(t('dash.noAlerts')) + '</div>'}
@@ -1936,9 +1980,6 @@ function custForm(c) {
 function profile(id) {
   const c = custById(id); if (!c) return; const s = C.customerSummary(db, c);
   profileOpenId = id;
-  /* v2.5.3 — this customer's settled profit (Profit ledger). */
-  const custProfitEntries = C.profitSummary(db).entries.filter(p => p.customerId === id);
-  const custProfitTotal = custProfitEntries.reduce((a, p) => a + (+p.amount || 0), 0);
   const txs = db.tx.filter(tx => tx.customerId === id).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   modal({
     title: c.name + ' ' + t('profile.titleSuffix'), wide: true, noFooter: true,
@@ -1955,9 +1996,9 @@ function profile(id) {
     <div class="row" style="margin-bottom:12px"><button class="btn sm" data-act="viewCustProofs" data-id="${id}" style="display:none">📎 <span data-proof-for-cust="${id}"></span> ${esc(t('profile.proofs'))}</button><button class="btn sm" data-act="editCust" data-id="${id}">✏️ ${esc(t('common.edit'))}</button>${txs.length && !C.calcTx(txs[0]).settled ? `<button class="btn sm" data-act="addUse" data-id="${txs[0].id}">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="setTotalSpend" data-id="${txs[0].id}">${esc(t('tx.setTotalSpend'))}</button>` : ''}</div>
     <div class="grid profile-kpis">
       <div class="card kpi"><small>${esc(t('profile.totalPaid'))}</small><b class="amt">${bdt(s.paid)}</b></div><div class="card kpi"><small>${esc(t('profile.received'))}</small><b class="amt">${usd(s.received)}</b></div>
-      <div class="card kpi"><small>${esc(t('profile.used'))}</small><b class="amt">${usd(s.used)}</b><div class="sub">${usedPctHtml(s.used, s.received, '')}</div></div><div class="card kpi ${s.remaining < -C.EPS ? 'bad' : 'ok'}"><small>${esc(t('profile.remaining'))} (${esc(t('status.' + s.status))})</small><b class="amt">${usd(s.remaining)}</b>${s.dueBdt ? `<div class="sub">${esc(t('profile.dueBdt'))} ${bdt(s.dueBdt)}</div>` : ''}</div>${custProfitEntries.length ? `<div class="card kpi ok"><small>${esc(t('settle.profitLabel'))}</small><b class="amt">${usd(custProfitTotal)}</b><div class="sub">${custProfitEntries.length} ${esc(t('settle.settledOrders'))}</div></div>` : ''}</div>
-    ${txs.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.date'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.rateCol'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>${txs.map(tx => { const k = C.calcTx(tx); return `<tr><td>${fdate(tx.date)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${N(k.rate)}</td><td class="r">${usd(k.dollars)}</td><td class="r">${usd(k.used)}</td><td class="r ${negCls(k.remaining)}">${usd(k.remaining)}</td><td>${settleBadge(tx, k)}${settleNote(tx, k)}</td><td class="act">${canSettle(tx, k) ? `<button class="btn sm pri" data-act="settleTx" data-id="${tx.id}">✓ ${esc(t('settle.settle'))}</button>` : ''}<button class="btn sm" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}">📝</button> <button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">📎</button> <button class="btn sm" data-act="receipt" data-id="${tx.id}" title="${esc(t('profile.receipt'))}">🧾</button></td></tr>`; }).join('')}</tbody></table></div>
-    <div class="phone-list">${txs.map(tx => { const k = C.calcTx(tx); return `<div class="pr-row"><div class="pr-main"><div class="pr-date">${fdate(tx.date)}</div><div class="pr-name">${bdt(k.paid)} → ${usd(k.dollars)}</div>${settleBadge(tx, k)}${settleNote(tx, k)}</div><div class="pr-money"><b class="amt ${negCls(k.remaining)}">${usd(k.remaining)}</b><small class="muted">${esc(t('tx.left'))}</small></div>${canSettle(tx, k) ? `<button class="btn sm pri" data-act="settleTx" data-id="${tx.id}">✓ ${esc(t('settle.settle'))}</button>` : ''}<button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">📎</button><button class="btn sm" data-act="receipt" data-id="${tx.id}" title="${esc(t('profile.receipt'))}">🧾</button></div>`; }).join('')}</div>` : '<div class="empty">' + esc(t('profile.noTx')) + '</div>'}`
+      <div class="card kpi"><small>${esc(t('profile.used'))}</small><b class="amt">${usd(s.used)}</b><div class="sub">${usedPctHtml(s.used, s.received, '')}</div></div><div class="card kpi ${s.remaining < -C.EPS ? 'bad' : 'ok'}"><small>${esc(t('profile.remaining'))} (${esc(t('status.' + s.status))})</small><b class="amt">${usd(s.remaining)}</b>${s.dueBdt ? `<div class="sub">${esc(t('profile.dueBdt'))} ${bdt(s.dueBdt)}</div>` : ''}</div></div>
+    ${txs.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.date'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.rateCol'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>${txs.map(tx => { const k = C.calcTx(tx); return `<tr><td>${fdate(tx.date)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${N(k.rate)}</td><td class="r">${usd(k.dollars)}</td><td class="r">${usd(k.used)}</td><td class="r ${negCls(k.remaining)}">${usd(k.remaining)}</td><td>${settleBadge(tx, k)}${settleNote(tx, k)}</td><td class="act">${canSettle(tx, k) ? `<button class="btn sm pri" data-act="settleTx" data-id="${tx.id}">✓ ${esc(t('settle.settle'))}</button>` : ''}${k.settled ? `<button class="btn sm" data-act="unsettleTx" data-id="${tx.id}">↺ ${esc(t('settle.reopen'))}</button>` : ''}<button class="btn sm" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}">📝</button> <button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">📎</button> <button class="btn sm" data-act="receipt" data-id="${tx.id}" title="${esc(t('profile.receipt'))}">🧾</button></td></tr>`; }).join('')}</tbody></table></div>
+    <div class="phone-list">${txs.map(tx => { const k = C.calcTx(tx); return `<div class="pr-row"><div class="pr-main"><div class="pr-date">${fdate(tx.date)}</div><div class="pr-name">${bdt(k.paid)} → ${usd(k.dollars)}</div>${settleBadge(tx, k)}${settleNote(tx, k)}</div><div class="pr-money"><b class="amt ${negCls(k.remaining)}">${usd(k.remaining)}</b><small class="muted">${esc(t('tx.left'))}</small></div>${canSettle(tx, k) ? `<button class="btn sm pri" data-act="settleTx" data-id="${tx.id}">✓ ${esc(t('settle.settle'))}</button>` : ''}${k.settled ? `<button class="btn sm" data-act="unsettleTx" data-id="${tx.id}">↺ ${esc(t('settle.reopen'))}</button>` : ''}<button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">📎</button><button class="btn sm" data-act="receipt" data-id="${tx.id}" title="${esc(t('profile.receipt'))}">🧾</button></div>`; }).join('')}</div>` : '<div class="empty">' + esc(t('profile.noTx')) + '</div>'}`
   });
 }
 
@@ -1981,10 +2022,12 @@ function usedPct(used, received) {
   return { text: p.toFixed(0) + '%', cls: p < 80 ? 'g' : p < 100 ? 'a' : 'r' };
 }
 const usedPctHtml = (used, received, sep) => { const q = usedPct(used, received); return `<span class="used-pct ${q.cls}">${sep === undefined ? '· ' : sep}${q.text}</span>`; };
-/* v2.5.3 — Order Complete → Profit settlement (UI helpers):
-   - Settled: remaining 0, spend 100%, BLUE "Complete (Settled)" badge + final profit.
-   - Completed but not settled ("হিসাব চলছে"): amber badge + expected profit
-     (current leftover — not final, Meta's spend may still creep).
+/* v2.5.3 — Order Complete → Profit settlement (UI helpers), v2.5.4:
+   - Settled: remaining 0, spend 100%, BLUE "Complete (Settled)" badge.
+   - Completed but not settled ("হিসাব চলছে"): amber badge — the
+     leftover is only an expected profit, Meta's spend may still creep.
+   - Profit AMOUNTS appear nowhere here: settleNote returns '' — they
+     live only in the Dashboard Additional Profit section.
    - canSettle: only a Completed, non-settled, non-Due transaction. */
 function settleBadge(tx, k) {
   if (k.settled) return `<span class="badge b-Settled">${esc(t('status.Settled'))}</span>`;
@@ -1992,9 +2035,10 @@ function settleBadge(tx, k) {
   if (tx.status === 'Completed') return `<span class="badge b-Settling">${esc(t('settle.pendingLabel'))}</span>`;
   return badge(k.status);
 }
+/* v2.5.4 — profit amounts live ONLY in the Dashboard Additional
+   Profit section now: settleNote returns '' everywhere (tx rows/cards,
+   profile lists, Dashboard recent list). The status badges stay. */
 function settleNote(tx, k) {
-  if (k.settled) return `<div class="settle-note">${esc(t('settle.profitLabel'))}: <b>${usd(k.settledProfit)}</b></div>`;
-  if (tx.status === 'Completed' && k.status !== 'Due') return `<div class="settle-note">${esc(t('settle.expectedProfit'))}: <b>${usd(Math.max(0, k.remaining))}</b></div>`;
   return '';
 }
 function canSettle(tx, k) { return tx.status === 'Completed' && !k.settled && k.remaining >= -C.EPS; }
@@ -2015,15 +2059,17 @@ function txTable() {
      নোটের লেখা ও 📝 বাটন দুটোই থাকায় নোট দুইবার দেখাত; এখন নোট
      শুধু 📝 বাটনে এক ট্যাপে (viewNote মডাল) — 📎 প্রুফ বাটনও
      অ্যাকশন কলামেই থাকে। */
-  /* v2.5.3 — settled: spend 100%, BLUE "Complete (Settled)" badge +
-     final profit; Completed-but-not-settled: amber "হিসাব চলছে" badge +
-     expected profit. Settled orders take no more spend (buttons hidden). */
+  /* v2.5.3 — settled: spend 100%, BLUE "Complete (Settled)" badge;
+     Completed-but-not-settled: amber "হিসাব চলছে" badge. v2.5.4:
+     profit amounts are NOT shown here (Dashboard Additional Profit
+     section only); settled orders take no more spend (buttons hidden)
+     and show a Reopen button instead. */
   const pct = k => spentPctOf(k);
   const barCls = k => spentBarClsOf(k);
   const marginCell = k => marginVisible ? `${bdt(k.marginCost)} <small class="muted">(${N(k.marginPct || 0)}%)</small>` : '•••';
   return `<table><thead><tr><th>${esc(t('common.date'))}</th><th class="name-col">${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.marginCol'))}</th><th class="r">${esc(t('tx.rateCol'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th><th class="spent-col">${esc(t('tx.spentCol'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>
   ${rows.map(tx => { const k = C.calcTx(tx); return `<tr><td>${fdate(tx.date)}</td><td class="name-col"><b>${esc(custName(tx.customerId))}</b></td><td>${esc(tx.page)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${marginCell(k)}</td><td class="r">${N(k.rate)}</td><td class="r">${usd(k.dollars)}</td><td class="r">${usd(k.used)} ${txUsedPctHtml(k)}</td><td class="r ${negCls(k.remaining)}">${usd(k.remaining)}</td><td class="spent-col"><div class="pbar-wrap"><div class="pbar ${barCls(k)}"><i style="width:${pct(k).toFixed(0)}%"></i></div><small>${pct(k).toFixed(0)}%</small></div></td><td>${settleBadge(tx, k)}${settleNote(tx, k)}</td>
-  <td class="act">${canSettle(tx, k) ? `<button class="btn sm pri" data-act="settleTx" data-id="${tx.id}">✓ ${esc(t('settle.settle'))}</button>` : ''}${k.settled ? '' : `<button class="btn sm" data-act="addUse" data-id="${tx.id}" title="${esc(t('tx.addSpendTitle'))}">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="setTotalSpend" data-id="${tx.id}" title="${esc(t('tx.setTotalSpendTitle'))}">${esc(t('tx.setTotalSpend'))}</button>`}<button class="btn sm" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}">📝</button><button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" title="${esc(t('proof.view'))}" style="display:none">📎</button><button class="btn sm" data-act="profile" data-id="${tx.customerId}">👤 ${esc(t('common.viewProfile'))}</button><button class="btn sm" data-act="editTx" data-id="${tx.id}">✏️</button><button class="btn sm danger" data-act="delTx" data-id="${tx.id}">🗑</button></td></tr>`; }).join('')}
+  <td class="act">${canSettle(tx, k) ? `<button class="btn sm pri" data-act="settleTx" data-id="${tx.id}">✓ ${esc(t('settle.settle'))}</button>` : ''}${k.settled ? `<button class="btn sm" data-act="unsettleTx" data-id="${tx.id}">↺ ${esc(t('settle.reopen'))}</button>` : ''}${k.settled ? '' : `<button class="btn sm" data-act="addUse" data-id="${tx.id}" title="${esc(t('tx.addSpendTitle'))}">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="setTotalSpend" data-id="${tx.id}" title="${esc(t('tx.setTotalSpendTitle'))}">${esc(t('tx.setTotalSpend'))}</button>`}<button class="btn sm" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}">📝</button><button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" title="${esc(t('proof.view'))}" style="display:none">📎</button><button class="btn sm" data-act="profile" data-id="${tx.customerId}">👤 ${esc(t('common.viewProfile'))}</button><button class="btn sm" data-act="editTx" data-id="${tx.id}">✏️</button><button class="btn sm danger" data-act="delTx" data-id="${tx.id}">🗑</button></td></tr>`; }).join('')}
   <tr style="font-weight:800;background:rgba(79,70,229,.06)"><td colspan="3">${esc(t('tx.totalRow'))} (${rows.length})</td><td class="r">${bdt(tot.p)}</td><td class="r">${marginVisible ? bdt(tot.m) : '•••'}</td><td></td><td class="r">${usd(tot.d)}</td><td class="r">${usd(tot.u)} ${usedPctHtml(tot.u, tot.d)}</td><td class="r">${usd(tot.d - tot.u - tot.sp)}</td><td class="spent-col"></td><td colspan="2"></td></tr></tbody></table>`;
 }
 /* ফোনের লেনদেন কার্ড (প্ল্যান §2.3): নাম + তারিখ, টাকার লাইন
@@ -2052,6 +2098,7 @@ function txCards() {
     ${settleNote(tx, k)}
     ${k.settled ? '' : `<div class="pc-actions"><button class="btn" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button><button class="btn" data-act="setTotalSpend" data-id="${tx.id}">${esc(t('tx.setTotalSpend'))}</button><button class="btn sm icon-only" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}" aria-label="${esc(t('tx.viewNote'))}">📝</button></div>`}
     ${canSettle(tx, k) ? `<div class="pc-actions"><button class="btn pri" data-act="settleTx" data-id="${tx.id}">✓ ${esc(t('settle.settle'))}</button></div>` : ''}
+    ${k.settled ? `<div class="pc-actions"><button class="btn" data-act="unsettleTx" data-id="${tx.id}">↺ ${esc(t('settle.reopen'))}</button></div>` : ''}
     <div class="pc-actions"><button class="btn" data-act="profile" data-id="${tx.customerId}">👤 ${esc(t('common.viewProfile'))}</button><button class="btn sm icon-only" data-act="editTx" data-id="${tx.id}" title="${esc(t('common.edit'))}" aria-label="${esc(t('common.edit'))}">✏️</button><button class="btn sm danger icon-only" data-act="delTx" data-id="${tx.id}" title="${esc(t('common.delete'))}" aria-label="${esc(t('common.delete'))}">🗑</button><button class="btn" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">📎</button></div>
   </article>`;
   }).join('');
@@ -2070,7 +2117,7 @@ function viewTx(v, top) {
   <div class="tx-total-strip" id="txStrip">${txStripHtml(txRows())}</div>
   <div class="toolbar"><button class="icon-btn search-toggle" data-act="toggleTxSearch" aria-label="${esc(searchOpenTx ? t('common.close') : t('tx.searchPh'))}">${searchOpenTx ? '✕' : '🔍'}</button><input class="search${searchOpenTx ? '' : ' search-collapsed'}" id="tq" placeholder="${esc(t('tx.searchPh'))}" value="${esc(f.q)}"><button class="btn sm filter-toggle" id="filterToggle" data-act="toggleFilters">${esc(t('tx.filterToggle'))}</button></div>
   <div class="toolbar tx-filters ${filtersCollapsed ? 'collapsed' : ''}" id="txFilters"><select id="tc"><option value="">${esc(t('tx.allCust'))}</option>${db.customers.map(c => `<option value="${c.id}" ${f.cust === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
-  <select id="ts"><option value="">${esc(t('tx.allStatus'))}</option>${['Active', 'Completed', 'Pending', 'Due'].map(s => `<option value="${s}" ${f.status === s ? 'selected' : ''}>${esc(t('status.' + s))}</option>`).join('')}</select>
+  <select id="ts"><option value="">${esc(t('tx.allStatus'))}</option>${['Active', 'Completed', 'Pending', 'Due', 'Settled'].map(s => `<option value="${s}" ${f.status === s ? 'selected' : ''}>${esc(t('status.' + s))}</option>`).join('')}</select>
   <label class="muted">${esc(t('common.from'))} <input type="date" id="tf" value="${f.from}"></label><label class="muted">${esc(t('common.to'))} <input type="date" id="tt" value="${f.to}"></label>
   <button class="eye-btn icon-only" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}" aria-label="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈' : '👁️'}</button></div>
   <div class="tablewrap" id="tbl">${txTable()}</div>
@@ -2086,6 +2133,14 @@ function txForm(tx) {
   if (!db.customers.length) { toast(t('tx.needCustomer'), true); return; }
   const s = db.settings;
   const v = tx || { date: C.todayISO(), customerId: db.customers[0].id, page: db.customers[0].page, paid: '', rate: s.baseRate, marginPct: s.marginPct, used: 0, status: 'Running', note: '' };
+  /* v2.5.4 — settled লেনদেনের সংখ্যা চূড়ান্ত স্ন্যাপশট: স্ট্যাটাস
+     ড্রপডাউন + টাকার ফিল্ডগুলো (paid/rate/margin/used) নিষ্ক্রিয় —
+     বদলাতে চাইলে আগে Reopen চাপতে হবে। 'Settled' ড্রপডাউনে একটা
+     PSEUDO-অপশন: tx.status-এ কখনো 'Settled' বসে না — সেভে Settle
+     ফ্লো চলে (নিচে onSave দেখুন)। */
+  const isSettled = tx ? !!C.calcTx(tx).settled : false;
+  const statusVal = isSettled ? 'Settled' : v.status;
+  const dis = isSettled ? 'disabled' : '';
   /* নতুন লেনদেনের আইডি ফর্ম খোলার সময়ই ঠিক হয় — যাতে সংরক্ষণের
      আগেও প্রুফ attach করা যায় (প্রুফ tx id দিয়ে বাঁধা থাকে)। */
   const formTxId = tx ? tx.id : C.uid();
@@ -2095,12 +2150,13 @@ function txForm(tx) {
     body: `<div class="form"><label>${esc(t('tx.dateLabel'))}<input type="date" name="date" value="${v.date}"></label>
       <label>${esc(t('tx.custLabel'))}<select name="customerId">${db.customers.map(c => `<option value="${c.id}" ${c.id === v.customerId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
       <label>${esc(t('tx.pageLabel'))}<input name="page" value="${esc(v.page)}"></label>
-      <label>${esc(t('tx.paidLabel'))}<input type="number" step="any" name="paid" value="${v.paid}"></label>
-      <label>${esc(t('tx.rateLabel'))}<input type="number" step="any" name="rate" value="${v.rate}"></label>
-      <label>${esc(t('tx.marginLabel'))}<input type="number" step="any" name="marginPct" value="${v.marginPct}"></label>
-      <label>${esc(t('tx.usedLabel'))}<input type="number" step="any" name="used" value="${v.used}"></label>
-      <label>${esc(t('tx.statusLabel'))}<select name="status">${['Running', 'Completed', 'Pending', 'Due'].map(x => `<option value="${x}" ${x === v.status ? 'selected' : ''}>${esc(t('status.' + x))}</option>`).join('')}</select></label>
+      <label>${esc(t('tx.paidLabel'))}<input type="number" step="any" name="paid" value="${v.paid}" ${dis}></label>
+      <label>${esc(t('tx.rateLabel'))}<input type="number" step="any" name="rate" value="${v.rate}" ${dis}></label>
+      <label>${esc(t('tx.marginLabel'))}<input type="number" step="any" name="marginPct" value="${v.marginPct}" ${dis}></label>
+      <label>${esc(t('tx.usedLabel'))}<input type="number" step="any" name="used" value="${v.used}" ${dis}></label>
+      <label>${esc(t('tx.statusLabel'))}<select name="status" ${dis}>${['Running', 'Completed', 'Pending', 'Due', 'Settled'].map(x => `<option value="${x}" ${x === statusVal ? 'selected' : ''}>${esc(t('status.' + x))}</option>`).join('')}</select></label>
       <label class="full">${esc(t('tx.noteLabel'))}<input name="note" value="${esc(v.note)}"></label>
+      ${isSettled ? `<div class="full"><div class="alert ok" style="margin-bottom:8px">${esc(t('settle.settledNote'))}</div><button type="button" class="btn sm" data-act="unsettleTx" data-id="${tx.id}">↺ ${esc(t('settle.reopen'))}</button></div>` : ''}
       <div class="full"><div class="row"><button type="button" class="btn sm" data-act="attachProof" data-id="${formTxId}">${esc(t('proof.attach'))}</button><span class="muted" id="proofCountLbl"></span></div><input type="file" id="proofInput" accept="image/*" capture="environment" style="display:none"><div class="hint">${esc(t('proof.localOnly'))}</div></div>
       <div class="full preview" id="pv"></div></div>`,
     onOpen: ov => {
@@ -2129,6 +2185,38 @@ function txForm(tx) {
       if (!d.date) { toast(t('tx.invalidDate'), true); return false; }
       const rec = { date: d.date, customerId: d.customerId, page: d.page.trim(), paid: +d.paid, rate: +d.rate, marginPct: +d.marginPct || 0, used: +d.used || 0, status: d.status, note: d.note.trim() };
       if (tx) {
+        /* v2.5.4 — settled লেনদেনের সেভ: modal() নিষ্ক্রিয় ফিল্ডের
+           মানও সংগ্রহ করে, তাই ফর্মের মান দেখে নয় — এখানেই স্ট্যাটাস
+           + টাকার ফিল্ডগুলো আগের মানে ফিরিয়ে দেওয়া হয় (defense in
+           depth)। শুধু তারিখ/Page/নোট/কাস্টমার বদলাতে পারে; বদল
+           না থাকলে অডিটও নয়। */
+        if (C.calcTx(tx).settled) {
+          const oldDate = tx.date, oldPage = tx.page, oldNote = tx.note, oldCust = tx.customerId;
+          rec.status = tx.status; rec.paid = +tx.paid || 0; rec.rate = +tx.rate || 0;
+          rec.marginPct = +tx.marginPct || 0; rec.used = +tx.used || 0;
+          Object.assign(tx, rec); await commit(t('tx.updated'), [{ type: 'tx', id: tx.id }]);
+          if (oldDate !== rec.date || oldPage !== rec.page || oldNote !== rec.note || oldCust !== rec.customerId) {
+            audit('tx.edit', custName(tx.customerId) + ' — ' + fdate(tx.date));
+          }
+          return;
+        }
+        /* v2.5.4 — 'Settled' PSEUDO-অপশন: Settle বোতামের মতোই একই
+           ফ্লো, একই লাভের নিশ্চিতকরণ। বাতিল করলে কিছুই সংরক্ষণ হয়
+           না, আগের স্ট্যাটাসই থাকে। নতুন লেনদেনে 'Settled' চলে না। */
+        if (d.status === 'Settled') {
+          if (tx.status !== 'Completed') { toast(t('settle.notCompleted'), true); return false; }
+          const preview = { ...tx, ...rec, status: 'Completed' };
+          const kk = C.calcTx(preview);
+          if (kk.remaining < -C.EPS) { toast(t('settle.dueCannot'), true); return false; }
+          const profit = usd(Math.max(0, kk.remaining));
+          if (!(await confirmBox(t('settle.confirm').replace('{profit}', profit)))) return false;
+          Object.assign(tx, { ...rec, status: 'Completed' });
+          const out = BridgeCmd.settleTransaction(db, tx, bridgeDeps());
+          if (!out.changed) { toast(t('settle.alreadySettled')); return false; }
+          await commit(t('settle.done').replace('{profit}', profit), out.outbox);
+          audit('tx.settle', custName(tx.customerId) + ' — ' + fdate(tx.date) + ' · profit ' + profit);
+          return;
+        }
         const oldUsed = +tx.used || 0, oldPaid = +tx.paid || 0, oldStatus = tx.status;
         Object.assign(tx, rec); await commit(t('tx.updated'), [{ type: 'tx', id: tx.id }]);
         const nm = custName(tx.customerId);
@@ -2136,7 +2224,10 @@ function txForm(tx) {
           : oldPaid !== rec.paid ? nm + ': Paid ৳' + N(oldPaid) + ' → ৳' + N(rec.paid)
           : oldStatus !== rec.status ? nm + ': ' + oldStatus + ' → ' + rec.status : nm);
       }
-      else { const nt = { id: formTxId, createdAt: new Date().toISOString(), ...rec }; db.tx.push(nt); await commit(t('tx.added'), [{ type: 'tx', id: nt.id }]); audit('tx.add', custName(nt.customerId) + ': ৳' + N(nt.paid) + ' → $' + C.calcTx(nt).dollars.toFixed(2)); }
+      else {
+        if (d.status === 'Settled') { toast(t('settle.notCompleted'), true); return false; }
+        const nt = { id: formTxId, createdAt: new Date().toISOString(), ...rec }; db.tx.push(nt); await commit(t('tx.added'), [{ type: 'tx', id: nt.id }]); audit('tx.add', custName(nt.customerId) + ': ৳' + N(nt.paid) + ' → $' + C.calcTx(nt).dollars.toFixed(2));
+      }
     }
   });
 }
@@ -2249,19 +2340,55 @@ function viewFund(v, top) {
    রেটের উৎস); শুধু লগ দেখার/আলাদা কেনা যোগ করার পর্দাটাই নেই। */
 function fundForm(r) {
   const v = r || { date: C.todayISO(), source: 'Bkash', rate: '', usd: '', note: '' };
+  /* v2.5.4 — Additional Profit ক্রেডিট (শুধু নতুন লোডে): সমন্বিত
+     লাভের ডলার আগেই ফান্ডে আছে, তাই পরের লোডে ততটুকু কম যোগ করা
+     যায়। bought = আসলে কত কেনা হয়েছে, suggested = bought − ক্রেডিট।
+     ফান্ডে যোগ হয় কমানো অঙ্কটাই; বসানো লাভ fund এন্ট্রির
+     profitApplied-এ থাকে (পুরো সারি সিঙ্ক হয়)। ক্রেডিট $0 হলে ফর্ম
+     আগের মতোই — কোনো বাড়তি ফিল্ড নয়। */
+  const credit = !r ? C.profitCreditSummary(db).outstanding : 0;
   modal({
     title: r ? t('fund.edit') : t('fund.new'),
     extraFooter: r ? `<button class="btn sm danger icon-only" data-act="delFundForm" data-id="${r.id}" title="${esc(t('fund.deleteFund'))}" aria-label="${esc(t('fund.deleteFund'))}">🗑</button>` : '',
     body: `<div class="form"><label>${esc(t('common.date'))}<input type="date" name="date" value="${v.date}"></label>
     <label>${esc(t('fund.source'))}<input name="source" list="srcs" value="${esc(v.source)}"><datalist id="srcs"><option>Bkash<option>Nagad<option>Bank<option>Cash<option>Card<option>Binance</datalist></label>
     <label>${esc(t('tx.rateLabel'))}<input type="number" step="any" name="rate" value="${v.rate}"></label>
+    ${credit > 0 ? `<label>${esc(t('fund.boughtLabel'))}<input type="number" step="any" name="boughtUsd" value="" inputmode="decimal"></label>` : ''}
     <label>${esc(t('fund.totalLoaded'))} ($)<input type="number" step="any" name="usd" value="${v.usd}"></label>
+    ${credit > 0 ? `<div class="full"><div class="hint" id="fundCreditHint">${esc(t('fund.creditAvailable').replace('{credit}', usd(credit)))}</div></div>` : ''}
     <label class="full">${esc(t('common.note'))}<input name="note" value="${esc(v.note)}"></label>
     <label class="full" style="flex-direction:row;align-items:flex-start;gap:8px"><input type="checkbox" name="addPurchase" checked style="width:20px;height:20px;min-height:0;padding:0;flex-shrink:0;margin-top:2px">${esc(t('fund.addToPurchaseLog'))}</label>
     <div class="full preview" style="grid-template-columns:1fr"><div><small>${esc(t('fund.costLabel'))}</small><b id="ft">৳0</b></div></div></div>`,
-    onOpen: ov => { const u = () => { ov.querySelector('#ft').textContent = bdt((+ov.querySelector('[name=rate]').value || 0) * (+ov.querySelector('[name=usd]').value || 0)); }; ov.oninput = u; u(); },
+    onOpen: ov => {
+      const u = () => { ov.querySelector('#ft').textContent = bdt((+ov.querySelector('[name=rate]').value || 0) * (+ov.querySelector('[name=usd]').value || 0)); };
+      ov.oninput = u; u();
+      if (credit > 0) {
+        const boughtEl = ov.querySelector('[name=boughtUsd]');
+        const usdEl = ov.querySelector('[name=usd]');
+        const hintEl = ov.querySelector('#fundCreditHint');
+        let usdTouched = false;
+        usdEl.addEventListener('input', () => { usdTouched = true; });
+        const refresh = () => {
+          const sg = C.profitLoadSuggestion(db, boughtEl.value);
+          if (!usdTouched && sg.bought > 0) { usdEl.value = sg.suggestedAdd > 0 ? sg.suggestedAdd.toFixed(2) : '0'; u(); }
+          if (!hintEl) return;
+          if (sg.bought <= 0) hintEl.textContent = t('fund.creditAvailable').replace('{credit}', usd(credit));
+          else if (sg.suggestedAdd > 0) hintEl.textContent = t('fund.creditHint').replace('{bought}', usd(sg.bought)).replace('{credit}', usd(sg.credit)).replace('{suggested}', usd(sg.suggestedAdd));
+          else hintEl.textContent = t('fund.creditCoversAll').replace('{remaining}', usd(Math.max(0, credit - sg.bought)));
+        };
+        boughtEl.addEventListener('input', refresh);
+      }
+    },
     onSave: async d => {
-      if (!(+d.rate > 0) || !(+d.usd > 0)) { toast(t('fund.invalid'), true); return false; }
+      const creditFlow = !r && credit > 0;
+      const bought = creditFlow ? (+d.boughtUsd || 0) : 0;
+      const added = +d.usd || 0;
+      const applied = creditFlow ? C.profitAppliedAmount(db, bought, added) : 0;
+      /* $0 add চলে শুধু যখন ক্রেডিট আসলেই সেটা ঢাকে (নতুন লোড), বা
+         এডিট করা এন্ট্রিতে আগেই লাভ বসানো আছে — নইলে আগের নিয়ম
+         (usd > 0)। */
+      const zeroOk = applied > 0 || (r && (+r.profitApplied || 0) > 0 && added === 0);
+      if (!(+d.rate > 0) || !isFinite(added) || added < 0 || (added === 0 && !zeroOk)) { toast(t('fund.invalid'), true); return false; }
       const rec = { date: d.date || C.todayISO(), source: d.source.trim(), rate: +d.rate, usd: +d.usd, note: d.note.trim() };
       /* v2.3.2 (F-02): চেকবক্স চেক থাকলে একই তারিখ/$/রেট/মোট ৳ দিয়ে
          ডলার কেনার লগেও এন্ট্রি বানানো হয় — ফান্ডের অঙ্ক বদলায় না,
@@ -2286,11 +2413,20 @@ function fundForm(r) {
       };
       if (r) {
         const oldUsd = +r.usd || 0, oldRate = +r.rate || 0;
-        Object.assign(r, rec); const pid = upsertPurchase(r);
+        Object.assign(r, rec); const pid = rec.usd > 0 ? upsertPurchase(r) : null;
         await commit(t('fund.saved'), pid ? [{ type: 'fund', id: r.id }, { type: 'dollarPurchases', id: pid }] : [{ type: 'fund', id: r.id }]);
         audit('fund.edit', (oldUsd !== rec.usd || oldRate !== rec.rate) ? (rec.source || '—') + ': $' + oldUsd + ' @ ' + oldRate + ' → $' + rec.usd + ' @ ' + rec.rate : (rec.source || '—'));
       }
-      else { const nf = { id: C.uid(), ...rec }; const pid = upsertPurchase(nf); db.fund.push(nf); await commit(t('fund.saved'), pid ? [{ type: 'fund', id: nf.id }, { type: 'dollarPurchases', id: pid }] : [{ type: 'fund', id: nf.id }]); audit('fund.add', (rec.source || '—') + ': $' + rec.usd + ' @ ' + rec.rate); }
+      else {
+        const nf = { id: C.uid(), ...rec };
+        /* v2.5.4 — বসানো লাভ ফান্ড এন্ট্রিতেই থাকে (পুরো সারি সিঙ্ক
+           হয়) — দ্বিতীয়বার একই ক্রেডিট বাদ যায় না। $0 লোডে কেনার
+           লগে কিছু যায় না (ফান্ডে কোনো ডলার ঢোকেনি)। */
+        if (applied > 0) nf.profitApplied = applied;
+        const pid = rec.usd > 0 ? upsertPurchase(nf) : null;
+        db.fund.push(nf); await commit(t('fund.saved'), pid ? [{ type: 'fund', id: nf.id }, { type: 'dollarPurchases', id: pid }] : [{ type: 'fund', id: nf.id }]); audit('fund.add', (rec.source || '—') + ': $' + rec.usd + ' @ ' + rec.rate);
+        if (applied > 0) audit('fund.load', (rec.source || '—') + ': bought $' + bought + ', added $' + added + ', profit applied $' + applied);
+      }
     }
   });
 }
@@ -2375,11 +2511,11 @@ async function viewSettings(v, top) {
      ইমপোর্ট → WhatsApp টেমপ্লেট → Diagnostics (ভাঁজ করা) → Delete
      (একদম নিচে)। কিছুই মোছা হয়নি — শুধু সাজানো হয়েছে। */
   v.innerHTML = `<div class="set-stack">
-  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.3')}</span></div>
+  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.4')}</span></div>
     <div class="about-logo"><img src="assets/logo-full.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))}</p>
     <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
-    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.3')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>
+    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.4')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>
     ${updaterState.downloading ? `<div class="row" style="margin-top:8px;align-items:center;gap:8px"><progress id="updProgress" max="100" value="0" style="flex:1;height:14px"></progress><span id="updProgressTxt" class="muted">${esc(t('upd.downloading'))}</span></div>` : ''}
     <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
     ${updaterState.downloadedPath && String(updaterState.downloadedPath).startsWith('browser:') ? `<p class="hint">${esc(t('upd.browserDownloading'))}</p>` : (updaterState.downloadedPath ? `<p class="hint">${esc(t('upd.manualFile'))}: ${esc(updaterState.downloadedPath)}<br>${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : (updaterState.status === 'available' ? `<p class="hint">${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : ''))}
@@ -2773,6 +2909,7 @@ const actions = {
      fund → ডলার লোডের ফর্ম)। রিপোর্ট/সেটিংসে FAB লুকানো থাকে। */
   fab: () => { const act = FAB_ACTIONS[view]; if (act && actions[act]) actions[act](); },
   toggleMargin: () => { marginVisible = !marginVisible; render(); },
+  toggleProfit: () => { profitVisible = !profitVisible; render(); },
   newCust: () => custForm(null),
   editCust: d => custForm(custById(d.id)),
   profile: d => profile(d.id),
@@ -2913,6 +3050,27 @@ const actions = {
     if (!out.changed) return toast(t('settle.alreadySettled'));
     await commit(t('settle.done').replace('{profit}', profit), out.outbox);
     audit('tx.settle', custName(tx.customerId) + ' — ' + fdate(tx.date) + ' · profit ' + profit);
+  },
+  /* v2.5.4 — Reopen: undo a settlement (Settle-এর উল্টো, একই pure
+     লজিক — BridgeCmd.unsettleTransaction, bridge-এর
+     unsettle_transaction কমান্ডের মতোই)। লাভ Profit লেজার থেকে
+     সরে, বাকি টাকা আবার ফিরে আসে, স্ট্যাটাস 'Completed'-এ ফেরে
+     (অন্য কোনো স্ট্যাটাসে নয়, নিজে থেকে নয়)। ফান্ড ছোঁয়া হয় না।
+     মোছা Profit এন্ট্রি tombstone হয়ে অন্য ডিভাইসেও মোছে। সফল
+     হলে খোলা মোডাল বন্ধ হয় — নইলে প্রোফাইল/এডিট ফর্মে পুরনো
+     (settled) তথ্যই দেখাত। */
+  unsettleTx: async d => {
+    const tx = db.tx.find(x => x.id === d.id); if (!tx) return;
+    if (!tx.settled) return toast(t('settle.notSettled'));
+    const profit = usd(Math.max(0, +tx.settledProfit || 0));
+    if (!(await confirmBox(t('settle.reopenConfirm').replace('{profit}', profit)))) return;
+    const out = BridgeCmd.unsettleTransaction(db, tx, bridgeDeps());
+    if (!out.changed) return toast(t('settle.notSettled'));
+    for (const tb of (out.tombstones || [])) Sync.markDeleted(db, tb.type, tb.id);
+    await commit(t('settle.reopenDone').replace('{profit}', profit), out.outbox);
+    audit('tx.unsettle', custName(tx.customerId) + ' — ' + fdate(tx.date) + ' · profit ' + profit);
+    const ov = $('#overlay');
+    if (ov && !ov.classList.contains('hidden')) closeModal();
   },
   newFund: () => fundForm(null), editFund: d => fundForm(db.fund.find(f => f.id === d.id)),
   delFund: async d => { const f = db.fund.find(x => x.id === d.id); if (await confirmBox(esc(t('fund.delConfirm')))) { db.fund = db.fund.filter(f => f.id !== d.id); Sync.markDeleted(db, 'fund', d.id); commit(t('fund.deleted')); if (f) audit('fund.delete', (f.source || '—') + ': $' + f.usd + ' @ ' + f.rate); } },

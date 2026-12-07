@@ -14,16 +14,21 @@
       / ambiguous match errors; get_data counts include profit; sync
       collections include 'profit'.
    5. UI: Settle button (Transactions table + phone cards + profile),
-      interim "Complete — হিসাব চলছে" amber badge with expected profit,
-      BLUE "Complete (Settled)" badge + final profit, spend 100% when
-      settled; Add Spend / Set Total Spend hidden once settled; Profit
-      card + per-order list on the Dashboard; profit KPI in the profile;
-      "View Profile" button on tx rows/cards + Dashboard recent list,
-      opening the right customer's profile.
+      interim "Complete — হিসাব চলছে" amber badge, BLUE
+      "Complete (Settled)" badge, spend 100% when settled; Add Spend /
+      Set Total Spend hidden once settled; "View Profile" button on tx
+      rows/cards + Dashboard recent list, opening the right customer's
+      profile.
+      v2.5.4 REPLACED parts of item 5 (see review-fixes-254.test.js
+      for the new behaviour): profit amounts no longer render on tx
+      rows/cards or in the profile (settleNote returns ''), the
+      Dashboard Total Profit KPI + per-order list became ONE
+      "Additional Profit" section, and the profile profit KPI card is
+      gone. This file's assertions below were updated to match.
    6. i18n: every new string exists in EN + BN.
    7. Alignment: card action rows share one height/centering; toast
       sits above the FAB; no overflow at 360/320 (guards + min-width:0).
-   8. Version 2.5.3 / versionCode 26 everywhere; no Portable. */
+   8. Version 2.5.4 / versionCode 27 everywhere; no Portable. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -248,17 +253,19 @@ check('spend percentage is 100% when settled (spentPctOf), normal otherwise', ()
   assert.strictEqual(fn({ settled: false, dollars: 0, used: 0 }), 0, 'no dollars -> 0%');
 });
 
-check('settleBadge: BLUE Settled badge, amber Settling badge with expected profit, else normal badge', () => {
+check('settleBadge: BLUE Settled badge, amber Settling badge, else normal badge; settleNote shows no profit amount (v2.5.4)', () => {
   const helper = fnBody(appSrc, 'function settleBadge(tx, k)');
   assert.ok(helper.includes("b-Settled"), 'Settled uses the b-Settled badge class');
   assert.ok(helper.includes("b-Settling"), 'Completed-but-unsettled uses the b-Settling badge class');
   assert.ok(helper.includes("t('settle.pendingLabel')"), 'Settling badge shows the interim label');
   assert.ok(helper.includes("t('status.Settled')"), 'Settled badge shows the Settled label');
   assert.ok(helper.includes("badge(k.status)"), 'other statuses fall back to the normal badge');
-  const note = fnBody(appSrc, 'function settleNote(tx, k)');
-  assert.ok(note.includes("t('settle.profitLabel')"), 'settled note shows the final profit');
-  assert.ok(note.includes("t('settle.expectedProfit')"), 'unsettled note shows the expected profit');
-  assert.ok(note.includes('settle-note'), 'note uses the settle-note class');
+  /* v2.5.4 — profit amounts live ONLY in the Dashboard Additional
+     Profit section: settleNote returns '' for every transaction. */
+  const settleNote = eval(fnBody(appSrc, 'function settleNote(tx, k)') + '; settleNote');
+  assert.strictEqual(settleNote({ status: 'Completed' }, { settled: true, settledProfit: 8.21, remaining: 0, status: 'Settled' }), '', 'settled tx shows no profit amount on the row');
+  assert.strictEqual(settleNote({ status: 'Completed' }, { settled: false, remaining: 8.21, status: 'Completed' }), '', 'unsettled Complete tx shows no expected profit on the row');
+  assert.strictEqual(settleNote({ status: 'Running' }, { settled: false, remaining: 46.41, status: 'Active' }), '', 'Running tx shows nothing');
   const can = fnBody(appSrc, 'function canSettle(tx, k)');
   assert.ok(can.includes("tx.status === 'Completed'"), 'Settle only for Completed');
   assert.ok(can.includes('!k.settled'), 'Settle only when not already settled');
@@ -282,7 +289,9 @@ check('Settle button exists in Transactions table + phone cards + customer profi
   assert.ok(prof.includes('data-act="settleTx"'), 'customer profile has a Settle button');
   assert.ok(prof.includes('settleBadge(tx, k)'), 'profile tx list shows the settle badge');
   assert.ok(prof.includes("!C.calcTx(txs[0]).settled"), 'profile hides Add Spend / Set Total Spend when the latest order is settled');
-  assert.ok(prof.includes("t('settle.profitLabel')"), 'profile shows a profit KPI for settled orders');
+  assert.ok(!prof.includes("t('settle.profitLabel')"), 'v2.5.4: profile no longer shows a profit KPI card');
+  assert.ok(!prof.includes('custProfitTotal') && !prof.includes('custProfitEntries'), 'v2.5.4: profile profit vars are gone');
+  assert.ok(prof.includes('data-act="unsettleTx"'), 'profile has a Reopen button for settled orders');
   assert.ok(appSrc.includes('settleTx: async'), 'settleTx action exists');
   const act = fnBody(appSrc, 'settleTx: async');
   assert.ok(act.includes("t('settle.confirm')"), 'settle asks for confirmation first');
@@ -290,12 +299,20 @@ check('Settle button exists in Transactions table + phone cards + customer profi
   assert.ok(act.includes("audit('tx.settle'"), 'settle is audited');
 });
 
-check('Dashboard shows total profit + per-order profit list', () => {
+check('Dashboard shows ONE Additional Profit section (v2.5.4), no Total Profit KPI/list', () => {
   const dash = fnBody(appSrc, 'function viewDashboard(v, top)');
-  assert.ok(dash.includes("t('settle.totalProfit')"), 'Dashboard has a Total Profit KPI card');
-  assert.ok(dash.includes("t('settle.settledOrders')"), 'Dashboard profit card counts settled orders');
-  assert.ok(dash.includes("t('settle.profitListTitle')"), 'Dashboard has a per-order profit list');
+  assert.ok(!dash.includes("t('settle.totalProfit')"), 'v2.5.4: Total Profit KPI card is gone');
+  assert.ok(!dash.includes("t('settle.profitListTitle')"), 'v2.5.4: standalone profit list is gone');
+  assert.ok(dash.includes("t('settle.additionalProfitTitle')"), 'Dashboard has the Additional Profit section');
+  assert.ok(dash.includes("t('settle.additionalProfit')"), 'section shows the total additional profit');
+  assert.ok(dash.includes("t('settle.appliedToFund')"), 'section shows profit already applied to the fund');
+  assert.ok(dash.includes("t('settle.outstandingCredit')"), 'section shows the outstanding credit');
+  assert.ok(dash.includes("t('settle.expectedAdditional')"), 'section shows the expected (not yet settled) line');
+  assert.ok(dash.includes("t('settle.settledOrders')"), 'section counts settled orders');
   assert.ok(dash.includes('C.profitSummary(db)'), 'Dashboard reads the Profit ledger');
+  assert.ok(dash.includes('C.profitCreditSummary(db)'), 'Dashboard reads the profit credit');
+  assert.ok(dash.includes('data-act="toggleProfit"'), 'section has its own eye toggle');
+  assert.ok(dash.includes('profitVisible'), 'section amounts are masked by default');
 });
 
 check('"View Profile" button on tx rows/cards + Dashboard recent list, opening the right customer', () => {
@@ -339,7 +356,7 @@ check('i18n: every new string exists in EN + BN and is non-empty', () => {
   assert.strictEqual(en['settle.pendingLabel'], 'Complete — Calculating');
   assert.strictEqual(bn['settle.pendingLabel'], 'সম্পন্ন — হিসাব চলছে');
   assert.strictEqual(en['status.Settled'], 'Complete (Settled)');
-  assert.strictEqual(bn['status.Settled'], 'সম্পন্ন (সমন্বিত)');
+  assert.strictEqual(bn['status.Settled'], 'সম্পন্ন (হিসাব শেষ)'); /* v2.5.4 — BN wording fixed */
   // The {profit} placeholder must survive in both languages.
   assert.ok(en['settle.confirm'].includes('{profit}') && bn['settle.confirm'].includes('{profit}'), 'confirm keeps the {profit} placeholder');
 });
@@ -360,16 +377,16 @@ check('CSS: BLUE Settled badge, amber Settling badge, settle-note, aligned card 
   assert.ok(cssSrc.includes('min-width:0'), 'flex children can shrink (no overflow from long names)');
 });
 
-/* ---------- 8. Version 2.5.3 / versionCode 26 everywhere; no Portable ---------- */
-check('version 2.5.3 / versionCode 26 stamped everywhere; no Portable', () => {
-  assert.strictEqual(pkg.version, '2.5.3', 'package.json version');
-  assert.strictEqual(DU.APP_VERSION, '2.5.3', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 26, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 26\b/.test(gradle), 'build.gradle versionCode 26');
-  assert.ok(/versionName "2\.5\.3"/.test(gradle), 'build.gradle versionName 2.5.3');
-  assert.ok(mainActivity.includes('?v=2.5.3'), 'MainActivity error.html ?v=2.5.3');
-  assert.ok(htmlSrc.includes('Version 2.5.3'), 'index.html verTxt 2.5.3');
-  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.3'"), 'app.js fallback version 2.5.3');
+/* ---------- 8. Version 2.5.4 / versionCode 27 everywhere; no Portable ---------- */
+check('version 2.5.4 / versionCode 27 stamped everywhere; no Portable', () => {
+  assert.strictEqual(pkg.version, '2.5.4', 'package.json version');
+  assert.strictEqual(DU.APP_VERSION, '2.5.4', 'drive-updater APP_VERSION');
+  assert.strictEqual(DU.APP_VERSION_CODE, 27, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 27\b/.test(gradle), 'build.gradle versionCode 27');
+  assert.ok(/versionName "2\.5\.4"/.test(gradle), 'build.gradle versionName 2.5.4');
+  assert.ok(mainActivity.includes('?v=2.5.4'), 'MainActivity error.html ?v=2.5.4');
+  assert.ok(htmlSrc.includes('Version 2.5.4'), 'index.html verTxt 2.5.4');
+  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.4'"), 'app.js fallback version 2.5.4');
   assert.ok(!/2\.5\.2/.test(appSrc.replace(/v2\.5\.2/g, '')), 'no bare 2.5.2 version stamp left in app.js (comments aside)');
   assert.ok(!/portable/i.test(pkg.scripts && JSON.stringify(pkg.scripts) || ''), 'no Portable in package scripts');
 });

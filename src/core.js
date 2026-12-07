@@ -170,6 +170,57 @@
     return { total, count: entries.length, entries };
   }
 
+  const r2 = n => Math.round((+n || 0) * 100) / 100;
+
+  /* v2.5.4 — Additional Profit ক্রেডিট (ফান্ড লোডের বিপরীতে):
+     সমন্বিত লাভের ডলার আগেই ফান্ডে কেনা হয়ে আছে (বণ্টন করা, Meta-তে
+     খরচ হয়নি) — তাই পরের ফান্ড লোডে সেই ডলার আবার কেনা হয় না।
+     outstanding = মোট সমন্বিত লাভ − ফান্ড এন্ট্রিতে ইতিমধ্যে বসানো
+     (profitApplied) লাভ। ফান্ড এন্ট্রির profitApplied পুরো সারি
+     হিসেবে সিঙ্ক হয়, তাই সিঙ্ক-স্তরে কিছু বদলাতে হয় না। */
+  function profitCreditSummary(db) {
+    const total = r2(profitSummary(db).total);
+    let applied = 0;
+    for (const f of ((db && Array.isArray(db.fund)) ? db.fund : [])) applied += +f.profitApplied || 0;
+    applied = r2(applied);
+    return { total, applied, outstanding: Math.max(0, r2(total - applied)) };
+  }
+
+  /* ফান্ড লোডের পরামর্শ: কেনা ডলার − বকেয়া ক্রেডিট (কখনো ০-এর
+     নিচে নয়)। ক্রেডিট $0 হলে পরামর্শ কেনা অঙ্কেরই সমান। */
+  function profitLoadSuggestion(db, bought) {
+    const credit = profitCreditSummary(db).outstanding;
+    const b = Math.max(0, +bought || 0);
+    return { bought: r2(b), credit, suggestedAdd: Math.max(0, r2(b - credit)) };
+  }
+
+  /* আসলে কত লাভ বসানো হলো: কেনা − ফান্ডে যোগ করা, বকেয়া ক্রেডিটে
+     সীমাবদ্ধ, কখনো ঋণাত্মক নয় (দ্বিতীয়বার একই ক্রেডিট বাদ যায় না)। */
+  function profitAppliedAmount(db, bought, added) {
+    const credit = profitCreditSummary(db).outstanding;
+    return Math.max(0, Math.min(credit, r2(Math.max(0, (+bought || 0) - (+added || 0)))));
+  }
+
+  /* v2.5.4 — ভিউয়ের ফিঙ্গারপ্রিন্ট: রেন্ডার করা ভিউগুলোকে প্রভাবিত
+     করে এমন অংশের সস্তা JSON স্ন্যাপশট। ইন্টারভাল চেক / বাইরের বদল
+     এটা দিয়ে বোঝে ডাটা আসলেই বদলেছে কি না — না বদলালে রি-রেন্ডার
+     বাদ যায় (স্ক্রল ঝাঁকুনি থাকে না)। syncMeta / alert-অবস্থা /
+     bridgeExecutedIds ইচ্ছা করেই বাইরে — সেগুলো ভিউ বদলায় না। */
+  function dbFingerprint(db) {
+    if (!db || typeof db !== 'object') return '';
+    const s = (db.settings || {});
+    const viewSettings = {
+      baseRate: s.baseRate, marginPct: s.marginPct,
+      lowFundUsd: s.lowFundUsd, lowBalanceUsd: s.lowBalanceUsd,
+      language: s.language, theme: s.theme
+    };
+    return JSON.stringify({
+      customers: db.customers || [], tx: db.tx || [], fund: db.fund || [],
+      dollarPurchases: db.dollarPurchases || [], profit: db.profit || [],
+      settings: viewSettings
+    });
+  }
+
   function profitOf(db, txs) {
     const f = fundSummary(db);
     let paid = 0, margin = 0, dollars = 0, used = 0;
@@ -225,6 +276,7 @@
 
   return {
     EPS, DEFAULT_TEMPLATES, DEFAULT_INVOICE_TEXT, defaultDb, ensure, uid, todayISO, nextCustId, customerRate, waNumber,
-    calcTx, fundSummary, purchaseAvgRate, customerSummary, profitOf, profitSummary, messageFor, waLink, campaignDateTime
+    calcTx, fundSummary, purchaseAvgRate, customerSummary, profitOf, profitSummary, profitCreditSummary,
+    profitLoadSuggestion, profitAppliedAmount, dbFingerprint, messageFor, waLink, campaignDateTime
   };
 });

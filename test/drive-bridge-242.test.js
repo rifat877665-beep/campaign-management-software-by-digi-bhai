@@ -799,15 +799,15 @@ function makeFsMod() {
     assert.strictEqual(DriveUpdater.driveErrorText({ message: 'Popup closed', code: 'auth/popup-closed-by-user' }), '[auth/popup-closed-by-user] Popup closed', 'non-Drive errors keep their real code, v2.4.1-style');
   });
 
-  await check('F7 version is 2.5.3 / code 26 everywhere it matters', async () => {
-    assert.strictEqual(DriveUpdater.APP_VERSION, '2.5.3');
-    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 26);
+  await check('F7 version is 2.5.4 / code 27 everywhere it matters', async () => {
+    assert.strictEqual(DriveUpdater.APP_VERSION, '2.5.4');
+    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 27);
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-    assert.strictEqual(pkg.version, '2.5.3');
+    assert.strictEqual(pkg.version, '2.5.4');
     const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-    assert.ok(gradle.includes('versionCode 26'), 'gradle versionCode 26');
-    assert.ok(gradle.includes('versionName "2.5.3"'), 'gradle versionName 2.5.3');
-    assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.3'"), 'app.js fallback version 2.5.3');
+    assert.ok(gradle.includes('versionCode 27'), 'gradle versionCode 27');
+    assert.ok(gradle.includes('versionName "2.5.4"'), 'gradle versionName 2.5.4');
+    assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.4'"), 'app.js fallback version 2.5.4');
   });
 
   await check('F8 F1/F6 UI: Settings has the permission check + OFF visibility wired to actions', async () => {

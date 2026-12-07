@@ -364,14 +364,14 @@ function makePluginStub() {
     assert.ok(i18nSrc.includes('The Drive bridge is the control path'), 'bridge-as-control-path stated');
     assert.ok(!i18nSrc.includes('local MCP connection'), 'MCP clause removed from bridge.desc in v2.4.4');
   });
-  await check('version is 2.5.3 / code 26 everywhere it matters', async () => {
-    assert.strictEqual(DriveUpdater.APP_VERSION, '2.5.3');
-    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 26);
+  await check('version is 2.5.4 / code 27 everywhere it matters', async () => {
+    assert.strictEqual(DriveUpdater.APP_VERSION, '2.5.4');
+    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 27);
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-    assert.strictEqual(pkg.version, '2.5.3');
+    assert.strictEqual(pkg.version, '2.5.4');
     const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-    assert.ok(gradle.includes('versionCode 26'), 'gradle versionCode 26');
-    assert.ok(gradle.includes('versionName "2.5.3"'), 'gradle versionName 2.5.3');
+    assert.ok(gradle.includes('versionCode 27'), 'gradle versionCode 27');
+    assert.ok(gradle.includes('versionName "2.5.4"'), 'gradle versionName 2.5.4');
   });
 
   console.log(results.join('\n'));
