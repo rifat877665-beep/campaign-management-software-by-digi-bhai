@@ -220,12 +220,17 @@
   }
 
   // প্ল্যাটফর্ম অনুযায়ী ডাউনলোডের ফাইল: Electron → Setup-*.exe; Capacitor/Android → *.apk।
+  // v2.5.0: Setup-কে আগে খোঁজা হয় — GitHub API asset-এর তালিকায়
+  // Portable-কে আগে দিলেও (v2.4.6/v2.5.0 রিলিজে তাই-ই হয়) PC
+  // আপডেটার যেন ইনস্টলারটাই নেয়, Portable নয়; Setup না থাকলে
+  // যেকোনো .exe-ই ফলব্যাক।
   function pickUpdateAsset(release, platform) {
     if (!release || !Array.isArray(release.assets)) return null;
     if (platform === 'capacitor' || platform === 'android') {
       return release.assets.find(a => /\.apk$/i.test(a.name)) || null;
     }
-    return release.assets.find(a => /setup.*\.exe$/i.test(a.name) || /\.exe$/i.test(a.name)) || null;
+    return release.assets.find(a => /setup.*\.exe$/i.test(a.name))
+      || release.assets.find(a => /\.exe$/i.test(a.name)) || null;
   }
 
   /* ---------- আপডেট চেক (fetch ইনজেকশন — টেস্টে মক সার্ভার) ---------- */

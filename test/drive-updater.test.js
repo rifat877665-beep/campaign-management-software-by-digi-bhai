@@ -227,6 +227,20 @@ function freshFirebase() {
   assert.strictEqual(DU.pickUpdateAsset(p, 'electron').name, 'Campaign-Management-Software-by-Digi-Bhai-Setup-2.3.0.exe');
   assert.strictEqual(DU.pickUpdateAsset(p, 'capacitor').name, 'Campaign-Management-Software-by-Digi-Bhai-2.3.0.apk');
   assert.strictEqual(DU.pickUpdateAsset(p, 'web').name, 'Campaign-Management-Software-by-Digi-Bhai-Setup-2.3.0.exe');
+  // v2.5.0: GitHub API-র আসল ক্রমে Portable আগে, Setup পরে আসে —
+  // তবু Electron-এ Setup-ই নিতে হবে (আগে একটাই find() ছিল বলে
+  // Portable নেওয়া হতো)। Setup না থাকলে যেকোনো .exe ফলব্যাক।
+  const relLiveOrder = DU.parseRelease({ ...rel230, assets: [
+    { name: 'Campaign-Management-Software-by-Digi-Bhai-2.3.0.apk', browser_download_url: 'https://example.invalid/app.apk', size: 9000000 },
+    { name: 'Campaign-Management-Software-by-Digi-Bhai-Portable-2.3.0.exe', browser_download_url: 'https://example.invalid/portable.exe', size: 83000000 },
+    { name: 'Campaign-Management-Software-by-Digi-Bhai-Setup-2.3.0.exe', browser_download_url: 'https://example.invalid/setup.exe', size: 80000000 }
+  ] }, '2.2.0');
+  assert.strictEqual(DU.pickUpdateAsset(relLiveOrder, 'electron').name, 'Campaign-Management-Software-by-Digi-Bhai-Setup-2.3.0.exe');
+  assert.strictEqual(DU.pickUpdateAsset(relLiveOrder, 'capacitor').name, 'Campaign-Management-Software-by-Digi-Bhai-2.3.0.apk');
+  const relNoSetup = DU.parseRelease({ ...rel230, assets: [
+    { name: 'Campaign-Management-Software-by-Digi-Bhai-Portable-2.3.0.exe', browser_download_url: 'https://example.invalid/portable.exe', size: 83000000 }
+  ] }, '2.2.0');
+  assert.strictEqual(DU.pickUpdateAsset(relNoSetup, 'electron').name, 'Campaign-Management-Software-by-Digi-Bhai-Portable-2.3.0.exe');
   // Same version → up to date, not "available".
   p = DU.parseRelease({ ...rel230, tag_name: 'v2.2.0' }, '2.2.0');
   assert.strictEqual(p.ok, true);
