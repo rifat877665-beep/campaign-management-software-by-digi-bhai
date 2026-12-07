@@ -149,15 +149,15 @@ async function check(name, fn) {
     assert.strictEqual(opaque, 0, 'right-edge band has ' + opaque + ' opaque pixels (cut artwork?)');
   });
   // F. Version.
-  await check('F1 version is 2.5.0 / code 23 everywhere it matters', async () => {
+  await check('F1 version is 2.5.1 / code 24 everywhere it matters', async () => {
     const DU = require(path.join(SRC, 'drive-updater.js'));
-    assert.strictEqual(DU.APP_VERSION, '2.5.0');
-    assert.strictEqual(DU.APP_VERSION_CODE, 23);
+    assert.strictEqual(DU.APP_VERSION, '2.5.1');
+    assert.strictEqual(DU.APP_VERSION_CODE, 24);
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-    assert.strictEqual(pkg.version, '2.5.0');
+    assert.strictEqual(pkg.version, '2.5.1');
     const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-    assert.ok(gradle.includes('versionCode 23'));
-    assert.ok(gradle.includes('versionName "2.5.0"'));
+    assert.ok(gradle.includes('versionCode 24'));
+    assert.ok(gradle.includes('versionName "2.5.1"'));
   });
 
   console.log(results.join('\n'));

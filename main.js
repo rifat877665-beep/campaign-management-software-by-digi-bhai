@@ -165,8 +165,14 @@ ipcMain.handle('wa:open', (_e, url) => {
    - GitHub asset URL redirect দেয় (objects.githubusercontent.com-এ) —
      ৫ বার পর্যন্ত redirect ধরা হয়। ডাউনলোড Downloads ফোল্ডারে যায়;
      NSIS ইনস্টলার পুরনো সংস্করণের ওপরে বসে, userData-র ডাটা থাকে।
-   - ইনস্টলার চালানো শুধু shell.openPath — ব্যবহারকারী নিজে চালায়। */
+     ডাউনলোডের প্রগ্রেস renderer-কে 'updater:progress' ইভেন্টে পাঠানো
+     হয় (v2.5.1) — Settings-এর প্রগ্রেস বার তাতে চলে।
+   - ইনস্টলার চালানো: detached spawn, তারপর app.quit() (v2.5.1) —
+     চালু থাকা অ্যাপের ওপরে ইনস্টলার বসতে গেলে Windows ফাইল-লক এরর
+     দেয়, তাই অ্যাপ আগে বন্ধ হয়, ইনস্টলার তারপর বসে। ব্যবহারকারী
+     নিজে চালায় — কখনো নিজে থেকে নয়। */
 const https = require('https');
+const { spawn } = require('child_process');
 const UPDATER_HOSTS = new Set(['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'api.github.com']);
 function updaterSafeName(name) {
   const base = path.basename(String(name || ''));
@@ -188,9 +194,22 @@ function updaterDownload(url, filename, redirectsLeft) {
         return updaterDownload(res.headers.location, filename, (redirectsLeft || 5) - 1).then(resolve, reject);
       }
       if (res.statusCode !== 200) return reject(new Error('download failed: HTTP ' + res.statusCode));
+      /* v2.5.1 — ডাউনলোড প্রগ্রেস: content-length থাকলে মোট বাইট জানা
+         যায়; প্রতি chunk-এ নয়, ২০০ ms-এ সর্বোচ্চ একবার renderer-কে
+         পাঠানো হয় (ঘনঘন IPC এড়াতে)। total 0 মানে মোট অজানা — তখন
+         renderer অনির্দিষ্ট প্রগ্রেস দেখায়। */
+      const total = Number(res.headers['content-length']) || 0;
+      let received = 0, lastSentAt = 0;
+      const sendProgress = force => {
+        const now = Date.now();
+        if (!force && now - lastSentAt < 200) return;
+        lastSentAt = now;
+        if (win && !win.isDestroyed()) { try { win.webContents.send('updater:progress', { received, total }); } catch (e) { /* উপেক্ষা */ } }
+      };
       const ws = fs.createWriteStream(dest);
+      res.on('data', chunk => { received += chunk.length; sendProgress(false); });
       res.pipe(ws);
-      ws.on('finish', () => ws.close(() => resolve(dest)));
+      ws.on('finish', () => { sendProgress(true); ws.close(() => resolve(dest)); });
       ws.on('error', e => reject(e));
       res.on('error', e => reject(e));
     });
@@ -206,8 +225,17 @@ ipcMain.handle('updater:open', async (_e, filePath) => {
   try {
     const dl = app.getPath('downloads');
     if (path.dirname(path.resolve(filePath)) !== dl) return { ok: false, error: 'file is not in Downloads' };
-    const err = await shell.openPath(filePath);
-    if (err) return { ok: false, error: err };
+    const safe = updaterSafeName(filePath);
+    if (!safe) return { ok: false, error: 'bad update filename' };
+    if (!fs.existsSync(filePath)) return { ok: false, error: 'installer not found' };
+    /* v2.5.1 — ইনস্টলার আগে চালু, তারপর অ্যাপ বন্ধ (ক্রমটাই আসল):
+       চালু থাকা অ্যাপের ওপরে NSIS ইনস্টলার বসতে গেলে Windows "Another
+       program is currently using this file" এরর দেয় (v2.5.0-এ Portable
+       ডাউনলোডে দেখা গেছে)। detached spawn + unref — অ্যাপ বন্ধ হলেও
+       ইনস্টলার প্রসেস বেঁচে থাকে। */
+    const child = spawn(filePath, [], { detached: true, stdio: 'ignore' });
+    child.unref();
+    app.quit();
     return { ok: true };
   } catch (e) { return { ok: false, error: e.message }; }
 });

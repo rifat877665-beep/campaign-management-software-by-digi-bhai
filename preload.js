@@ -14,7 +14,9 @@ contextBridge.exposeInMainWorld('api', {
   /* v2.2.0 Phase E — ইন-অ্যাপ আপডেটার (GitHub Releases, on-demand only) */
   updater: {
     download: (url, filename) => call('updater:download', url, filename),
-    open: filePath => call('updater:open', filePath)
+    open: filePath => call('updater:open', filePath),
+    /* v2.5.1 — PC ডাউনলোড প্রগ্রেস: main 'updater:progress' ইভেন্ট পাঠায় */
+    onProgress: cb => ipcRenderer.on('updater:progress', (_e, p) => { try { cb(p); } catch (e) {} })
   },
   proofs: {
     list: txId => call('proof:list', txId),

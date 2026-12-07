@@ -42,7 +42,7 @@ Running campaigns for many clients means many Pages, many payments and many doll
 
 ## Download
 
-Get the latest release (Windows installer, portable EXE, Windows zip, Android APK, source code) here:
+Get the latest release (Windows installer, Windows zip, Android APK, source code) here:
 
 **https://github.com/rifat877665-beep/campaign-management-software-by-digi-bhai/releases**
 
@@ -72,6 +72,6 @@ This project is licensed under the MIT License — see the [LICENSE](LICENSE) fi
 
 **কীভাবে চলে:** Windows-এ ইনস্টল করে একবার Register করুন, ফোনে একই অ্যাকাউন্টে Login করুন — ডেটা নিজে নিজে সিঙ্ক হবে। ডেটা প্রথমে আপনার ডিভাইসেই থাকে, অফলাইনেও চলে। **ফান্ড/রেট/পার্সেন্টেজ সবসময় ম্যানুয়াল** — এগুলো অ্যাপ কখনো নিজে বদলাবে না, এটা ডিজাইনের সিদ্ধান্ত।
 
-**ডাউনলোড:** [GitHub Releases](https://github.com/rifat877665-beep/campaign-management-software-by-digi-bhai/releases) থেকে Windows installer / Portable / Android APK নিন।
+**ডাউনলোড:** [GitHub Releases](https://github.com/rifat877665-beep/campaign-management-software-by-digi-bhai/releases) থেকে Windows installer / Android APK নিন।
 
 **পরের ধাপ:** v2.2-তে Google লগইন (Phase C-তে হয়েছে — Firebase Console-এ Google একবার চালু করতে হয়, SYNC-SETUP.md ধাপ ৪খ দেখুন) + লগইন গেট + ডিভাইস তালিকা (Phase C-তে হয়েছে) + লোকাল MCP সার্ভার (Phase D-তে হয়েছে — শুধু আপনার নিজের Muse, opt-in) + Drive ব্যাকআপ + ইন-অ্যাপ আপডেটার (Phase E-তে হয়েছে); v2.3-তে Meta খরচ সিঙ্ক + ব্যালেন্স সতর্কতা — খরচের হিসাব দেখা ও বসানো, নতুন কাস্টমার যোগ করা (MCP দিয়ে) এখনই করা যায়। **v2.4.4-এ MCP তুলে দেওয়া হয়েছে** — এখন খরচ আসে Drive bridge-এর `add_daily_spend` কমান্ড দিয়ে (DRIVE-BRIDGE.md) বা সরাসরি Firestore লেখা দিয়ে (PC-SCHEDULE.md Mode 2)।

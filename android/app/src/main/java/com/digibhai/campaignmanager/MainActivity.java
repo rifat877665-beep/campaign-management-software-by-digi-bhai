@@ -69,7 +69,7 @@ public class MainActivity extends BridgeActivity {
                             String url = wv.getUrl();
                             if (url == null) return;
                             if (url.startsWith("http://localhost") || url.startsWith("https://localhost")) {
-                                String fallback = "file:///android_asset/public/error.html?v=2.5.0&url="
+                                String fallback = "file:///android_asset/public/error.html?v=2.5.1&url="
                                         + java.net.URLEncoder.encode(url, "UTF-8");
                                 wv.loadUrl(fallback);
                             }

@@ -22,7 +22,11 @@ const Receipt = window.Receipt; /* v2.3.0 Phase 3 (Q1) — পেমেন্ট
    টেস্টের হুক (window.__CMSDB_TEST__ দিয়ে বসানো হয়); প্রোডাকশন
    কোড কখনো এগুলো বসায় না — আসল টোকেন FirebaseSync থেকে আসে। */
 let driveState = { checking: false, found: null, lastError: null, lastReauthError: null, scopeMissing: null };
-let updaterState = { status: 'idle', latest: null, notes: '', asset: null, downloadedPath: null, error: '', message: '' };
+let updaterState = { status: 'idle', latest: null, notes: '', asset: null, downloadedPath: null, error: '', message: '', downloading: false, dlReceived: 0, dlTotal: 0 };
+/* v2.5.1 — PC ডাউনলোডের প্রগ্রেস হুক একবারই বসে (main-এর
+   'updater:progress' ইভেন্ট); বারবার বসালে একই প্রগ্রেসে render()
+   কয়েকবার চলত। */
+let updaterProgressHooked = false;
 /* v2.3.0 Phase 3b (D1) — Drive bridge "Mumax-কে দেখাও": শুধু এই
    সেশনের UI অবস্থা (কখনো db-তে নয় — শেষ দেখানোর সময়টুকু শুধু
    db.settings.bridgeLastShownAt-এ থাকে)। */
@@ -1632,7 +1636,7 @@ function updaterResultHtml() {
 }
 async function checkUpdate() {
   if (!DriveUpdater) return;
-  updaterState = { status: 'checking', latest: null, notes: '', asset: null, downloadedPath: null, error: '' };
+  updaterState = { status: 'checking', latest: null, notes: '', asset: null, downloadedPath: null, error: '', downloading: false, dlReceived: 0, dlTotal: 0 };
   if (view === 'settings') render();
   const r = await DriveUpdater.checkForUpdate({
     fetchImpl: testUpdaterFetch || fetch,
@@ -1640,11 +1644,11 @@ async function checkUpdate() {
     apiUrl: testUpdaterApiUrl || undefined
   });
   if (!r.ok) {
-    updaterState = { status: 'failed', latest: null, notes: '', asset: null, downloadedPath: null, error: String(r.error || ''), message: String(r.message || '') };
+    updaterState = { status: 'failed', latest: null, notes: '', asset: null, downloadedPath: null, error: String(r.error || ''), message: String(r.message || ''), downloading: false, dlReceived: 0, dlTotal: 0 };
   } else if (r.available) {
-    updaterState = { status: 'available', latest: r.latest, notes: r.notes || '', asset: DriveUpdater.pickUpdateAsset(r, updaterPlatform()), downloadedPath: null, error: '' };
+    updaterState = { status: 'available', latest: r.latest, notes: r.notes || '', asset: DriveUpdater.pickUpdateAsset(r, updaterPlatform()), downloadedPath: null, error: '', downloading: false, dlReceived: 0, dlTotal: 0 };
   } else {
-    updaterState = { status: 'uptodate', latest: r.latest, notes: r.notes || '', asset: null, downloadedPath: null, error: '' };
+    updaterState = { status: 'uptodate', latest: r.latest, notes: r.notes || '', asset: null, downloadedPath: null, error: '', downloading: false, dlReceived: 0, dlTotal: 0 };
   }
   if (view === 'settings') render();
 }
@@ -1655,13 +1659,40 @@ async function downloadUpdate() {
   toast(t('upd.downloading'));
   try {
     if (isElectron() && window.api.updater) {
+      /* v2.5.1 — PC: main-এর ডাউনলোড প্রগ্রেস দেখানো হয় (নিচের
+         onUpdaterProgress দেখুন — Settings-এর প্রগ্রেস বার তাজা করে)। */
+      updaterState.downloading = true; updaterState.dlReceived = 0; updaterState.dlTotal = 0;
+      if (window.api.updater.onProgress && !updaterProgressHooked) {
+        updaterProgressHooked = true;
+        window.api.updater.onProgress(p => onUpdaterProgress(p));
+      }
+      if (view === 'settings') render();
       const r = await window.api.updater.download(asset.url, asset.name);
+      updaterState.downloading = false;
       if (!r.ok) throw new Error(r.error || 'download failed');
       updaterState.downloadedPath = r.path;
+    } else if (window.Capacitor) {
+      /* v2.5.1 — ফোন: fetch+blob আর নয়। GitHub-এর asset ডাউনলোডে CORS
+         হেডার নেই, তাই Android WebView-এর fetch() সবসময় "Failed to fetch"
+         দেয় (v2.4.6-এ ধরা পড়েছে; API চেক চলে কারণ api.github.com CORS
+         দেয়)। এর বদলে asset URL-এ নেভিগেট করা হয় — Capacitor-এর
+         BridgeWebViewClient.shouldOverrideUrlLoading → bridge.launchIntent
+         → ACTION_VIEW ইনটেন্ট → সিস্টেম ব্রাউজার খোলে, আর ব্রাউজারের
+         DownloadManager APK ডাউনলোড করে (ব্রাউজারেই প্রগ্রেস দেখায়)।
+         নতুন প্লাগইন/নেটিভ কোড লাগে না — @capacitor/browser ইনস্টল নেই,
+         আর window.open('_blank') চলে না (Capacitor-এর WebChromeClient-এ
+         onCreateWindow নেই, তাই নতুন-উইন্ডোর অনুরোধ চুপচাপ ফেলে দেওয়া
+         হয়)। Android কখনো নীরবে ইনস্টল করে না — ডাউনলোড করা ফাইলে
+         ট্যাপ করে সিস্টেম ইনস্টলারে নিশ্চিত করতেই হয়। */
+      toast(t('upd.openingBrowser'));
+      updaterState.downloadedPath = 'browser:' + asset.name;
+      window.location.assign(asset.url);
+      toast(t('upd.browserDownloading'));
+      if (view === 'settings') render();
+      return;
     } else {
-      // ফোন/ওয়েব: APK/EXE blob ডাউনলোড করে Downloads-এ ফেলা হয়।
-      // Android-এ ইনস্টল এক ট্যাপে নয় — ফাইল ম্যানেজারে ফাইলটিতে
-      // ট্যাপ করে ইনস্টল করতে হয় (নিচের upd.apkNote দেখুন)।
+      // শুধু সাধারণ ওয়েব (শিপ করা প্ল্যাটফর্ম নয় — PC/ফোনের বাইরে):
+      // আগের মতো blob ডাউনলোড। ফোনের পথ এখানে আর আসে না।
       const fetchImpl = testUpdaterFetch || fetch;
       const res = await fetchImpl(asset.url);
       if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -1675,12 +1706,36 @@ async function downloadUpdate() {
     toast(t('upd.downloaded'));
     if (view === 'settings') render();
   } catch (e) {
+    updaterState.downloading = false;
     toast(t('upd.downloadFailed') + (e.message ? ': ' + e.message : ''), true);
+  }
+}
+/* v2.5.1 — PC ডাউনলোড প্রগ্রেস: main 'updater:progress' পাঠায়
+   (received বাইট + total বাইট, total না জানা গেলে 0)। Settings-এর
+   প্রগ্রেস বার থাকলে সেটা সরাসরি তাজা করা হয় — পুরো render() নয়,
+   কারণ প্রগ্রেস ইভেন্ট ঘনঘন আসে। */
+function onUpdaterProgress(p) {
+  if (!p) return;
+  updaterState.dlReceived = Number(p.received) || 0;
+  updaterState.dlTotal = Number(p.total) || 0;
+  const bar = document.getElementById('updProgress');
+  if (bar) {
+    if (updaterState.dlTotal > 0) { bar.max = updaterState.dlTotal; bar.value = updaterState.dlReceived; }
+    else { bar.removeAttribute('value'); }
+  }
+  const txt = document.getElementById('updProgressTxt');
+  if (txt) {
+    txt.textContent = updaterState.dlTotal > 0
+      ? t('upd.downloading') + ' ' + Math.floor(updaterState.dlReceived / updaterState.dlTotal * 100) + '%'
+      : t('upd.downloading');
   }
 }
 async function runDownloadedUpdate() {
   if (!updaterState.downloadedPath) return;
   if (isElectron() && window.api.updater) {
+    /* v2.5.1 — ইনস্টলার চালু হলে অ্যাপ বন্ধ হয় (main-এ spawn-তারপর-quit) —
+       তাই আগেই জানিয়ে দেওয়া হয়, নইলে অ্যাপ হঠাৎ বন্ধ দেখে ঘাবড়ে যাবে। */
+    toast(t('upd.installerStarting'));
     const r = await window.api.updater.open(updaterState.downloadedPath);
     if (!r.ok) toast(t('upd.openFailed') + (r.error ? ': ' + r.error : ''), true);
   } else {
@@ -2264,13 +2319,14 @@ async function viewSettings(v, top) {
      ইমপোর্ট → WhatsApp টেমপ্লেট → Diagnostics (ভাঁজ করা) → Delete
      (একদম নিচে)। কিছুই মোছা হয়নি — শুধু সাজানো হয়েছে। */
   v.innerHTML = `<div class="set-stack">
-  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.0')}</span></div>
+  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.1')}</span></div>
     <div class="about-logo"><img src="assets/logo-full.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))}</p>
     <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
-    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.0')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.downloadedPath && isElectron() ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>
+    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.1')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>
+    ${updaterState.downloading ? `<div class="row" style="margin-top:8px;align-items:center;gap:8px"><progress id="updProgress" max="100" value="0" style="flex:1;height:14px"></progress><span id="updProgressTxt" class="muted">${esc(t('upd.downloading'))}</span></div>` : ''}
     <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
-    ${updaterState.downloadedPath ? `<p class="hint">${esc(t('upd.manualFile'))}: ${esc(updaterState.downloadedPath)}<br>${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : (updaterState.status === 'available' ? `<p class="hint">${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : '')}
+    ${updaterState.downloadedPath && String(updaterState.downloadedPath).startsWith('browser:') ? `<p class="hint">${esc(t('upd.browserDownloading'))}</p>` : (updaterState.downloadedPath ? `<p class="hint">${esc(t('upd.manualFile'))}: ${esc(updaterState.downloadedPath)}<br>${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : (updaterState.status === 'available' ? `<p class="hint">${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : ''))}
     <details><summary>${esc(t('set.aboutMore'))}</summary><p class="muted" style="line-height:1.8">${esc(t('set.dataDesc'))}<br><span class="data-path-line" style="font-size:12.5px;word-break:break-all">${esc(t('set.dataPath'))} ${esc(meta.dataPath || '')}</span><span class="phone-only">${esc(t('set.dataLocalOnly'))}</span></p></details>
   </section>
   <section class="card"><h3>${esc(t('set.langTitle'))}</h3>

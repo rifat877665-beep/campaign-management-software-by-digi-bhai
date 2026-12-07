@@ -138,11 +138,11 @@ check('P2 dead code/keys/files are gone', () => {
     assert.ok(I18n.STRINGS.en[k] && I18n.STRINGS.bn[k], 'audit label EN+BN: ' + k);
   }
 });
-/* v2.5.0: "ডলার কেনা" (buy) সেকশন তুলে দেওয়া হয়েছে (ব্যবহারকারীর
+/* v2.5.1: "ডলার কেনা" (buy) সেকশন তুলে দেওয়া হয়েছে (ব্যবহারকারীর
    সিদ্ধান্ত) — Fund পাতায় আর গড়-রেট কার্ড নেই, কেনার লগ/ইমপোর্ট
    বোতাম নেই; কিন্তু dollarPurchases ডাটা, ফান্ড এন্ট্রি আর ফান্ড
    ফর্মের লগ-লিংক আগের মতোই আছে (রিপোর্টের গড় রেটের উৎস)। */
-check('P2 (v2.5.0) Dollar Purchase section + avg-rate card are gone from the Fund page, data intact', () => {
+check('P2 (v2.5.1) Dollar Purchase section + avg-rate card are gone from the Fund page, data intact', () => {
   assert.ok(!appSrc.includes('buySectionHtml'), 'buy section renderer is gone');
   assert.ok(!appSrc.includes('purchaseForm'), 'purchase form is gone');
   assert.ok(!appSrc.includes("data-act=\"newPurchase\""), 'no Add-purchase button');
@@ -185,7 +185,7 @@ check('P3 toggles never show ON when Google is not linked', () => {
 
 /* ---------- P4: placement ---------- */
 check('P4 Show Mumax is in the Bridge section, not Diagnostics', () => {
-  /* v2.5.0: the header button also uses t('bridge.checkCommands')
+  /* v2.5.1: the header button also uses t('bridge.checkCommands')
      (its title) — anchor on the Bridge SECTION in Settings, not on
      the first occurrence in the file. */
   const sectIdx = appSrc.indexOf("t('bridge.sectionTitle')");
@@ -255,14 +255,14 @@ check('NEW Spend buttons added unchanged to profile + PC customers row', () => {
 });
 
 /* ---------- Versions ---------- */
-check('V1 version is 2.5.0 / code 23 everywhere', () => {
+check('V1 version is 2.5.1 / code 24 everywhere', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '2.5.0');
+  assert.strictEqual(pkg.version, '2.5.1');
   const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-  assert.ok(gradle.includes('versionCode 23') && gradle.includes('versionName "2.5.0"'));
+  assert.ok(gradle.includes('versionCode 24') && gradle.includes('versionName "2.5.1"'));
   const main = fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8');
-  assert.ok(main.includes('error.html?v=2.5.0'));
-  assert.ok(htmlSrc.includes('Version 2.5.0'));
+  assert.ok(main.includes('error.html?v=2.5.1'));
+  assert.ok(htmlSrc.includes('Version 2.5.1'));
   assert.ok(!appSrc.includes("'2.4.6'"), 'no stale 2.4.6 fallback in app.js');
 });
 
