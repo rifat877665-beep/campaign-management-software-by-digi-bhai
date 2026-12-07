@@ -84,6 +84,19 @@ main{flex:1;min-width:0;display:flex;flex-direction:column}
 .sync-pill.st-pending,.sync-pill.st-syncing{border-color:#ffe1a8;background:#fff6e0;color:#8a5a00}
 .sync-pill.st-error{border-color:#f6c6c2;background:#fdeceb;color:#b42318}
 .sync-pill.st-offline,.sync-pill.st-cloud-off{border-color:var(--line);background:var(--card);color:var(--muted)}
+/* v2.5.0 — হেডারে "কমান্ড চেক" বোতাম (সিঙ্ক পিলের পাশে): Settings-এর
+   checkBridge-এর মতোই কাজ করে। PC-তে আইকন + লেখা, ফোনে আইকন-মাত্র
+   (লেখা লুকানো)। পাশের ছোট "শেষ চেক" সময় bridgeLastCommand /
+   bridgeLastStateAt থেকে আসে। */
+.cmd-check-btn{cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:7px 13px;border-radius:99px;font-size:13px;font-weight:700;white-space:nowrap;flex-shrink:0}
+.cmd-check-btn:hover{border-color:var(--brand)}
+.cmd-check-btn:active{background:rgba(0,108,255,.10)}
+.bridge-last-checked{font-size:12px;white-space:nowrap}
+@media(max-width:820px){
+  .cmd-check-btn .cmd-check-label{display:none}
+  .cmd-check-btn{min-width:44px;width:44px;min-height:44px;height:44px;padding:0;font-size:18px;display:inline-flex;align-items:center;justify-content:center;border-radius:50%}
+  .bridge-last-checked{font-size:11px}
+}
 
 /* ---------- Layout / cards ---------- */
 .grid{display:grid;gap:14px}
@@ -107,6 +120,9 @@ main{flex:1;min-width:0;display:flex;flex-direction:column}
 /* v2.3.3 (M-02): চোখের বোতাম আইকন-মাত্র — ছোট গোল বোতাম, লেখা নেই
    (Show/Hide শুধু title/aria-label-এ)। 44×44px ট্যাপ টার্গেট। */
 .eye-btn.icon-only{min-width:44px;width:44px;min-height:44px;height:44px;padding:0;font-size:18px;display:inline-flex;align-items:center;justify-content:center;border-radius:50%}
+/* v2.5.0 — ছোট আইকন-মাত্র মুছার বোতাম (ফোন কার্ড + ফর্মের ফুটার):
+   44px ট্যাপ টার্গেট, লেখা নেই (নাম শুধু title/aria-label-এ)। */
+.btn.icon-only{min-width:44px;width:44px;padding:0;display:inline-flex;align-items:center;justify-content:center;font-size:16px}
 /* v2.3.3 (M-01): টপ বারের Settings গিয়ার — ভাষা টগলের পাশে, সব পেইজে।
    (সিলেক্টর .icon-btn-এর পরে আসা all:unset যাতে border-radius মুছে
    না দেয়, তাই .icon-btn-সহ লেখা — নইলে "on" হাইলাইট চৌকো দেখাত।) */
@@ -374,6 +390,9 @@ body.gated .app{display:none}
   .pc-sub{display:flex;flex-direction:column;align-items:flex-end;font-size:12.5px;color:var(--muted);text-align:right}
   .pc-actions{display:flex;gap:8px;margin-top:10px}
   .pc-actions .btn{flex:1;min-height:44px;padding:8px 6px;font-size:13.5px;min-width:0}
+  /* v2.5.0 — ফোন কার্ডে মুছার বোতাম ছোট আইকন-মাত্র (🗑), এক পাশে:
+     বড় পুরো-চওড়া "🗑 Delete" নয় — ভুলে চাপা কঠিন, জায়গাও কম নেয়। */
+  .pc-actions .btn.icon-only{flex:0 0 auto;min-width:44px;width:44px;padding:0;font-size:17px}
   .pc-proof{margin-top:10px}
   .pc-proof .btn{width:100%}
   .pbar-wrap{min-width:0;margin-top:10px}
@@ -446,7 +465,31 @@ body.gated .app{display:none}
   .overlay{position:static;background:none;padding:0;display:block}
   .modal{box-shadow:none;width:100%;max-height:none}
   body{background:#fff;color:#000}
+  /* v2.5.0 — ইনভয়েস প্রিন্ট: শুধু ইনভয়েসটাই সাদা কাগজে, টেবিলের
+     বর্ডারসহ (স্ক্রিনের কার্ড-স্টাইল নয়)। */
+  .invoice{color:#000}
+  .invoice table{border-collapse:collapse;width:100%}
+  .invoice th,.invoice td{border:1px solid #999;padding:6px 8px;text-align:left}
+  .invoice th{background:#eee!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .invoice .r{text-align:right}
 }
+
+/* v2.5.0 — ইনভয়েস ভিউ (মডালে): লোগো + ব্যবসার নাম ওপরে, মেটা,
+   ডিফল্ট লেখা, লাইন আইটেমের টেবিল, মোটের সারি। */
+.invoice{line-height:1.6}
+.invoice-head{display:flex;gap:14px;align-items:center;margin-bottom:6px}
+.invoice-logo{max-width:120px;max-height:64px;object-fit:contain;background:#fff;border-radius:8px;padding:4px}
+.invoice-head h3{margin:0;font-size:20px}
+.invoice-meta{display:flex;flex-wrap:wrap;gap:4px 18px;color:var(--muted);font-size:13.5px;margin-bottom:10px}
+.invoice-text{white-space:pre-wrap;margin:10px 0}
+.invoice table{width:100%;border-collapse:collapse;margin-top:6px}
+.invoice th,.invoice td{border:1px solid var(--line);padding:7px 9px;text-align:left;font-size:13.5px}
+.invoice th{background:var(--surface,rgba(0,0,0,.03))}
+.invoice .r{text-align:right}
+.invoice-totals{margin-top:12px}
+.invoice-totals .it{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid var(--line)}
+.invoice-totals .it.total{font-weight:800;font-size:16px;border-bottom:none}
+.invoice-logo-preview{max-width:140px;max-height:72px;object-fit:contain;background:#fff;border-radius:8px;padding:4px;border:1px solid var(--line)}
 
 /* v2.2.0 Phase D — Settings → MCP: সংযোগের JSON ব্লক (থিম-সচেতন)। */
 

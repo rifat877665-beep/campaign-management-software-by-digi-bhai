@@ -108,5 +108,48 @@ function freshDb() {
   const all5 = Bridge.validateSettingsUpdate({ templates: { update: 'a', due: 'b', paused: 'c', lowbalance: 'd', started: 'g' } });
   assert.ok(all5 && all5.templates && all5.templates.started === 'g', 'all 5 templates validate together');
 
-  console.log('receipt tests passed (receipt values + started template + bridge allow-list)');
+  // 5. v2.5.0 — ইনভয়েস: লাইন আইটেম + মোট, সব নিজে থেকে বসে।
+  const dbI = freshDb();
+  const cI = { id: C.uid(), code: 'CUST-007', name: 'Israt Jahan', page: 'Israt Investment Property', phone: '01777777777' };
+  dbI.customers.push(cI);
+  dbI.tx.push(
+    { id: 'tx-a', date: '2026-12-01', customerId: cI.id, page: cI.page, paid: 10000, marginPct: 23, rate: 136.5, used: 10, status: 'Running', note: '' },
+    { id: 'tx-b', date: '2026-12-05', customerId: cI.id, page: cI.page, paid: 5000, marginPct: 23, rate: 136.5, used: 5, status: 'Running', note: '' }
+  );
+  const inv = Receipt.buildInvoice(dbI, cI, C);
+  assert.ok(inv, 'invoice builds from a real customer');
+  assert.ok(/^INV-CUST007-\d{8}$/.test(inv.invoiceNo), 'invoice number carries the customer code + date: ' + inv.invoiceNo);
+  assert.strictEqual(inv.dateISO, C.todayISO(), 'invoice date is today (local)');
+  assert.strictEqual(inv.customerName, 'Israt Jahan');
+  assert.strictEqual(inv.page, 'Israt Investment Property');
+  assert.strictEqual(inv.items.length, 2, 'one line item per transaction');
+  assert.strictEqual(inv.items[0].dateLabel, '01/12/2026', 'line items are date-sorted, dd/mm/yyyy');
+  assert.strictEqual(inv.items[0].paid, 10000);
+  assert.strictEqual(inv.items[1].paid, 5000);
+  assert.strictEqual(inv.totals.count, 2);
+  assert.strictEqual(inv.totals.paid, 15000, 'total paid is the sum of the transactions');
+  assert.strictEqual(inv.totals.dollars, C.customerSummary(dbI, cI).received, 'total dollars equals the customer summary');
+  assert.strictEqual(inv.totals.used, 15);
+  assert.strictEqual(inv.totals.remaining, C.customerSummary(dbI, cI).remaining, 'remaining equals the customer summary');
+  assert.strictEqual(inv.totals.status, 'Active');
+  assert.strictEqual(inv.text, C.DEFAULT_INVOICE_TEXT, 'default invoice text when the setting is empty');
+  assert.strictEqual(inv.logo, '', 'default logo setting is empty (app logo)');
+  assert.strictEqual(inv.ownerName, 'এম হক মান্না');
+  // Settings থেকে লেখা/লোগো এলে সেটাই যায়।
+  dbI.settings.invoiceText = 'Custom text.';
+  dbI.settings.invoiceLogo = 'none';
+  const inv2 = Receipt.buildInvoice(dbI, cI, C);
+  assert.strictEqual(inv2.text, 'Custom text.', 'custom invoice text from settings');
+  assert.strictEqual(inv2.logo, 'none', 'custom invoice logo from settings');
+  // লেনদেন না থাকলে আইটেম খালি, মোট শূন্য — তবু ইনভয়েস বনে।
+  const dbE = freshDb();
+  const cE = { id: C.uid(), code: 'CUST-008', name: 'Empty', page: '', phone: '' };
+  dbE.customers.push(cE);
+  const invE = Receipt.buildInvoice(dbE, cE, C);
+  assert.strictEqual(invE.items.length, 0);
+  assert.strictEqual(invE.totals.paid, 0);
+  assert.strictEqual(invE.totals.remaining, 0);
+  assert.strictEqual(Receipt.buildInvoice(dbI, null, C), null, 'no customer -> no invoice');
+
+  console.log('receipt tests passed (receipt values + started template + bridge allow-list + invoice)');
 })();

@@ -18,6 +18,7 @@ const preloadSrc = fs.readFileSync(path.join(REPO, 'preload.js'), 'utf8');
 const htmlSrc = fs.readFileSync(path.join(SRC, 'index.html'), 'utf8');
 const cssSrc = fs.readFileSync(path.join(SRC, 'styles.css'), 'utf8');
 const I18n = require('../src/i18n.js');
+const Core = require('../src/core.js');
 const SI = require('../src/spend-import.js');
 const SyncScript = require('../scripts/pc-firestore-sync.js');
 
@@ -137,10 +138,25 @@ check('P2 dead code/keys/files are gone', () => {
     assert.ok(I18n.STRINGS.en[k] && I18n.STRINGS.bn[k], 'audit label EN+BN: ' + k);
   }
 });
-check('P2 import-fund-loads hides when all loads are logged + days-left hides without dated spend', () => {
-  assert.ok(appSrc.includes('unimportedLoads'), 'unimported-loads count computed');
-  assert.ok(appSrc.includes("unimportedLoads ? `<button class=\"btn\" data-act=\"importFundLoads\">"), 'import button only when loads are pending');
-  assert.ok(appSrc.includes("t('buy.unimportedHint')"), 'unimported hint shown');
+/* v2.5.0: "ডলার কেনা" (buy) সেকশন তুলে দেওয়া হয়েছে (ব্যবহারকারীর
+   সিদ্ধান্ত) — Fund পাতায় আর গড়-রেট কার্ড নেই, কেনার লগ/ইমপোর্ট
+   বোতাম নেই; কিন্তু dollarPurchases ডাটা, ফান্ড এন্ট্রি আর ফান্ড
+   ফর্মের লগ-লিংক আগের মতোই আছে (রিপোর্টের গড় রেটের উৎস)। */
+check('P2 (v2.5.0) Dollar Purchase section + avg-rate card are gone from the Fund page, data intact', () => {
+  assert.ok(!appSrc.includes('buySectionHtml'), 'buy section renderer is gone');
+  assert.ok(!appSrc.includes('purchaseForm'), 'purchase form is gone');
+  assert.ok(!appSrc.includes("data-act=\"newPurchase\""), 'no Add-purchase button');
+  assert.ok(!appSrc.includes("data-act=\"importFundLoads\""), 'no Import-fund-loads button');
+  assert.ok(!appSrc.includes("data-act=\"delPurchase\""), 'no purchase delete button');
+  assert.ok(!appSrc.includes("t('fund.avgRate')"), 'avg-rate KPI card is gone from the Fund page');
+  assert.ok(!appSrc.includes("t('buy."), 'no buy.* key is used in app.js any more');
+  assert.ok(!('buy.title' in I18n.STRINGS.en) && !('buy.title' in I18n.STRINGS.bn), 'dead buy.* keys are gone');
+  assert.ok(!('fund.avgRate' in I18n.STRINGS.en) && !('fund.avgRate' in I18n.STRINGS.bn), 'dead fund.avgRate key is gone');
+  const db = Core.defaultDb();
+  assert.ok(Array.isArray(db.dollarPurchases), 'dollarPurchases data still exists in the default db');
+  assert.ok(Core.ensure({ dollarPurchases: [{ id: 'p1', date: '2026-12-01', usd: 100, rate: 130, bdt: 13000 }] }).dollarPurchases.length === 1, 'existing purchase log survives ensure()');
+  assert.ok(appSrc.includes("t('fund.addToPurchaseLog')"), 'fund form still links loads to the purchase log (report avgRate source)');
+  assert.ok(appSrc.includes('purchaseAvgRate'), 'report profit estimate still uses avgRate internally');
   assert.ok(appSrc.includes('const showDaysLeft = balRows.some(r => r.daysLeft != null);'), 'days-left visibility computed');
   assert.ok(appSrc.includes("showDaysLeft ? `<th class=\"r\">${esc(t('rep.daysLeft'))}</th>` : ''"), 'days-left column conditional');
 });
@@ -169,8 +185,13 @@ check('P3 toggles never show ON when Google is not linked', () => {
 
 /* ---------- P4: placement ---------- */
 check('P4 Show Mumax is in the Bridge section, not Diagnostics', () => {
-  const bridgeIdx = appSrc.indexOf("t('bridge.checkCommands')");
+  /* v2.5.0: the header button also uses t('bridge.checkCommands')
+     (its title) — anchor on the Bridge SECTION in Settings, not on
+     the first occurrence in the file. */
+  const sectIdx = appSrc.indexOf("t('bridge.sectionTitle')");
+  const bridgeIdx = appSrc.indexOf("t('bridge.checkCommands')", sectIdx);
   const showIdx = appSrc.indexOf("data-act=\"showMumax\"", bridgeIdx);
+  assert.ok(sectIdx > 0 && bridgeIdx > sectIdx, 'Bridge section + its check button exist in Settings');
   assert.ok(showIdx > bridgeIdx && showIdx - bridgeIdx < 300, 'Show Mumax sits next to Check for commands now');
   assert.ok(!appSrc.includes('diag.title') || appSrc.indexOf('showMumax') < appSrc.indexOf("t('diag.title')"), 'no Show Mumax inside Diagnostics');
 });
@@ -234,15 +255,15 @@ check('NEW Spend buttons added unchanged to profile + PC customers row', () => {
 });
 
 /* ---------- Versions ---------- */
-check('V1 version is 2.4.6 / code 22 everywhere', () => {
+check('V1 version is 2.5.0 / code 23 everywhere', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '2.4.6');
+  assert.strictEqual(pkg.version, '2.5.0');
   const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-  assert.ok(gradle.includes('versionCode 22') && gradle.includes('versionName "2.4.6"'));
+  assert.ok(gradle.includes('versionCode 23') && gradle.includes('versionName "2.5.0"'));
   const main = fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8');
-  assert.ok(main.includes('error.html?v=2.4.6'));
-  assert.ok(htmlSrc.includes('Version 2.4.6'));
-  assert.ok(!appSrc.includes("'2.4.5'"), 'no stale 2.4.5 fallback in app.js');
+  assert.ok(main.includes('error.html?v=2.5.0'));
+  assert.ok(htmlSrc.includes('Version 2.5.0'));
+  assert.ok(!appSrc.includes("'2.4.6'"), 'no stale 2.4.6 fallback in app.js');
 });
 
 console.log(`review-fixes-246 tests passed (${passed} checks)`);

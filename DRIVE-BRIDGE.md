@@ -1,5 +1,11 @@
 # Drive Bridge — দ্বিমুখী সংযোগ (v2.4.0)
 
+> **v2.5.0 (7 Dec 2026) — সম্পূর্ণ সংযোগ:** কমান্ড এখন ৪টি নয়, **১৪টি** —
+> কাস্টমার/লেনদেন/ফান্ড এডিট, মোট খরচ বসানো, পুরো ডাটা পড়া, আর
+> confirm:true-সহ মোছা। নিচের ৩.৫–৩.১৩ আর ৮ নম্বর দেখুন। ডলার রেট
+> (`baseRate`) আগের মতোই কমান্ড দিয়ে কখনো বদলায় না; Meta ক্যাম্পেইন
+> বা WhatsApp-এ হাত দেওয়ার কোনো কমান্ড নেই, কখনো ছিলও না।
+
 > **v2.4.4 (6 Dec 2026) — দুটো বড় বদল:**
 > 1. **পুরো Drive স্কোপ লাগে:** bridge-কে Mumax-এর লেখা cmd ফাইল পড়তে
 >    হয় — `drive.file` শুধু অ্যাপের নিজের বানানো/খোলা ফাইল দেখে, তাই
@@ -52,12 +58,12 @@
 | ফিল্ড | নিয়ম |
 |---|---|
 | `id` | **আবশ্যক।** ছোট অনন্য স্ট্রিং — শুধু অক্ষর, সংখ্যা, `-`, `_` (প্রথম অক্ষর অক্ষর/সংখ্যা)। `/`, `.`, ফাঁকা — কিছুই চলবে না। উদাহরণ: `mumax-20261206-013000-a1b2`। **ফাইলের নামের id আর body-র id হুবহু এক হতে হবে** — না মিললে কমান্ড চলবে না (`id-mismatch`)। |
-| `kind` | **আবশ্যক।** নিচের ৪টির একটা — আর কিছু নয়। |
+| `kind` | **আবশ্যক।** নিচের ১৪টির একটা — আর কিছু নয়। |
 | `args` | **আবশ্যক** (শুধু `get_state`-এ `{}` বা না থাকলেও চলে)। kind অনুযায়ী আকার নিচে। অচেনা key থাকলে বাতিল। |
 | `requestedAt` | ঐচ্ছিক। থাকলে ISO তারিখ-সময় হতে হবে (যেমন `2026-12-06T01:30:00.000Z`)। |
 | `requestedBy` | ঐচ্ছিক। থাকলে শুধু `"mumax"` হতে হবে — অন্য কিছু হলে বাতিল। |
 
-## ৩. অনুমোদিত কমান্ড (শুধু এই ৪টি — আগে MCP-র allow-list-এর হুবহু একই ছিল; v2.4.4-এ MCP তুলে দেওয়া হয়েছে, তালিকাটা এখন শুধু bridge-এর)
+## ৩. অনুমোদিত কমান্ড (শুধু এই ১৪টি — v2.5.0-এ পূর্ণ করা হয়েছে; আগে MCP-র allow-list-এর হুবহু একই ছিল, v2.4.4-এ MCP তুলে দেওয়া হয়েছে, তালিকাটা এখন শুধু bridge-এর)
 
 ### ৩.১ `add_daily_spend` — দৈনিক খরচ যোগ করা
 
@@ -132,14 +138,17 @@ spendLog এন্ট্রির সঙ্গে মিল রাখতে)। 
 | `lowFundUsd` | সংখ্যা, ০–১০০০০০ |
 | `marginPct` | সংখ্যা, ০–৯৯ |
 | `ownerName` | লেখা, ১–১০০ অক্ষর (দুই পাশের ফাঁকা বাদ দিয়ে) |
-| `templates` | অবজেক্ট — শুধু এই ৭টি key: `update`, `due`, `paused`, `lowbalance`, `complete`, `payment`, `started`; প্রতিটি ১–১০০০ অক্ষরের লেখা |
+| `templates` | অবজেক্ট — শুধু এই ৫টি key: `update`, `due`, `paused`, `lowbalance`, `started`; প্রতিটি ১–১০০০ অক্ষরের লেখা (v2.4.6-এ `complete` + `payment` তুলে দেওয়া হয়েছে — পাঠানোর পথ নেই) |
+| `invoiceText` | লেখা, ০–২০০০ অক্ষর — ইনভয়েসের ডিফল্ট লেখা (খালি থাকলে অ্যাপের ডিফল্ট লেখা বসে) |
+| `invoiceLogo` | `''` (অ্যাপের লোগো), `'none'` (লোগো ছাড়া), বা `data:image/…;base64,…` (আপলোড করা লোগো, ৩০০,০০০ অক্ষর পর্যন্ত) |
+| `syncIntervalHours` | সংখ্যা — সিঙ্ক ইন্টারভালের প্রিসেটের একটা: `1`, `2`, `4`, `6`, `12` (ঘণ্টা) |
 
 **কখনো বদলানো যায় না (এগুলো থাকলে পুরো কমান্ড বাতিল — `forbidden-setting`):**
 `baseRate` (ডলার রেট), fund-সংক্রান্ত যেকোনো key (`fund…`), `mcpEnabled`,
 `deviceName`, token/secret/password-জাতীয় যেকোনো key, আর উপরের তালিকার
 বাইরের যেকোনো key। ভুল মান হলে `invalid-setting-value`।
 
-সফল ফল: `{ "changed": { "theme": "dark", … }, "settings": { "language": …, "theme": …, "lowBalanceUsd": …, "lowFundUsd": …, "marginPct": …, "ownerName": … } }`।
+সফল ফল: `{ "changed": { "theme": "dark", … }, "settings": { "language": …, "theme": …, "lowBalanceUsd": …, "lowFundUsd": …, "marginPct": …, "ownerName": …, "syncIntervalHours": …, "invoiceText": …, "invoiceLogo": "default" | "custom" | "none" } }`।
 
 ### ৩.৪ `get_state` — state.json তাজা করা (no-op কমান্ড)
 
@@ -149,6 +158,173 @@ spendLog এন্ট্রির সঙ্গে মিল রাখতে)। 
 
 কোনো ডাটা বদলায় না — শুধু `state.json` এখনই আবার লেখা হয় (auto-refresh
 বন্ধ থাকলেও)। সফল ফল: `{ "stateRefreshed": true }`।
+
+### ৩.৫ `update_customer` — কাস্টমার এডিট করা (Page URL-সহ)
+
+```json
+{ "id": "…", "kind": "update_customer",
+  "args": { "customer": "CUST-001", "pageUrl": "https://www.facebook.com/rahimshop" },
+  "requestedAt": "…", "requestedBy": "mumax" }
+```
+
+| arg | নিয়ম |
+|---|---|
+| `customer` | **আবশ্যক।** কাস্টমার কোড (`CUST-001`) বা Page নাম — কোড আগে খোঁজা হয়, তারপর Page। Page একাধিক কাস্টমারের হলে `multiple-customers` (তখন কোড দিয়ে লিখুন)। |
+| `name` | ঐচ্ছিক। ১–১০০ অক্ষর। অন্য কাস্টমারের নাম নিলে `duplicate-customer`। |
+| `page` | ঐচ্ছিক। সর্বোচ্চ ২০০ অক্ষর। |
+| `pageUrl` | ঐচ্ছিক। সর্বোচ্চ ৫০০ অক্ষর; খালি নয় এমন হলে `http://` বা `https://` দিয়ে শুরু হতে হবে (খালি দিলে লিংক মুছে যায়)। |
+| `phone` | ঐচ্ছিক। সর্বোচ্চ ৩০ অক্ষর। |
+
+অন্তত একটা ফিল্ড দিতে হবে — কিছু না বদলালে `invalid-args`। সফল ফল:
+`{ "customer": { "code": "CUST-001", "id": "…", "name": "…", "page": "…", "pageUrl": "…", "phone": "…" }, "changed": { "pageUrl": { "from": "…", "to": "…" } } }`।
+
+### ৩.৬ `add_transaction` — কাস্টমারের টাকা পাওয়া লেখা (নতুন Running লেনদেন)
+
+```json
+{ "id": "…", "kind": "add_transaction",
+  "args": { "customer": "Rahim Shop", "paid": 10000, "rate": 136.5, "date": "2026-12-06", "note": "top-up" },
+  "requestedAt": "…", "requestedBy": "mumax" }
+```
+
+| arg | নিয়ম |
+|---|---|
+| `customer` | **আবশ্যক।** কোড বা Page নাম (৩.৫-এর মতোই)। |
+| `paid` | **আবশ্যক।** টাকা (৳), ০-এর বেশি সংখ্যা। |
+| `rate` | **আবশ্যক।** রেট (৳/$), ০-এর বেশি সংখ্যা। |
+| `date` | ঐচ্ছিক। বৈধ `YYYY-MM-DD`; না দিলে আজ (লোকাল)। |
+| `note` | ঐচ্ছিক। সর্বোচ্চ ৫০০ অক্ষর। |
+
+অ্যাপের "নতুন লেনদেন" ফর্মের মতোই বনে: `status: "Running"`, `used: 0`,
+`marginPct` বর্তমান সেটিংস থেকে snapshot, `page` কাস্টমারের Page।
+সফল ফল: `{ "transactionId": "…", "customer": { "code": "…", "name": "…" }, "date": "…", "paid": …, "rate": …, "dollars": …, "remainingUsd": …, "status": "Active" }`।
+(স্টোর করা স্ট্যাটাস `Running`; `calcTx` সেটা `Active` হিসেবে দেখায় —
+অ্যাপের নিয়ম।)
+
+### ৩.৭ `update_transaction` — লেনদেন সংশোধন করা
+
+```json
+{ "id": "…", "kind": "update_transaction",
+  "args": { "id": "tx-1", "paid": 11000, "note": "corrected" },
+  "requestedAt": "…", "requestedBy": "mumax" }
+```
+
+| arg | নিয়ম |
+|---|---|
+| `id` | **আবশ্যক।** লেনদেনের id — `get_data` (৩.১৩) থেকে পাওয়া যায়। |
+| `paid` | ঐচ্ছিক। ০-এর বেশি সংখ্যা। |
+| `rate` | ঐচ্ছিক। ০-এর বেশি সংখ্যা। |
+| `date` | ঐচ্ছিক। বৈধ `YYYY-MM-DD`। |
+| `note` | ঐচ্ছিক। সর্বোচ্চ ৫০০ অক্ষর। |
+
+অন্তত একটা ফিল্ড দিতে হবে। id না মিললে `not-found`। সফল ফল:
+`{ "transactionId": "…", "customer": { "code": "…", "name": "…" }, "changed": { "paid": { "from": …, "to": … } }, "paid": …, "rate": …, "dollars": …, "used": …, "remainingUsd": …, "status": "…" }`।
+
+### ৩.৮ `delete_transaction` — লেনদেন মোছা (শুধু `confirm:true` থাকলে)
+
+```json
+{ "id": "…", "kind": "delete_transaction",
+  "args": { "id": "tx-2", "confirm": true },
+  "requestedAt": "…", "requestedBy": "mumax" }
+```
+
+`confirm: true` না থাকলে `confirm-required` — কিছুই মোছে না। id না
+মিললে `not-found`। সফল ফল — ঠিক কী মোছা হয়েছে তা-ই লেখা থাকে:
+`{ "deleted": { "transactionId": "tx-2", "customer": { "code": "CUST-002", "name": "…" }, "date": "…", "paid": …, "dollars": …, "used": … } }`।
+মোছা এন্ট্রি সিঙ্কে tombstone হয়ে অন্য ডিভাইসেও মোছে।
+
+### ৩.৯ `delete_customer` — কাস্টমার মোছা (তার সব লেনদেনসহ, শুধু `confirm:true` থাকলে)
+
+```json
+{ "id": "…", "kind": "delete_customer",
+  "args": { "customer": "CUST-001", "confirm": true },
+  "requestedAt": "…", "requestedBy": "mumax" }
+```
+
+`customer` কোড বা Page নাম (৩.৫-এর মতোই)। `confirm: true` না থাকলে
+`confirm-required`। সফল ফল:
+`{ "deleted": { "code": "CUST-001", "id": "…", "name": "…", "page": "…", "transactions": 1, "transactionIds": ["tx-1"] } }`।
+কাস্টমার + তার সব লেনদেন — দুটোই tombstone হয়ে সিঙ্কে মোছে।
+
+### ৩.১০ `add_fund` — ফান্ডে ডলার লোড করা
+
+```json
+{ "id": "…", "kind": "add_fund",
+  "args": { "date": "2026-12-06", "source": "Nagad", "rate": 135, "usd": 50, "note": "load" },
+  "requestedAt": "…", "requestedBy": "mumax" }
+```
+
+| arg | নিয়ম |
+|---|---|
+| `rate` | **আবশ্যক।** ০-এর বেশি সংখ্যা। |
+| `usd` | **আবশ্যক।** ০-এর বেশি সংখ্যা। |
+| `date` | ঐচ্ছিক। বৈধ `YYYY-MM-DD`; না দিলে আজ। |
+| `source` | ঐচ্ছিক। ১–১০০ অক্ষর; না দিলে `Bkash` (অ্যাপের ফর্মের ডিফল্ট)। |
+| `note` | ঐচ্ছিক। সর্বোচ্চ ৫০০ অক্ষর। |
+
+অ্যাপের "অ্যাড ফান্ড" ফর্মের মতোই: একই তারিখ+$+রেটের কেনার লগ
+এন্ট্রি থাকলে সেটার সঙ্গে বাঁধা হয়, না থাকলে নতুন লগ এন্ট্রি বনে
+(রিপোর্টের গড় রেটের উৎস)। **রুটিন ফান্ড লোড হাতে করাই নিয়ম** —
+এই কমান্ড শুধু সংশোধন/সম্পূর্ণতার জন্য। সফল ফল:
+`{ "fundId": "…", "date": "…", "source": "…", "rate": …, "usd": …, "costBdt": …, "purchaseId": "…", "purchaseCreated": true }`।
+
+### ৩.১১ `update_fund` — ফান্ড এন্ট্রি সংশোধন করা
+
+```json
+{ "id": "…", "kind": "update_fund",
+  "args": { "id": "f-1", "usd": 60 },
+  "requestedAt": "…", "requestedBy": "mumax" }
+```
+
+| arg | নিয়ম |
+|---|---|
+| `id` | **আবশ্যক।** ফান্ড এন্ট্রির id — `get_data` (৩.১৩) থেকে। |
+| `date` / `source` / `rate` / `usd` / `note` | ঐচ্ছিক — ৩.১০-এর নিয়মই। অন্তত একটা দিতে হবে। |
+
+লিংকড কেনার লগ এন্ট্রি থাকলে সেটাও আপডেট হয় (ফান্ড ফর্মের মতোই)।
+সফল ফল: `{ "fundId": "…", "changed": { "usd": { "from": …, "to": … } }, "date": "…", "source": "…", "rate": …, "usd": …, "costBdt": …, "purchaseUpdated": true }`।
+
+### ৩.১২ `delete_fund` — ফান্ড এন্ট্রি মোছা (শুধু `confirm:true` থাকলে)
+
+```json
+{ "id": "…", "kind": "delete_fund",
+  "args": { "id": "f-1", "confirm": true },
+  "requestedAt": "…", "requestedBy": "mumax" }
+```
+
+`confirm: true` না থাকলে `confirm-required`। অ্যাপের হাতে মোছার
+মতোই: শুধু ফান্ড এন্ট্রি মোছে — লিংকড কেনার লগ এন্ট্রি থাকলে সেটা
+থেকে যায় (রিপোর্টের ইতিহাস)। সফল ফল:
+`{ "deleted": { "fundId": "…", "date": "…", "source": "…", "rate": …, "usd": …, "costBdt": … } }`।
+
+### ৩.১৩ `set_total_spend` — লেনদেনের মোট খরচ বসানো
+
+```json
+{ "id": "…", "kind": "set_total_spend",
+  "args": { "campaign": "Rahim Shop", "total": 20 },
+  "requestedAt": "…", "requestedBy": "mumax" }
+```
+
+| arg | নিয়ম |
+|---|---|
+| `campaign` | **আবশ্যক।** কাস্টমারের **Page নাম, হুবহু** (৩.১-এর মতোই) — একাধিক মিললে `multiple-customers`, না মিললে `customer-not-found`। |
+| `total` | **আবশ্যক।** এখন পর্যন্ত মোট ব্যবহৃত ডলার — ০ বা তার বেশি সংখ্যা। |
+
+অ্যাপের "Set Total Spend" বোতামের মতোই: ওই কাস্টমারের **সর্বশেষ
+Running** লেনদেনের `used`-এ সরাসরি বসে (কোনো উপরের সীমা নেই —
+প্রাপ্তের বেশি হলে বাড়তি অংশ Due হয়)। Running লেনদেন না থাকলে
+`no-running-tx`। সফল ফল:
+`{ "customer": { "code": "…", "name": "…" }, "transactionId": "…", "previousUsedUsd": …, "usedUsd": …, "remainingUsd": …, "status": "…", "dueBdt": … }`।
+
+### ৩.১৪ `get_data` — পুরো ডাটা পড়া
+
+```json
+{ "id": "…", "kind": "get_data", "args": {}, "requestedAt": "…", "requestedBy": "mumax" }
+```
+
+কিছুই বদলায় না — শুধু পুরো ডাটা ফেরে (লেনদেন/ফান্ডের id পেতে এটাই
+ব্যবহার করুন): `{ "generatedAt": "…", "counts": { "customers": …, "transactions": …, "fund": …, "dollarPurchases": … }, "customers": […], "transactions": […], "fund": […], "dollarPurchases": […] }`।
+এতে টোকেন/পাসওয়ার্ড/কনফিগ কিছু থাকে না — শুধু ব্যবহারকারীর নিজের
+রেকর্ড (নাম, Page, ফোন, টাকা, খরচ)।
 
 ## ৪. ফল ফাইলের আকার
 
@@ -190,7 +366,9 @@ spendLog এন্ট্রির সঙ্গে মিল রাখতে)। 
   থাকলে) — ২ ঘণ্টার প্রথম টিকের অপেক্ষায় নয়; টোকেন না থাকলে চক্রটি
   `not-linked` হয়ে স্ট্যাটাস লাইনে দেখায়।
 - Settings → Drive-এ **"এখনই কমান্ড দেখুন"** বোতাম চাপলে এখনই একবার
-  দেখা হয়। v2.4.1 থেকে: টোকেন না থাকলেও বোতামটি চাপা যায় — চাপ দিলে
+  দেখা হয় — v2.5.0 থেকে **হেডারেও একই বোতাম** আছে (সিঙ্ক পিলের পাশে,
+  "কমান্ড চেক" — ফোনে আইকন-মাত্র), পাশে শেষ চেকের সময়সহ।
+  v2.4.1 থেকে: টোকেন না থাকলেও বোতামটি চাপা যায় — চাপ দিলে
   আবার Google সাইন-ইন চেষ্টা হয় (PC-তে পপ-আপ, ফোনে consent), তারপর
   দেখা চলতে থাকে।
 - Google লিংক না থাকলে কমান্ড **কখনো চলে না** — ফাইল পড়াও হয় না,
@@ -227,18 +405,20 @@ spendLog এন্ট্রির সঙ্গে মিল রাখতে)। 
 | `not-an-object` | JSON অবজেক্ট নয় (অ্যারে/সংখ্যা/লেখা) |
 | `invalid-id` | id নেই বা ভুল আকারের |
 | `id-mismatch` | ফাইলের নামের id আর body-র id মেলে না |
-| `unknown-kind` | kind চারটির একটা নয় |
+| `unknown-kind` | kind ১৪টির একটা নয় |
 | `invalid-requested-by` | `requestedBy` `"mumax"` নয় |
-| `invalid-args` | args ভুল আকারের / অচেনা key / `get_state`-এ args আছে |
+| `invalid-args` | args ভুল আকারের / অচেনা key / `get_state`/`get_data`-এ args আছে / বদলানোর মতো কিছু দেওয়া হয়নি |
 | `invalid-date` | `date` বৈধ `YYYY-MM-DD` নয় |
 | `invalid-amount` | `amount` সংখ্যা নয় বা ০-এর বেশি নয় |
 | `forbidden-setting` | নিষিদ্ধ সেটিংস key (baseRate / fund / mcpEnabled / …) |
 | `invalid-setting-value` | সেটিংসের মান সীমার বাইরে |
-| `customer-not-found` | ওই Page নামে কোনো কাস্টমার নেই |
+| `customer-not-found` | ওই কোড বা Page নামে কোনো কাস্টমার নেই |
 | `multiple-customers` | একাধিক কাস্টমারের একই Page নাম |
 | `no-running-tx` | কাস্টমারের কোনো Running লেনদেন নেই |
 | `overspend` | বাকি ব্যালেন্সের বেশি খরচ (`allowOverspend` ছাড়া) |
 | `duplicate-customer` | একই নামে কাস্টমার আগেই আছে |
+| `confirm-required` | মোছার কমান্ডে `confirm: true` নেই — কিছুই মোছে না |
+| `not-found` | ওই id-র লেনদেন/ফান্ড এন্ট্রি নেই (`get_data` দিয়ে id দেখুন) |
 | `execution-failed` | চালাতে গিয়ে অন্য কোনো ব্যর্থতা |
 
 কোনো ভুল কমান্ড **আংশিক চলে না** — যাচাইয়ে আটকালে কিছুই বদলায় না,
@@ -246,12 +426,23 @@ spendLog এন্ট্রির সঙ্গে মিল রাখতে)। 
 
 ## ৮. যা কখনো হয় না (নিরাপত্তা)
 
-- **ফান্ড কখনো বদলায় না** — কোনো কমান্ডে fund লেখা/বদলানো/মোছা নেই।
-- **ডলার রেট (`baseRate`) কখনো বদলায় না।**
-- **মুছে ফেলা কখনো হয় না** — কাস্টমার/লেনদেন/ফান্ড/ডাটা মোছার
-  কোনো কমান্ড নেই; `delete` জাতীয় kind-ও নেই।
+- **ডলার রেট (`baseRate`) কখনো বদলায় না** — `update_setting`-এও
+  নিষিদ্ধ (`forbidden-setting`)।
+- **অনুমতি ছাড়া কিছু হয় না** — কমান্ড শুধু তখনই লেখা হয় যখন
+  ব্যবহারকারী ঠিক সেই কাজটাই বলেন/অনুমোদন করেন। একমাত্র ব্যতিক্রম
+  অনুমোদিত শিডিউল (২ ঘণ্টার খরচ সিঙ্ক, ক্যাম্পেইন চেক)।
+- **চুপচাপ মোছা হয় না** — `delete_customer` / `delete_transaction` /
+  `delete_fund` শুধু `confirm: true` থাকলেই চলে, আর ফল ফাইলে ঠিক কী
+  মোছা হয়েছে তা লেখা থাকে। ব্যবহারকারী ঠিক সেই মোছাটা স্পষ্ট করে
+  না বললে মোছার কমান্ড লেখাই হয় না।
+- **ফান্ড রুটিনে বদলায় না** — ফান্ড লোড হাতে করাই নিয়ম;
+  `add_fund` / `update_fund` শুধু সংশোধন/সম্পূর্ণতার জন্য।
+- **Meta ক্যাম্পেইন / WhatsApp কখনো ছোঁয়া হয় না** — bridge শুধু
+  অ্যাপের নিজের ডাটার জন্য; ক্যাম্পেইনের বাজেট/টার্গেটিং/কপি/
+  স্ট্যাটাস বদলানো বা WhatsApp পাঠানোর কোনো কমান্ড নেই।
 - **টাকা সরাসরি ছোঁয়া হয় না** — খরচ শুধু `add_daily_spend`-এর
-  নির্ধারিত পথে (Running লেনদেনে, dedup-সহ) যোগ হয়।
+  নির্ধারিত পথে (Running লেনদেনে, dedup-সহ) বা `set_total_spend`-এ
+  (Running লেনদেনের `used`-এ সরাসরি) যোগ হয়।
 - **গোপন কিছু কখনো Drive-এ যায় না** — `state.json` আগের মতোই
   whitelist + sanitizer + assertNoSecrets দিয়ে বানানো হয়; কমান্ড
   বা ফল ফাইলে টোকেন/পাসওয়ার্ড/কনফিগ থাকে না।
@@ -263,7 +454,8 @@ Settings → Drive-এ **"দ্বিমুখী Drive সংযোগ"** অ�
 কমান্ড (id + kind + সময়) বা "এখনো কোনো কমান্ড আসেনি", auto-refresh
 টগল (ডিফল্ট ON), "এখনই কমান্ড দেখুন" বোতাম। প্রতিটি কমান্ড
 (received / executed / rejected / duplicate-skipped) Settings-এর
-Activity log-এ অডিট এন্ট্রি হিসেবে থাকে।
+Activity log-এ অডিট এন্ট্রি হিসেবে থাকে। v2.5.0 থেকে হেডারেও
+"কমান্ড চেক" বোতাম আছে (সিঙ্ক পিলের পাশে) — শেষ চেকের সময়সহ।
 
 ## ১০. লেখার সময় মনে রাখার তালিকা (Mumax-এর জন্য)
 
@@ -271,7 +463,7 @@ Activity log-এ অডিট এন্ট্রি হিসেবে থাক
 2. ফাইলের নাম: `cmd-<id>.json` — id ছোট, অনন্য, শুধু
    অক্ষর/সংখ্যা/`-`/`_`।
 3. body-র `id` আর ফাইলের নামের `id` **একই** হতে হবে।
-4. `kind` শুধু ৪টির একটা; `args` ঠিক আকারে; `requestedBy: "mumax"`।
+4. `kind` শুধু ১৪টির একটা; `args` ঠিক আকারে; `requestedBy: "mumax"`।
 5. `campaign` = Page নাম **হুবহু** (অ্যাপে যেমন লেখা আছে)।
 6. ফল দেখতে `cmd-<id>.result.json` পড়ুন — `ok: true` হলে চলেছে,
    `ok: false` হলে `error` কোড দেখুন (উপরে ৭ নম্বর)।
@@ -279,3 +471,9 @@ Activity log-এ অডিট এন্ট্রি হিসেবে থাক
    সিঙ্ক-চক্রে (ডিফল্ট ২ ঘণ্টা), অথবা ব্যবহারকারী "এখনই কমান্ড
    দেখুন" চাপলে। অ্যাপ বন্ধ থাকলে কমান্ড অপেক্ষা করবে — হারাবে না।
 8. একই id দিয়ে দুইবার লিখবেন না — দ্বিতীয়বার ডুপ্লিকেট-বাদ হবে।
+9. মোছার কমান্ড (`delete_*`) শুধু ব্যবহারকারী ঠিক সেই মোছাটা
+   স্পষ্ট করে বললেই, `confirm: true`-সহ লিখুন — ফল ফাইলে ঠিক কী
+   মোছা হয়েছে তা দেখে নিন।
+10. লেনদেন/ফান্ডের id লাগলে আগে `get_data` চালান — id ছাড়া
+    `update_transaction` / `delete_transaction` / `update_fund` /
+    `delete_fund` লেখা যায় না।

@@ -22,12 +22,19 @@
   };
 
 
+  /* v2.5.0 — ইনভয়েসের ডিফল্ট সেটিংস: invoiceText (Settings-এ
+     বদলানো যায়), invoiceLogo ('' = অ্যাপের নিজের লোগো,
+     'none' = লোগো ছাড়া, data:image/... = আপলোড করা লোগো)।
+     ensure() পুরনো db-তেও এগুলো যোগ করে — আগের সেটিংস কিছু
+     বদলায় না (lowBalanceUsd-এর ডিফল্ট আগের মতোই ৫)। */
+  const DEFAULT_INVOICE_TEXT = 'ধন্যবাদ — আপনার পেমেন্টের জন্য কৃতজ্ঞ। উপরের তালিকায় আপনার সব লেনদেন ও বর্তমান ব্যালান্স দেওয়া আছে। কোনো প্রশ্ন থাকলে আমাদের সঙ্গে যোগাযোগ করুন।';
   function defaultDb() {
     return {
       version: 1,
       settings: {
         baseRate: 136.5, marginPct: 23, lowFundUsd: 50, lowBalanceUsd: 5,
-        ownerName: 'এম হক মান্না', theme: 'light', templates: { ...DEFAULT_TEMPLATES }
+        ownerName: 'এম হক মান্না', theme: 'light', templates: { ...DEFAULT_TEMPLATES },
+        invoiceText: DEFAULT_INVOICE_TEXT, invoiceLogo: ''
       },
       customers: [], tx: [], fund: [], dollarPurchases: []
     };
@@ -190,7 +197,7 @@
   }
 
   return {
-    EPS, DEFAULT_TEMPLATES, defaultDb, ensure, uid, todayISO, nextCustId, customerRate, waNumber,
+    EPS, DEFAULT_TEMPLATES, DEFAULT_INVOICE_TEXT, defaultDb, ensure, uid, todayISO, nextCustId, customerRate, waNumber,
     calcTx, fundSummary, purchaseAvgRate, customerSummary, profitOf, messageFor, waLink, campaignDateTime
   };
 });

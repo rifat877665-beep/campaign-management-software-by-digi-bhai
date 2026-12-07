@@ -91,7 +91,7 @@ console.log('bridge naming: ok');
   bad(JSON.stringify(goodCmd({ id: 'a/b' })), 'invalid-id');
   bad(JSON.stringify(goodCmd({ id: '' })), 'invalid-id');
   bad(JSON.stringify(goodCmd({ kind: 'delete_all' })), 'unknown-kind');
-  bad(JSON.stringify(goodCmd({ kind: 'add_fund' })), 'unknown-kind');
+  bad(JSON.stringify(goodCmd({ kind: 'send_whatsapp' })), 'unknown-kind');
   bad(JSON.stringify(goodCmd({ requestedBy: 'someone-else' })), 'invalid-requested-by');
   bad(JSON.stringify(goodCmd({ requestedAt: 'yesterday' })), 'invalid-args');
   bad(JSON.stringify(goodCmd({ args: 'nope' })), 'invalid-args');
@@ -439,6 +439,156 @@ async function driveClientTests() {
     await new Promise(res => mock.server.close(res));
   }
 }
+
+/* ---------- 12. v2.5.0 — full bridge: update_customer, transactions,
+   fund, set_total_spend, get_data, new update_setting keys ---------- */
+(function v250Commands() {
+  const exec = (db, cmd) => Bridge.executeCommand(db, cmd, bridgeDeps(db));
+  const throwsCode = (db, cmd, code) => {
+    let e = null;
+    try { exec(db, cmd); } catch (err) { e = err; }
+    assert.ok(e && e.code === code, 'expected ' + code + ', got ' + (e && e.code) + ' for ' + JSON.stringify(cmd));
+    return e;
+  };
+  // validate-time rejections (parseCommandFile) — executeCommand does not
+  // re-validate; the bridge path always parses first.
+  const badParse = (cmd, code) => {
+    const r = Bridge.parseCommandFile(JSON.stringify(cmd));
+    assert.strictEqual(r.ok, false, 'must reject: ' + JSON.stringify(cmd));
+    assert.strictEqual(r.error, code, 'expected ' + code + ', got ' + r.error + ' for ' + JSON.stringify(cmd));
+  };
+
+  // --- update_customer: by code, by Page; pageUrl; errors ---
+  let db = seedDb();
+  let out = exec(db, { id: 'u-1', kind: 'update_customer', args: { customer: 'CUST-001', pageUrl: 'https://www.facebook.com/rahimshop' } });
+  assert.strictEqual(out.result.customer.pageUrl, 'https://www.facebook.com/rahimshop', 'pageUrl is set by code');
+  assert.strictEqual(out.result.changed.pageUrl.to, 'https://www.facebook.com/rahimshop');
+  assert.deepStrictEqual(out.outbox, [{ type: 'customers', id: 'c-rahim' }]);
+  out = exec(db, { id: 'u-2', kind: 'update_customer', args: { customer: 'karim store', phone: '01900000000', name: 'Karim Uddin' } });
+  assert.strictEqual(out.result.customer.name, 'Karim Uddin', 'matched by Page name (case-insensitive)');
+  assert.strictEqual(db.customers[1].phone, '01900000000');
+  badParse({ id: 'u-3', kind: 'update_customer', args: { customer: 'CUST-001' } }, 'invalid-args'); // nothing to change
+  badParse({ id: 'u-4', kind: 'update_customer', args: { customer: 'CUST-001', pageUrl: 'ftp://x' } }, 'invalid-args');
+  throwsCode(db, { id: 'u-5', kind: 'update_customer', args: { customer: 'CUST-001', name: 'Karim Uddin' } }, 'duplicate-customer');
+  throwsCode(db, { id: 'u-6', kind: 'update_customer', args: { customer: 'Nobody', phone: '01' } }, 'customer-not-found');
+  badParse({ id: 'u-7', kind: 'update_customer', args: { customer: 'CUST-001', unknownField: 1 } }, 'invalid-args');
+  const dbAmb = seedDb();
+  dbAmb.customers.push({ id: 'c-dup', code: 'CUST-003', name: 'Rahim Two', page: 'Rahim Shop', phone: '' });
+  throwsCode(dbAmb, { id: 'u-8', kind: 'update_customer', args: { customer: 'Rahim Shop', phone: '01' } }, 'multiple-customers');
+  assert.strictEqual(db.customers.length, 2, 'rejected update must not change the db');
+
+  // --- add_transaction: creates a Running tx (Israt case) ---
+  db = seedDb();
+  out = exec(db, { id: 't-1', kind: 'add_transaction', args: { customer: 'Karim Store', paid: 10000, rate: 136.5, date: '2026-12-06', note: 'top-up' } });
+  assert.strictEqual(out.result.transactionId.length > 0, true);
+  assert.strictEqual(out.result.status, 'Active', 'calcTx reports a Running tx as Active');
+  assert.strictEqual(out.result.dollars, 56.41, 'net 7700 / 136.5 = 56.41 dollars');
+  assert.strictEqual(out.result.remainingUsd, 56.41);
+  assert.strictEqual(db.tx.length, 3, 'a new transaction is added');
+  assert.deepStrictEqual(out.outbox, [{ type: 'tx', id: out.result.transactionId }]);
+  const nt = db.tx.find(x => x.id === out.result.transactionId);
+  assert.strictEqual(nt.status, 'Running', 'stored status is Running (like the app form)');
+  assert.strictEqual(nt.marginPct, 23, 'margin snapshots current settings');
+  assert.strictEqual(nt.used, 0);
+  badParse({ id: 't-2', kind: 'add_transaction', args: { customer: 'Karim Store', paid: 0, rate: 136.5 } }, 'invalid-amount');
+  throwsCode(db, { id: 't-3', kind: 'add_transaction', args: { customer: 'Ghost Page', paid: 100, rate: 100 } }, 'customer-not-found');
+
+  // --- update_transaction: correct paid/rate/date/note ---
+  out = exec(db, { id: 't-4', kind: 'update_transaction', args: { id: 'tx-1', paid: 11000, note: 'corrected' } });
+  assert.strictEqual(out.result.changed.paid.from, 10000);
+  assert.strictEqual(out.result.changed.paid.to, 11000);
+  assert.strictEqual(out.result.changed.note.to, 'corrected');
+  assert.strictEqual(db.tx[0].paid, 11000);
+  badParse({ id: 't-5', kind: 'update_transaction', args: { id: 'tx-1' } }, 'invalid-args');
+  throwsCode(db, { id: 't-6', kind: 'update_transaction', args: { id: 'nope', paid: 100 } }, 'not-found');
+
+  // --- delete_transaction: confirm required; result reports what was deleted ---
+  db = seedDb();
+  badParse({ id: 'd-1', kind: 'delete_transaction', args: { id: 'tx-2' } }, 'confirm-required');
+  assert.strictEqual(db.tx.length, 2, 'no confirm = no delete');
+  out = exec(db, { id: 'd-2', kind: 'delete_transaction', args: { id: 'tx-2', confirm: true } });
+  assert.strictEqual(out.result.deleted.transactionId, 'tx-2');
+  assert.strictEqual(out.result.deleted.customer.code, 'CUST-002');
+  assert.strictEqual(out.result.deleted.paid, 5000);
+  assert.deepStrictEqual(out.tombstones, [{ type: 'tx', id: 'tx-2' }]);
+  assert.strictEqual(db.tx.length, 1);
+  throwsCode(db, { id: 'd-3', kind: 'delete_transaction', args: { id: 'tx-2', confirm: true } }, 'not-found');
+
+  // --- delete_customer: customer + their transactions, tombstones for all ---
+  db = seedDb();
+  badParse({ id: 'd-4', kind: 'delete_customer', args: { customer: 'CUST-001' } }, 'confirm-required');
+  assert.strictEqual(db.customers.length, 2, 'no confirm = no delete');
+  out = exec(db, { id: 'd-5', kind: 'delete_customer', args: { customer: 'Rahim Shop', confirm: true } });
+  assert.strictEqual(out.result.deleted.code, 'CUST-001');
+  assert.strictEqual(out.result.deleted.transactions, 1);
+  assert.deepStrictEqual(out.result.deleted.transactionIds, ['tx-1']);
+  assert.deepStrictEqual(out.tombstones, [{ type: 'customers', id: 'c-rahim' }, { type: 'tx', id: 'tx-1' }]);
+  assert.strictEqual(db.customers.length, 1);
+  assert.strictEqual(db.tx.length, 1);
+
+  // --- add_fund / update_fund / delete_fund ---
+  db = seedDb();
+  out = exec(db, { id: 'f-1', kind: 'add_fund', args: { date: '2026-12-06', source: 'Nagad', rate: 135, usd: 50, note: 'load' } });
+  assert.strictEqual(out.result.fundId.length > 0, true);
+  assert.strictEqual(out.result.costBdt, 6750);
+  assert.strictEqual(out.result.purchaseCreated, true, 'a linked purchase-log entry is created (fund form behaviour)');
+  assert.strictEqual(db.fund.length, 2);
+  assert.strictEqual(db.dollarPurchases.length, 1, 'purchase log gains the linked entry');
+  assert.strictEqual(db.dollarPurchases[0].fundId, out.result.fundId);
+  const fundId = out.result.fundId;
+  out = exec(db, { id: 'f-2', kind: 'update_fund', args: { id: fundId, usd: 60 } });
+  assert.strictEqual(out.result.changed.usd.from, 50);
+  assert.strictEqual(out.result.changed.usd.to, 60);
+  assert.strictEqual(out.result.purchaseUpdated, true, 'linked purchase entry follows the fund edit');
+  assert.strictEqual(db.dollarPurchases[0].usd, 60);
+  badParse({ id: 'f-3', kind: 'update_fund', args: { id: fundId } }, 'invalid-args');
+  badParse({ id: 'f-4', kind: 'delete_fund', args: { id: fundId } }, 'confirm-required');
+  assert.strictEqual(db.fund.length, 2, 'no confirm = no delete');
+  out = exec(db, { id: 'f-5', kind: 'delete_fund', args: { id: fundId, confirm: true } });
+  assert.strictEqual(out.result.deleted.fundId, fundId);
+  assert.strictEqual(out.result.deleted.usd, 60);
+  assert.deepStrictEqual(out.tombstones, [{ type: 'fund', id: fundId }]);
+  assert.strictEqual(db.fund.length, 1);
+  assert.strictEqual(db.dollarPurchases.length, 1, 'linked purchase entry stays (app manual-delete behaviour)');
+
+  // --- set_total_spend: cumulative used for the Running tx ---
+  db = seedDb();
+  out = exec(db, { id: 's-1', kind: 'set_total_spend', args: { campaign: 'Rahim Shop', total: 20 } });
+  assert.strictEqual(out.result.previousUsedUsd, 10);
+  assert.strictEqual(out.result.usedUsd, 20);
+  assert.strictEqual(out.result.remainingUsd, 36.41);
+  assert.strictEqual(db.tx[0].used, 20);
+  throwsCode(db, { id: 's-2', kind: 'set_total_spend', args: { campaign: 'Karim Store', total: 5 } }, 'no-running-tx');
+  badParse({ id: 's-3', kind: 'set_total_spend', args: { campaign: 'Rahim Shop', total: -1 } }, 'invalid-amount');
+
+  // --- get_data: full read ---
+  out = exec(db, { id: 'g-1', kind: 'get_data', args: {} });
+  assert.strictEqual(out.changed, false);
+  assert.deepStrictEqual(out.result.counts, { customers: 2, transactions: 2, fund: 1, dollarPurchases: 0 });
+  assert.strictEqual(out.result.customers.length, 2);
+  assert.strictEqual(out.result.transactions[0].id, 'tx-1');
+  assert.strictEqual(out.result.fund[0].id, 'f-1');
+  out.result.customers[0].name = 'MUTATED';
+  assert.notStrictEqual(db.customers[0].name, 'MUTATED', 'get_data returns copies, not live references');
+  badParse({ id: 'g-2', kind: 'get_data', args: { foo: 1 } }, 'invalid-args');
+
+  // --- update_setting: new keys (invoice text/logo, sync interval) ---
+  db = seedDb();
+  out = exec(db, { id: 's-4', kind: 'update_setting', args: { settings: { invoiceText: 'Thank you.', syncIntervalHours: 4 } } });
+  assert.strictEqual(db.settings.invoiceText, 'Thank you.');
+  assert.strictEqual(db.settings.syncIntervalHours, 4);
+  assert.strictEqual(out.result.settings.invoiceLogo, 'default');
+  out = exec(db, { id: 's-5', kind: 'update_setting', args: { settings: { invoiceLogo: 'none' } } });
+  assert.strictEqual(db.settings.invoiceLogo, 'none');
+  assert.strictEqual(out.result.settings.invoiceLogo, 'none');
+  const logoUrl = 'data:image/png;base64,iVBORw0KGgo=';
+  out = exec(db, { id: 's-6', kind: 'update_setting', args: { settings: { invoiceLogo: logoUrl } } });
+  assert.strictEqual(out.result.settings.invoiceLogo, 'custom');
+  throwsCode(db, { id: 's-7', kind: 'update_setting', args: { settings: { syncIntervalHours: 3 } } }, 'invalid-setting-value');
+  throwsCode(db, { id: 's-8', kind: 'update_setting', args: { settings: { invoiceLogo: 'https://example.com/logo.png' } } }, 'invalid-setting-value');
+  throwsCode(db, { id: 's-9', kind: 'update_setting', args: { settings: { invoiceText: 42 } } }, 'invalid-setting-value');
+  console.log('bridge v2.5.0 commands: ok (update_customer, add/update/delete tx, fund, set_total_spend, get_data, new settings)');
+})();
 
 (async () => {
   await sharedWithMcp();

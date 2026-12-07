@@ -80,8 +80,63 @@
     return lines.filter(function (x) { return x != null; }).join('\n');
   }
 
+  /* v2.5.0 — ইনভয়েসের ডাটা: কাস্টমারের সব লেনদেন (লাইন আইটেম)
+     + মোট (প্রদত্ত, প্রাপ্ত ডলার, ব্যবহৃত, অবশিষ্ট/বকেয়া)।
+     রসিদের মতোই: সব সংখ্যা আসল tx রেকর্ড থেকে (core.calcTx /
+     customerSummary) — কখনো কোনো সংখ্যা বানানো হয় না। তারিখ,
+     কাস্টমার, লাইন আইটেম, মোট — সব নিজে থেকে বসে; লেখা
+     (invoiceText) আর লোগো (invoiceLogo) Settings থেকে আসে। */
+  function buildInvoice(db, customer, C) {
+    if (!db || !customer || !C) return null;
+    var txs = ((db.tx || []).filter(function (x) { return x.customerId === customer.id; }) || [])
+      .sort(function (a, b) { return String(a.date || '').localeCompare(String(b.date || '')); });
+    var s = C.customerSummary(db, customer);
+    var items = txs.map(function (tx) {
+      var k = C.calcTx(tx);
+      return {
+        txId: tx.id,
+        dateISO: String(tx.date || '').slice(0, 10),
+        dateLabel: fmtDate(tx.date),
+        paid: k.paid,
+        rate: k.rate,
+        dollars: k.dollars,
+        used: k.used,
+        remaining: k.remaining,
+        status: k.status,
+        note: String(tx.note || '')
+      };
+    });
+    var today = new Date();
+    var stamp = today.getFullYear() + String(today.getMonth() + 1).padStart(2, '0') + String(today.getDate()).padStart(2, '0');
+    var todayISO = (C.todayISO ? C.todayISO() : today.toISOString().slice(0, 10));
+    return {
+      invoiceNo: 'INV-' + String(customer.code || customer.id || '').replace(/[^A-Za-z0-9]/g, '') + '-' + stamp,
+      dateISO: todayISO,
+      dateLabel: fmtDate(todayISO),
+      customerId: customer.id,
+      customerName: customer.name || '',
+      page: customer.page || '',
+      phone: customer.phone || '',
+      ownerName: (db.settings && db.settings.ownerName) || '',
+      text: (db.settings && typeof db.settings.invoiceText === 'string' && db.settings.invoiceText.trim())
+        ? db.settings.invoiceText : (C.DEFAULT_INVOICE_TEXT || ''),
+      logo: (db.settings && typeof db.settings.invoiceLogo === 'string') ? db.settings.invoiceLogo : '',
+      items: items,
+      totals: {
+        count: items.length,
+        paid: s.paid,
+        dollars: s.received,
+        used: s.used,
+        remaining: s.remaining,
+        dueBdt: s.dueBdt || 0,
+        status: s.status
+      }
+    };
+  }
+
   return {
     fmtDate: fmtDate, usd2: usd2, bdt2: bdt2,
-    buildReceipt: buildReceipt, receiptShareText: receiptShareText
+    buildReceipt: buildReceipt, receiptShareText: receiptShareText,
+    buildInvoice: buildInvoice
   };
 });
