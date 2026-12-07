@@ -30,17 +30,23 @@ function check(name, fn) {
   console.log('PASS ' + name);
 }
 
-/* ---------- 1. Header Command Check button ---------- */
-check('header Command Check button sits next to the sync pill + last-checked time', () => {
+/* ---------- 1. Header Command Check button ----------
+   v2.5.2 — the "last checked" span was REMOVED from the header (item
+   13: it caused the phone header overflow). The time still lives in
+   Settings → Drive/Bridge ("last command" line, #bridgeCmdLine), and
+   the i18n key stays (other surfaces use it). render() now also
+   refreshes the FAB (updateFab) between the header and the badges. */
+check('header Command Check button sits next to the sync pill (no last-checked span since v2.5.2)', () => {
   assert.ok(htmlSrc.includes('id="bridgeCheckBtn"'), 'header button exists');
   assert.ok(htmlSrc.includes('data-act="checkBridge"'), 'header button runs checkBridge');
-  assert.ok(htmlSrc.includes('id="bridgeLastChecked"'), 'last-checked span exists');
+  assert.ok(!htmlSrc.includes('id="bridgeLastChecked"'), 'v2.5.2: last-checked span removed from the header (overflow)');
+  assert.ok(appSrc.includes('id="bridgeCmdLine"') || appSrc.includes("bridgeLastCommandText()"), 'last-checked time lives in Settings → Bridge');
   const pillIdx = htmlSrc.indexOf('id="syncPill"');
   const btnIdx = htmlSrc.indexOf('id="bridgeCheckBtn"');
   assert.ok(pillIdx > 0 && btnIdx > pillIdx, 'button is right after the sync pill');
   assert.ok(appSrc.includes('function updateBridgeHeader()'), 'updateBridgeHeader exists');
   assert.ok(appSrc.includes("$('#bridgeCheckBtn').addEventListener('click', () => actions.checkBridge())"), 'header button calls the same checkBridge action');
-  assert.ok(appSrc.includes('updateBridgeHeader();\n  refreshProofBadges();'), 'render() refreshes the header');
+  assert.ok(appSrc.includes('updateBridgeHeader();\n  updateFab();\n  refreshProofBadges();'), 'render() refreshes the header, then the FAB, then the badges');
   assert.ok(appSrc.includes('bridgeLastCommand') && appSrc.includes('bridgeLastStateAt'), 'last-checked time comes from bridgeLastCommand / bridgeLastStateAt');
   assert.ok(I18n.STRINGS.en['bridge.checkHeader'] && I18n.STRINGS.bn['bridge.checkHeader'], 'checkHeader key EN+BN');
   assert.ok(I18n.STRINGS.en['bridge.lastCheckedShort'] && I18n.STRINGS.bn['bridge.lastCheckedShort'], 'lastCheckedShort key EN+BN');

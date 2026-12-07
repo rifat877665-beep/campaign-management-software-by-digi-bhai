@@ -556,25 +556,17 @@ function updateSyncPill() {
   const authLine = $('#authStatus');
   if (authLine) authLine.textContent = authStatusText();
 }
-/* v2.5.0 — হেডারের "কমান্ড চেক" বোতাম + পাশের "শেষ চেক" সময়:
-   Settings-এর checkBridge বোতামের মতোই কাজ করে (একই অ্যাকশন)।
-   সময়: শেষ কমান্ডের সময় (bridgeLastCommand.at), না থাকলে শেষ
-   state তাজা করার সময় (bridgeLastStateAt) — দুটোই settings-এ
-   আগে থেকেই আছে। কখনো চেক না হলে ফাঁকা থাকে (আন্দাজি সময় নয়)। */
+/* v2.5.0 — হেডারের "কমান্ড চেক" বোতাম: Settings-এর checkBridge
+   বোতামের মতোই কাজ করে (একই অ্যাকশন)।
+   v2.5.2 — "শেষ চেক" লেখাটা হেডার থেকে তোলা হয়েছে (item 13):
+   শেষ কমান্ডের সময় Settings → Drive/Bridge-এর "শেষ কমান্ড" লাইনে
+   (#bridgeCmdLine) already দেখায় — হেডারে আর দরকার নেই। */
 function updateBridgeHeader() {
   const btn = $('#bridgeCheckBtn'); if (!btn) return;
   const lbl = btn.querySelector('.cmd-check-label');
   if (lbl) lbl.textContent = t('bridge.checkHeader').replace(/^\S+\s*/, '');
   btn.title = t('bridge.checkCommands');
   btn.setAttribute('aria-label', t('bridge.checkCommands'));
-  const el = $('#bridgeLastChecked'); if (!el) return;
-  const at = (db && db.settings && db.settings.bridgeLastCommand && db.settings.bridgeLastCommand.at)
-    || (db && db.settings ? db.settings.bridgeLastStateAt : null);
-  if (!at) { el.textContent = ''; el.title = ''; return; }
-  const d = new Date(at);
-  const time = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
-  el.textContent = t('bridge.lastCheckedShort').replace('{time}', time);
-  el.title = t('bridge.lastCommand') + ': ' + d.toLocaleString();
 }
 function applyLanguage(lang) {
   I18n.setLanguage(lang);
@@ -674,8 +666,8 @@ function render() {
     marginVisible = false; lastView = view;
     /* Search state never persists across pages (v2.2.0 Phase B §8):
        পেজ ছাড়লেই খোঁজ মুছে যাবে — ফিরে এলে খালি সার্চের মৃত প্রান্ত নয়। */
-    ui.cust = { q: '', status: '', filtersOpen: false };
-    ui.tx = { q: '', status: '', cust: '', from: '', to: '', filtersOpen: false };
+    ui.cust = { q: '', status: '', filtersOpen: false, searchOpen: false };
+    ui.tx = { q: '', status: '', cust: '', from: '', to: '', filtersOpen: false, searchOpen: false };
     ui.fund = { q: '' };
   }
   document.documentElement.dataset.theme = resolveTheme();
@@ -687,7 +679,20 @@ function render() {
   v.scrollTop = scroll;
   updateSyncPill();
   updateBridgeHeader();
+  updateFab();
   refreshProofBadges();
+}
+/* v2.5.2 — FAB (phone-only): ভিউ অনুযায়ী প্রধান তৈরি-অ্যাকশন।
+   ড্যাশবোর্ড/লেনদেন → নতুন লেনদেন; কাস্টমার → নতুন কাস্টমার;
+   ফান্ড → ডলার লোড; রিপোর্ট/সেটিংস → লুকানো। PC-তে CSS-ই লুকায়
+   (.fab{display:none}); এখানে শুধু ভিউ অনুযায়ী লেবেল/দৃশ্যতা। */
+const FAB_ACTIONS = { dashboard: 'newTx', tx: 'newTx', customers: 'newCust', fund: 'newFund' };
+function updateFab() {
+  const fab = $('#fab'); if (!fab) return;
+  const act = FAB_ACTIONS[view];
+  const label = act === 'newTx' ? t('tx.new') : act === 'newCust' ? t('cust.new') : act === 'newFund' ? t('fund.newShort') : '';
+  fab.classList.toggle('fab-hidden', !act);
+  if (act) { fab.setAttribute('aria-label', label); fab.title = label; }
 }
 
 /* ---------- দৈনিক ব্যালেন্স রিপোর্টের সময়-ট্রিগার (v2.3.0 Phase 2 — H1) ----------
@@ -1620,7 +1625,12 @@ function updaterResultHtml() {
     case 'checking': return esc(t('upd.checking'));
     case 'uptodate': return esc(t('upd.upToDate')) + (updaterState.latest ? ' (v' + esc(updaterState.latest) + ')' : '');
     case 'available': return '<b>' + esc(t('upd.available')) + ' — v' + esc(updaterState.latest || '') + '</b>' +
-      (updaterState.notes ? '<br><small class="muted">' + esc(t('upd.releaseNotes')) + ': ' + esc(updaterState.notes.slice(0, 200)) + '</small>' : '');
+      (updaterState.notes ? '<br><small class="muted">' + esc(t('upd.releaseNotes')) + ': ' + esc(updaterState.notes.slice(0, 200)) + '</small>' : '') +
+      /* v2.5.2 — নতুন সংস্করণ আছে কিন্তু এই ডিভাইসের ইনস্টলার ফাইল
+         নেই (যেমন রিলিজে .apk নেই): ডাউনলোড বোতাম দেখায় না, তাই
+         কারণটা এখানেই জানিয়ে দেওয়া হয় — নইলে "আপডেট আছে" দেখে
+         বোতাম না পেয়ে ব্যবহারকারী আটকে যেত। */
+      (updaterState.asset ? '' : '<br><small class="muted">' + esc(t('upd.noAsset')) + '</small>');
     case 'failed': {
       /* v2.4.4 — ব্যর্থতার কারণ অনুযায়ী হিন্ট: rate-limit মানে রিপো
          ঠিক আছে, GitHub শুধু এই নেটওয়ার্ক থেকে অনুরোধ সীমিত করছে;
@@ -1752,7 +1762,9 @@ function donut(parts) {
   <div class="list" style="flex:1">${parts.map(p => `<div class="it"><span><i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${p.c};margin-right:7px"></i>${p.l}</span><b>${p.v}</b></div>`).join('')}</div></div>`;
 }
 function viewDashboard(v, top) {
-  top.innerHTML = `<button class="btn" data-act="goTx">+ ${esc(t('tx.new'))}</button><button class="btn pri" data-act="newCust">+ ${esc(t('cust.new'))}</button>`;
+  /* v2.5.2 — "+ নতুন কাস্টমার" ড্যাশবোর্ড থেকে তোলা (Customers ভিউতে
+     আছে; ফোনে FAB-ও সেখানে নতুন কাস্টমার দেয়)। */
+  top.innerHTML = `<button class="btn" data-act="goTx">+ ${esc(t('tx.new'))}</button>`;
   const s = db.settings, f = C.fundSummary(db), all = C.profitOf(db, db.tx);
   const sums = db.customers.map(c => ({ c, s: C.customerSummary(db, c) }));
   const dueUsd = sums.reduce((a, x) => a + (x.s.remaining < -C.EPS ? -x.s.remaining : 0), 0);
@@ -1776,7 +1788,7 @@ function viewDashboard(v, top) {
   const mornAmt = it => it.kind === 'due' ? `<b class="neg">${usd(-it.s.remaining)}</b>` : it.kind === 'stalled' ? `<span class="muted">${fdate(it.detail)}</span>` : `<b>${usd(it.s.remaining)}</b>`;
   v.innerHTML = `
   ${empty ? `<div class="card" style="margin-bottom:14px"><h3>${esc(t('dash.welcome'))}</h3><p class="muted" style="margin-top:0">${esc(t('dash.welcomeDesc'))}</p><div class="row"><button class="btn pri" data-act="newCust">+ ${esc(t('cust.new'))}</button><button class="btn" data-act="restoreFile">${esc(t('dash.restoreBackup'))}</button></div></div>` : ''}
-  ${pageActions(`<button class="btn pri" data-act="goTx">+ ${esc(t('tx.new'))}</button><button class="btn" data-act="newCust">+ ${esc(t('cust.new'))}</button>`)}
+  ${pageActions(`<button class="btn pri" data-act="goTx">+ ${esc(t('tx.new'))}</button>`)}
   <div class="grid kpis">
     <div class="card kpi indigo"><small>${esc(t('dash.totalCollected'))}</small><b>${bdt(all.paid)}</b><div class="sub">${esc(txCountText(db.tx.length))}</div></div>
     <div class="card kpi"><small>${esc(t('dash.totalReceived'))}</small><b>${usd(all.dollars)}</b><div class="sub">${esc(t('dash.totalReceivedSub'))}</div></div>
@@ -1792,11 +1804,7 @@ function viewDashboard(v, top) {
   <div class="card dash-donut" style="margin-bottom:14px"><h3>${esc(t('dash.statusTitle'))}</h3>${donut([{ l: t('dash.statusRunning'), v: st.Running, c: '#12a150' }, { l: t('dash.statusCompleted'), v: st.Completed, c: '#6d63ff' }, { l: t('dash.statusPending'), v: st.Pending, c: '#d98a00' }, { l: t('dash.statusDue'), v: st.Due, c: '#d92d20' }])}</div>
   <div class="grid two" style="margin-bottom:14px">
     <div class="card dash-rate"><h3>${esc(t('dash.rateTitle'))}</h3>
-      <div class="form">
-        <label>${esc(t('dash.baseRate'))}<input type="number" step="any" id="dBase" value="${s.baseRate}"></label>
-        <label>${esc(t('dash.baseMargin'))}<input type="number" step="any" id="dMargin" value="${s.marginPct}"></label>
-      </div>
-      <div class="row" style="margin-top:12px"><div>${esc(t('dash.custRate'))} <b id="dCust">${bdt(C.customerRate(s))}</b></div><span class="sp"></span><button class="btn pri sm" data-act="saveRate">${esc(t('dash.update'))}</button></div>
+      <div class="row" style="margin-top:4px"><div>${esc(t('dash.custRate'))} <b>${bdt(C.customerRate(s))}</b></div></div>
       <div class="hint">${t('dash.rateHint')}</div></div>
     <div class="card dash-fund"><h3>${esc(t('dash.fundTitle'))}</h3>
       <div class="list"><div class="it"><span>${esc(t('dash.fundLoaded'))}</span><b>${usd(f.loaded)}</b></div><div class="it"><span>${esc(t('dash.fundUsed'))}</span><b>${usd(f.used)}</b></div><div class="it"><span>${esc(t('dash.fundRemaining'))}</span><b>${usd(f.remaining)}</b></div>
@@ -1806,8 +1814,6 @@ function viewDashboard(v, top) {
   <div class="card"><h3>${esc(t('dash.recentTx'))}</h3>${recent.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.date'))}</th><th>${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th>${esc(t('common.status'))}</th></tr></thead><tbody>${recent.map(tx => { const k = C.calcTx(tx); return `<tr><td>${fdate(tx.date)}</td><td>${esc(custName(tx.customerId))}</td><td>${esc(tx.page)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${usd(k.dollars)}</td><td>${badge(k.status)}</td></tr>`; }).join('')}</tbody></table></div>
   <div class="phone-list">${recent.map(tx => { const k = C.calcTx(tx); return `<div class="pr-row"><div class="pr-main"><div class="pr-date">${fdate(tx.date)}</div><div class="pr-name">${esc(custName(tx.customerId))}</div></div><div class="pr-money"><b class="amt">${usd(k.remaining)}</b><small class="muted">${esc(t('tx.left'))}</small></div><button class="btn sm" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button></div>`; }).join('')}</div>
   <div style="margin-top:12px"><button class="linklike" data-go="tx">${esc(t('dash.viewAllTx'))}</button></div>` : '<div class="muted">' + esc(t('dash.noTx')) + '</div>'}</div>`;
-  const rec = () => { const b = +$('#dBase').value, m2 = +$('#dMargin').value; $('#dCust').textContent = bdt(m2 < 100 ? b / (1 - m2 / 100) : b); };
-  $('#dBase').oninput = rec; $('#dMargin').oninput = rec;
 }
 
 /* ---------- কাস্টমার ---------- */
@@ -1848,8 +1854,8 @@ function custCards() {
     ${c.phone ? `<div class="pc-row2">${esc(c.phone)}</div>` : ''}
     <div class="pc-money"><div><small class="muted">${esc(t('cust.remaining'))}</small><br><b class="amt ${negCls(s.remaining)}">${usd(s.remaining)}</b></div><div class="pc-sub"><span>${esc(t('cust.received'))} ${usd(s.received)}</span><span>${esc(t('cust.used'))} ${usd(s.used)}${s.received > 0 ? ' · ' + q.text : ''}</span></div></div>
     <div class="pbar-wrap"><div class="pbar ${q.cls || 'g'}"><i style="width:${pct.toFixed(0)}%"></i></div><small>${pct.toFixed(0)}% ${esc(t('tx.spentCol'))}</small></div>
-    <div class="pc-actions">${lt ? `<button class="btn" data-act="addUse" data-id="${lt.id}">${esc(t('tx.addSpend'))}</button><button class="btn" data-act="setTotalSpend" data-id="${lt.id}">${esc(t('tx.setTotalSpend'))}</button>` : `<button class="btn pri" data-act="newTx">+ ${esc(t('tx.new'))}</button>`}${c.phone ? `<button class="btn wa" data-act="wa" data-id="${c.id}">💬 WhatsApp</button>` : ''}</div>
-    <div class="pc-actions"><button class="btn" data-act="profile" data-id="${c.id}">👁️ ${esc(t('common.view'))}</button><button class="btn" data-act="editCust" data-id="${c.id}">✏️ ${esc(t('common.edit'))}</button><button class="btn sm danger icon-only" data-act="delCust" data-id="${c.id}" title="${esc(t('common.delete'))}" aria-label="${esc(t('common.delete'))}">🗑</button></div>
+    <div class="pc-actions">${lt ? `<button class="btn pri" data-act="setTotalSpend" data-id="${lt.id}">${esc(t('tx.setTotalSpend'))}</button><button class="btn" data-act="addUse" data-id="${lt.id}">${esc(t('tx.addSpend'))}</button>` : `<button class="btn pri" data-act="newTx">+ ${esc(t('tx.new'))}</button>`}${c.phone ? `<button class="btn wa" data-act="wa" data-id="${c.id}">💬 WhatsApp</button>` : ''}</div>
+    <div class="pc-actions"><button class="btn" data-act="profile" data-id="${c.id}">👁️ ${esc(t('common.view'))}</button><button class="btn sm danger icon-only" data-act="delCust" data-id="${c.id}" title="${esc(t('common.delete'))}" aria-label="${esc(t('common.delete'))}">🗑</button></div>
     <div class="pc-proof"><button class="btn sm" data-act="viewCustProofs" data-id="${c.id}" style="display:none">📎 <span data-proof-for-cust="${c.id}"></span> ${esc(t('profile.proofs'))}</button></div>
   </article>`;
   }).join('');
@@ -1858,10 +1864,12 @@ function viewCustomers(v, top) {
   top.innerHTML = `<button class="btn pri" data-act="newCust">+ ${esc(t('cust.new'))}</button>`;
   /* ফোনে স্ট্যাটাস ফিল্টার "🔍 ফিল্টার" টগলের পেছনে (Transactions-এর মতো)। */
   const filtersCollapsed = !ui.cust.filtersOpen && typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width:820px)').matches;
+  /* v2.5.2 — সার্চ 🔍 আইকন + ফিল্টার একই সারিতে (আগে দুটো আলাদা
+     পুরো-চওড়া সারি নিত)। সার্চ বন্ধ থাকলে ইনপুট লুকানো (শুধু ফোনে)। */
+  const searchOpenCust = ui.cust.searchOpen || !!ui.cust.q;
   v.innerHTML = `${pageActions(`<button class="btn pri" data-act="newCust">+ ${esc(t('cust.new'))}</button>`, ``)}
-  <div class="toolbar"><input class="search" id="fq" placeholder="${esc(t('cust.searchPh'))}" value="${esc(ui.cust.q)}">
-  <span class="muted" id="fc"></span></div>
-  <button class="btn filter-toggle" data-act="toggleCustFilters">${esc(t('tx.filterToggle'))}</button>
+  <div class="toolbar"><button class="icon-btn search-toggle" data-act="toggleCustSearch" aria-label="${esc(searchOpenCust ? t('common.close') : t('cust.searchPh'))}">${searchOpenCust ? '✕' : '🔍'}</button><input class="search${searchOpenCust ? '' : ' search-collapsed'}" id="fq" placeholder="${esc(t('cust.searchPh'))}" value="${esc(ui.cust.q)}">
+  <button class="btn sm filter-toggle" data-act="toggleCustFilters">${esc(t('tx.filterToggle'))}</button><span class="muted" id="fc"></span></div>
   <div class="cust-filters ${filtersCollapsed ? 'collapsed' : ''}" id="custFilters"><select id="fs"><option value="">${esc(t('cust.allStatus'))}</option>${['Active', 'Due', 'Pending', 'Settled', 'New'].map(s => `<option value="${s}" ${ui.cust.status === s ? 'selected' : ''}>${esc(t('status.' + s))}</option>`).join('')}</select></div>
   <div class="tablewrap" id="tbl">${custTable()}</div>
   <div class="phone-cards" id="ccards">${custCards()}</div>`;
@@ -2001,8 +2009,8 @@ function txCards() {
     <div class="pc-row2">${esc(tx.page || '')}</div>
     <div class="pc-money"><div class="pc-amounts"><span>${bdt(k.paid)} → ${usd(k.dollars)}</span><span class="muted">${esc(t('tx.usedCol'))} ${usd(k.used)}</span></div><div class="pc-remaining"><small class="muted">${esc(t('tx.leftCol'))}</small><br><b class="amt ${negCls(k.remaining)}">${usd(k.remaining)}</b></div></div>
     <div class="pbar-wrap"><div class="pbar ${q.cls || 'g'}"><i style="width:${pct.toFixed(0)}%"></i></div><small>${pct.toFixed(0)}% · ${esc(t('status.' + k.status))}</small></div>
-    <div class="pc-actions"><button class="btn" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button><button class="btn" data-act="setTotalSpend" data-id="${tx.id}">${esc(t('tx.setTotalSpend'))}</button><button class="btn" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}">📝 ${esc(t('tx.noteBtn'))}</button></div>
-    <div class="pc-actions"><button class="btn" data-act="editTx" data-id="${tx.id}">✏️ ${esc(t('common.edit'))}</button><button class="btn sm danger icon-only" data-act="delTx" data-id="${tx.id}" title="${esc(t('common.delete'))}" aria-label="${esc(t('common.delete'))}">🗑</button><button class="btn" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">📎</button></div>
+    <div class="pc-actions"><button class="btn" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button><button class="btn" data-act="setTotalSpend" data-id="${tx.id}">${esc(t('tx.setTotalSpend'))}</button><button class="btn sm icon-only" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}" aria-label="${esc(t('tx.viewNote'))}">📝</button></div>
+    <div class="pc-actions"><button class="btn sm icon-only" data-act="editTx" data-id="${tx.id}" title="${esc(t('common.edit'))}" aria-label="${esc(t('common.edit'))}">✏️</button><button class="btn sm danger icon-only" data-act="delTx" data-id="${tx.id}" title="${esc(t('common.delete'))}" aria-label="${esc(t('common.delete'))}">🗑</button><button class="btn" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">📎</button></div>
   </article>`;
   }).join('');
 }
@@ -2012,11 +2020,14 @@ function viewTx(v, top) {
   /* v2.1.5: ফোনে ফিল্টার ব্লক "🔍 ফিল্টার" টগলের পেছনে — ডিফল্টে বন্ধ,
      টেবিলই প্রথমে দেখা যাবে। ডেস্কটপে টগল লুকানো, ফিল্টার সবসময় খোলা। */
   const filtersCollapsed = !ui.tx.filtersOpen && typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width:820px)').matches;
+  /* v2.5.2 — সার্চ 🔍 আইকন + ফিল্টার একই সারিতে; সার্চ এখন ফিল্টার
+     ব্লকের বাইরে (বন্ধ ফিল্টারেও খোঁজা যায়)। বন্ধ থাকলে ইনপুট লুকানো
+     (শুধু ফোনে)। */
+  const searchOpenTx = ui.tx.searchOpen || !!f.q;
   v.innerHTML = `${pageActions(`<button class="btn pri" data-act="newTx">+ ${esc(t('tx.new'))}</button>`, ``)}
   <div class="tx-total-strip" id="txStrip">${txStripHtml(txRows())}</div>
-  <button class="btn filter-toggle" id="filterToggle" data-act="toggleFilters">${esc(t('tx.filterToggle'))}</button>
-  <div class="toolbar tx-filters ${filtersCollapsed ? 'collapsed' : ''}" id="txFilters"><input class="search" id="tq" placeholder="${esc(t('tx.searchPh'))}" value="${esc(f.q)}">
-  <select id="tc"><option value="">${esc(t('tx.allCust'))}</option>${db.customers.map(c => `<option value="${c.id}" ${f.cust === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+  <div class="toolbar"><button class="icon-btn search-toggle" data-act="toggleTxSearch" aria-label="${esc(searchOpenTx ? t('common.close') : t('tx.searchPh'))}">${searchOpenTx ? '✕' : '🔍'}</button><input class="search${searchOpenTx ? '' : ' search-collapsed'}" id="tq" placeholder="${esc(t('tx.searchPh'))}" value="${esc(f.q)}"><button class="btn sm filter-toggle" id="filterToggle" data-act="toggleFilters">${esc(t('tx.filterToggle'))}</button></div>
+  <div class="toolbar tx-filters ${filtersCollapsed ? 'collapsed' : ''}" id="txFilters"><select id="tc"><option value="">${esc(t('tx.allCust'))}</option>${db.customers.map(c => `<option value="${c.id}" ${f.cust === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
   <select id="ts"><option value="">${esc(t('tx.allStatus'))}</option>${['Active', 'Completed', 'Pending', 'Due'].map(s => `<option value="${s}" ${f.status === s ? 'selected' : ''}>${esc(t('status.' + s))}</option>`).join('')}</select>
   <label class="muted">${esc(t('common.from'))} <input type="date" id="tf" value="${f.from}"></label><label class="muted">${esc(t('common.to'))} <input type="date" id="tt" value="${f.to}"></label>
   <button class="eye-btn icon-only" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}" aria-label="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈' : '👁️'}</button></div>
@@ -2186,7 +2197,7 @@ function viewFund(v, top) {
     <div class="card kpi ${f.low ? 'bad' : 'ok'}"><small>${esc(t('fund.remaining'))}</small><b>${usd(f.remaining)}</b></div>
     <div class="card kpi"><small>${esc(t('fund.status'))}</small><div class="alert ${f.low ? 'bad' : 'ok'}" style="margin-top:6px">${f.low ? esc(t('fund.low')) : esc(t('fund.ok'))}</div><div class="sub">${esc(t('fund.limitLabel'))} ${usd(db.settings.lowFundUsd)}</div></div></div>
   <div class="tablewrap">${rows.length ? `<table><thead><tr><th>${esc(t('common.date'))}</th><th>${esc(t('fund.source'))}</th><th class="r">${esc(t('tx.rateCol'))} ৳</th><th class="r">${esc(t('fund.totalLoaded'))} $</th><th class="r">${esc(t('fund.totalCost'))}</th><th>${esc(t('common.note'))}</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td>${fdate(r.date)}</td><td>${esc(r.source)}</td><td class="r">${N(r.rate)}</td><td class="r">${usd(r.usd)}</td><td class="r">${bdt(r.rate * r.usd)}</td><td>${esc(r.note)}</td><td class="act"><button class="btn sm" data-act="editFund" data-id="${r.id}">✏️</button><button class="btn sm danger" data-act="delFund" data-id="${r.id}">🗑</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">' + esc(t('fund.empty')) + '</div>'}</div>
-  <div class="phone-cards">${rows.length ? rows.map(r => `<article class="pcard"><div class="pc-row1"><div class="pr-main"><div class="pr-date">${fdate(r.date)}</div><div class="pc-source">${esc(r.source)}${r.note ? ` <span class="muted">— ${esc(r.note)}</span>` : ''}</div></div><div class="pc-remaining"><b class="amt">${usd(r.usd)}</b><br><small class="muted">${bdt(r.rate * r.usd)} · ${esc(t('tx.rateCol'))} ${N(r.rate)}</small></div></div><div class="pc-actions"><button class="btn" data-act="editFund" data-id="${r.id}">✏️ ${esc(t('common.edit'))}</button><button class="btn sm danger icon-only" data-act="delFund" data-id="${r.id}" title="${esc(t('common.delete'))}" aria-label="${esc(t('common.delete'))}">🗑</button></div></article>`).join('') : '<div class="empty">' + esc(t('fund.empty')) + '</div>'}</div>`;
+  <div class="phone-cards">${rows.length ? rows.map(r => `<article class="pcard"><div class="pc-row1"><div class="pr-main"><div class="pr-date">${fdate(r.date)}</div><div class="pc-source">${esc(r.source)}${r.note ? ` <span class="muted">— ${esc(r.note)}</span>` : ''}</div></div><div class="pc-remaining"><b class="amt">${usd(r.usd)}</b><br><small class="muted">${bdt(r.rate * r.usd)} · ${esc(t('tx.rateCol'))} ${N(r.rate)}</small></div></div><div class="pc-actions"><button class="btn sm icon-only" data-act="editFund" data-id="${r.id}" title="${esc(t('common.edit'))}" aria-label="${esc(t('common.edit'))}">✏️</button><button class="btn sm danger icon-only" data-act="delFund" data-id="${r.id}" title="${esc(t('common.delete'))}" aria-label="${esc(t('common.delete'))}">🗑</button></div></article>`).join('') : '<div class="empty">' + esc(t('fund.empty')) + '</div>'}</div>`;
 }
 /* ---------- v2.5.0: "ডলার কেনা" (buy) সেকশন তুলে দেওয়া হয়েছে
    (ব্যবহারকারীর সিদ্ধান্ত, 7 Dec 2026) — গড় রেটের KPI কার্ডসহ।
@@ -2252,7 +2263,9 @@ function repRange() {
   return ['0000-00-00', '9999-99-99'];
 }
 function viewReports(v, top) {
-  top.innerHTML = `<button class="eye-btn icon-only" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}" aria-label="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈' : '👁️'}</button>`;
+  /* v2.5.2 — চোখের বোতাম আর আলাদা সারি নেয় না: সময়কাল select-এর
+     পাশে টুলবারে বসে (নিচে)। PC হেডারেও আর দেখায় না। */
+  top.innerHTML = '';
   const [from, to] = repRange();
   /* v2.3.0 Phase 2 (H1) — দৈনিক ব্যালেন্স রিপোর্ট: প্রত্যেক কাস্টমার
      (fund − spend = অবশিষ্ট), $৫-এর নিচে ফ্ল্যাগ, days-left শুধু
@@ -2277,7 +2290,7 @@ function viewReports(v, top) {
      PC-তে Dashboard-এই থাকে (CSS: .rep-donut ডেস্কটপে লুকানো)। */
   const st = { Running: 0, Completed: 0, Pending: 0, Due: 0 };
   db.tx.forEach(tx => { const k = C.calcTx(tx); if (k.status === 'Due') st.Due++; else if (tx.status in st) st[tx.status]++; else st.Running++; });
-  v.innerHTML = `${pageActions(`<button class="eye-btn icon-only" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}" aria-label="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈' : '👁️'}</button>`, ``)}
+  v.innerHTML = `
   <div class="card" style="margin-bottom:14px"><h3>${esc(t('rep.dailyTitle'))}</h3>
   ${dailyReportAuto ? `<div class="alert bad" style="margin-bottom:10px">${esc(t('rep.autoBanner'))}</div>` : ''}
   <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('rep.dailyDesc'))}<br>${esc(t('rep.dailyLocalNote'))}</p>
@@ -2287,6 +2300,7 @@ function viewReports(v, top) {
   <div class="phone-cards">${balRows.map(r => `<article class="pcard ${balRowCls(r)}"><div class="pc-row1"><b class="pc-name">${esc(r.c.name)}</b>${balFlag(r)}</div><div class="pc-money"><div class="pc-amounts"><span>${esc(t('cust.received'))} ${usd(r.received)}</span><span class="muted">${esc(t('cust.used'))} ${usd(r.used)}${showDaysLeft ? ` · ${esc(t('rep.daysLeft'))} ${r.daysLeft == null ? '—' : r.daysLeft}` : ''}</span></div><div class="pc-remaining"><small class="muted">${esc(t('cust.remaining'))}</small><br><b class="amt ${negCls(r.remaining)}">${usd(r.remaining)}</b></div></div>${r.c.phone ? `<div class="pc-actions"><button class="btn wa" data-act="wa" data-id="${r.c.id}" data-kind="${Report.waKindForRow(r)}">💬 WhatsApp</button></div>` : ''}</article>`).join('')}</div>` : '<div class="empty">' + esc(t('rep.noClients')) + '</div>'}</div>
   <div class="card rep-donut" style="margin-bottom:14px"><h3>${esc(t('dash.statusTitle'))}</h3>${donut([{ l: t('dash.statusRunning'), v: st.Running, c: '#12a150' }, { l: t('dash.statusCompleted'), v: st.Completed, c: '#6d63ff' }, { l: t('dash.statusPending'), v: st.Pending, c: '#d98a00' }, { l: t('dash.statusDue'), v: st.Due, c: '#d92d20' }])}</div>
   <div class="toolbar"><select id="rp"><option value="month">${esc(t('rep.presetMonth'))}</option><option value="last">${esc(t('rep.presetLast'))}</option><option value="30">${esc(t('rep.preset30'))}</option><option value="all">${esc(t('rep.presetAll'))}</option><option value="custom">${esc(t('rep.presetCustom'))}</option></select>
+  <button class="eye-btn icon-only" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}" aria-label="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? '🙈' : '👁️'}</button>
   <span id="rc" class="row ${ui.rep.preset === 'custom' ? '' : 'hidden'}"><input type="date" id="rf" value="${ui.rep.from}"> — <input type="date" id="rt" value="${ui.rep.to}"></span></div>
   <div class="grid kpis rep-kpis"><div class="card kpi indigo"><small>${esc(t('rep.totalCollected'))}</small><b>${bdt(P.paid)}</b><div class="sub">${esc(txCountText(txs.length))}</div></div>
   <div class="card kpi"><small>${esc(t('rep.dollarsGiven'))}</small><b>${usd(P.dollars)}</b><div class="sub">${esc(t('rep.estCost'))} ${bdt(Math.round(P.estCost * 100) / 100)}</div></div>
@@ -2319,11 +2333,11 @@ async function viewSettings(v, top) {
      ইমপোর্ট → WhatsApp টেমপ্লেট → Diagnostics (ভাঁজ করা) → Delete
      (একদম নিচে)। কিছুই মোছা হয়নি — শুধু সাজানো হয়েছে। */
   v.innerHTML = `<div class="set-stack">
-  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.1')}</span></div>
+  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.2')}</span></div>
     <div class="about-logo"><img src="assets/logo-full.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))}</p>
     <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
-    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.1')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>
+    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.2')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>
     ${updaterState.downloading ? `<div class="row" style="margin-top:8px;align-items:center;gap:8px"><progress id="updProgress" max="100" value="0" style="flex:1;height:14px"></progress><span id="updProgressTxt" class="muted">${esc(t('upd.downloading'))}</span></div>` : ''}
     <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
     ${updaterState.downloadedPath && String(updaterState.downloadedPath).startsWith('browser:') ? `<p class="hint">${esc(t('upd.browserDownloading'))}</p>` : (updaterState.downloadedPath ? `<p class="hint">${esc(t('upd.manualFile'))}: ${esc(updaterState.downloadedPath)}<br>${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : (updaterState.status === 'available' ? `<p class="hint">${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : ''))}
@@ -2372,6 +2386,8 @@ async function viewSettings(v, top) {
     <p class="hint" style="margin-top:0">${esc(t('set.rateOnDashboard'))}</p>
     <p class="hint">${esc(t('set.syncedNote'))}</p>
     <div class="form">
+    <label>${esc(t('dash.baseRate'))}<input type="number" step="any" id="sBaseRate" value="${s.baseRate}"></label>
+    <label>${esc(t('dash.baseMargin'))}<input type="number" step="any" id="sMarginPct" value="${s.marginPct}"></label>
     <label>${esc(t('set.lowFundLabel'))}<input type="number" step="any" id="sLow" value="${s.lowFundUsd}"></label>
     <label>${esc(t('set.lowBalLabel'))}<input type="number" step="any" id="sLowB" value="${s.lowBalanceUsd}"></label>
     <label>${esc(t('set.reportTimeLabel'))}<input type="time" id="sReportTime" value="${esc(Report.reportTime(db))}"></label>
@@ -2696,8 +2712,24 @@ function showAuthError(e, line, prefix) {
   return msg;
 }
 
+/* v2.5.2 — WhatsApp (wa.me) খোলা, প্ল্যাটফর্ম অনুযায়ী (item 11):
+   PC (Electron) → main-এর shell.openExternal; ফোন (Capacitor) →
+   location.assign — Capacitor-এর WebView window.open('_blank') চুপচাপ
+   ফেলে দেয় (onCreateWindow নেই), তাই আগের window.open পথে ফোনে
+   WhatsApp খুলতই না; location.assign-এ Capacitor-এর
+   shouldOverrideUrlLoading ACTION_VIEW ইনটেন্ট চালায় (v2.5.1-এর
+   আপডেটার ডাউনলোডের একই পথ)। সাধারণ ওয়েবে আগের মতোই নতুন ট্যাব। */
+function openWaUrl(url) {
+  if (isElectron()) window.api.openWhatsApp(url);
+  else if (window.Capacitor) window.location.assign(url);
+  else window.open(url, '_blank');
+}
 const actions = {
   goTx: () => { view = 'tx'; render(); },
+  /* v2.5.2 — FAB: বর্তমান ভিউ অনুযায়ী প্রধান তৈরি-অ্যাকশন
+     (dashboard/tx → নতুন লেনদেনের ফর্ম; customers → নতুন কাস্টমার;
+     fund → ডলার লোডের ফর্ম)। রিপোর্ট/সেটিংসে FAB লুকানো থাকে। */
+  fab: () => { const act = FAB_ACTIONS[view]; if (act && actions[act]) actions[act](); },
   toggleMargin: () => { marginVisible = !marginVisible; render(); },
   newCust: () => custForm(null),
   editCust: d => custForm(custById(d.id)),
@@ -2716,8 +2748,7 @@ const actions = {
   wa: d => {
     const c = custById(d.id); const tx = d.tx ? db.tx.find(x => x.id === d.tx) : null; const url = C.waLink(db, c, d.kind || '', tx || undefined);
     if (!url) return toast(t('cust.noPhone'), true);
-    if (isElectron()) window.api.openWhatsApp(url);
-    else window.open(url, '_blank');
+    openWaUrl(url);
   },
   /* v2.3.0 Phase 2 (H1 + Q4) — রিপোর্ট তৈরি/কপি/শেয়ার: শুধু পড়ে,
      কোনো মিউটেশন নয় (অডিট লাগে না)। WhatsApp শেয়ার ফোনের শেয়ার
@@ -2752,6 +2783,29 @@ const actions = {
   newTx: () => txForm(null), editTx: d => txForm(db.tx.find(tx => tx.id === d.id)), addUse: d => addUse(d.id), setTotalSpend: d => setTotalSpend(d.id), viewNote: d => viewNote(d.id),
   toggleFilters: () => { ui.tx.filtersOpen = !ui.tx.filtersOpen; const f = $('#txFilters'); if (f) f.classList.toggle('collapsed', !ui.tx.filtersOpen); },
   toggleCustFilters: () => { ui.cust.filtersOpen = !ui.cust.filtersOpen; const f = $('#custFilters'); if (f) f.classList.toggle('collapsed', !ui.cust.filtersOpen); },
+  /* v2.5.2 — সার্চ আইকন (ফোন): 🔍 চাপলে পুরো-চওড়া ফিল্ড খোলে,
+     ✕ চাপলে খোঁজ মুছে ফিল্ড বন্ধ হয়। খোলার সময় সরাসরি DOM-এ ক্লাস
+     বদলে ফোকাস করা হয় (render() ছাড়া — কীবোর্ড নির্ভরযোগ্যভাবে
+     খোলে); বন্ধ/মোছায় render() — তালিকা আবার ছাঁকা লাগে। PC-তে
+     টগল লুকানো, ইনপুট সবসময় দেখায় (CSS) — আচরণ একই থাকে। */
+  toggleCustSearch: () => {
+    const isOpen = ui.cust.searchOpen || !!ui.cust.q;
+    if (isOpen) { ui.cust.q = ''; ui.cust.searchOpen = false; render(); return; }
+    ui.cust.searchOpen = true;
+    const input = document.getElementById('fq');
+    if (input) { input.classList.remove('search-collapsed'); input.focus(); }
+    const btn = document.querySelector('[data-act="toggleCustSearch"]');
+    if (btn) { btn.textContent = '✕'; btn.setAttribute('aria-label', t('common.close')); }
+  },
+  toggleTxSearch: () => {
+    const isOpen = ui.tx.searchOpen || !!ui.tx.q;
+    if (isOpen) { ui.tx.q = ''; ui.tx.searchOpen = false; render(); return; }
+    ui.tx.searchOpen = true;
+    const input = document.getElementById('tq');
+    if (input) { input.classList.remove('search-collapsed'); input.focus(); }
+    const btn = document.querySelector('[data-act="toggleTxSearch"]');
+    if (btn) { btn.textContent = '✕'; btn.setAttribute('aria-label', t('common.close')); }
+  },
   clearCustSearch: () => { ui.cust.q = ''; render(); },
   clearTxSearch: () => { ui.tx.q = ''; render(); },
   moreMenu: (d, el) => {
@@ -2806,25 +2860,22 @@ const actions = {
   /* v2.5.0: newPurchase / importFundLoads / delPurchase অ্যাকশন
      তুলে দেওয়া হয়েছে — "ডলার কেনা" সেকশন আর নেই (উপরে দেখুন)।
      dollarPurchases ডাটা + ফান্ড ফর্মের লগ-লিংক আগের মতোই আছে। */
-  saveRate: () => {
-    const b = +$('#dBase').value, m = +$('#dMargin').value;
-    if (!(b > 0) || m < 0 || m >= 100) return toast(t('set.invalidRate'), true);
-    const oldB = db.settings.baseRate, oldM = db.settings.marginPct;
-    db.settings.baseRate = b; db.settings.marginPct = m; commit(t('msg.rateUpdated'));
-    const ch = [];
-    if (oldB !== b) ch.push('baseRate ' + oldB + ' → ' + b);
-    if (oldM !== m) ch.push('margin ' + oldM + '% → ' + m + '%');
-    if (ch.length) audit('settings.change', ch.join('; '));
-  },
   saveSettings: () => {
     const s = db.settings;
-    const old = { lowFundUsd: s.lowFundUsd, lowBalanceUsd: s.lowBalanceUsd, ownerName: s.ownerName, theme: s.theme, reportTime: Report.reportTime(db), syncIntervalHours: Report.syncIntervalHours(db), templates: JSON.stringify(s.templates || {}) };
-    Object.assign(s, { lowFundUsd: +$('#sLow').value || 0, lowBalanceUsd: +$('#sLowB').value || 0, ownerName: $('#sOwner').value.trim(), theme: $('#sTheme').value, reportTime: Report.parseReportTime($('#sReportTime').value), syncIntervalHours: Report.parseSyncIntervalHours($('#sSyncInterval').value) });
+    /* v2.5.2 — রেট এডিটর ড্যাশবোর্ড থেকে এখানে এসেছে: ড্যাশবোর্ডের
+       saveRate-এর মতোই যাচাই (base > 0, margin 0–99) — ভুল হলে
+       কিছুই সংরক্ষণ হয় না। */
+    const b = +$('#sBaseRate').value, m = +$('#sMarginPct').value;
+    if (!(b > 0) || m < 0 || m >= 100) return toast(t('set.invalidRate'), true);
+    const old = { baseRate: s.baseRate, marginPct: s.marginPct, lowFundUsd: s.lowFundUsd, lowBalanceUsd: s.lowBalanceUsd, ownerName: s.ownerName, theme: s.theme, reportTime: Report.reportTime(db), syncIntervalHours: Report.syncIntervalHours(db), templates: JSON.stringify(s.templates || {}) };
+    Object.assign(s, { baseRate: b, marginPct: m, lowFundUsd: +$('#sLow').value || 0, lowBalanceUsd: +$('#sLowB').value || 0, ownerName: $('#sOwner').value.trim(), theme: $('#sTheme').value, reportTime: Report.parseReportTime($('#sReportTime').value), syncIntervalHours: Report.parseSyncIntervalHours($('#sSyncInterval').value) });
     s.templates = { update: $('#tUp').value, due: $('#tDue').value, paused: $('#tPa').value, lowbalance: $('#tLow').value, started: $('#tSt').value };
     commit(t('set.savedSettings'));
     scheduleDailyReport(); /* v2.3.0 Phase 2 (H1): রিপোর্টের সময় বদলালে টাইমার আবার বসে */
     scheduleIntervalCheck(); /* v2.3.1 (H1): ইন্টারভাল বদলালে চেকের টাইমার আবার বসে */
     const ch = [];
+    if (old.baseRate !== s.baseRate) ch.push('baseRate ' + old.baseRate + ' → ' + s.baseRate);
+    if (old.marginPct !== s.marginPct) ch.push('margin ' + old.marginPct + '% → ' + s.marginPct + '%');
     if (old.lowFundUsd !== s.lowFundUsd) ch.push('lowFund $' + old.lowFundUsd + ' → $' + s.lowFundUsd);
     if (old.lowBalanceUsd !== s.lowBalanceUsd) ch.push('lowBalance $' + old.lowBalanceUsd + ' → $' + s.lowBalanceUsd);
     if (old.reportTime !== s.reportTime) ch.push('reportTime ' + old.reportTime + ' → ' + s.reportTime);
@@ -3126,7 +3177,7 @@ const actions = {
     const c = custById(tx.customerId);
     if (!c || !c.phone) return toast(t('cust.noPhone'), true);
     const url = 'https://wa.me/' + C.waNumber(c.phone) + '?text=' + encodeURIComponent(Receipt.receiptShareText(r));
-    if (isElectron()) window.api.openWhatsApp(url); else window.open(url, '_blank');
+    openWaUrl(url);
     toast(t('rc.shared'));
     audit('receipt.share', c.name + ' — ' + r.dateLabel + ' · ৳' + N(r.paid));
   },
@@ -3168,6 +3219,9 @@ $('#syncPill').addEventListener('click', () => {
    মতোই একই অ্যাকশন (actions.checkBridge) — হেডারে আলাদা
    delegation নেই বলে সরাসরি listener। */
 $('#bridgeCheckBtn').addEventListener('click', () => actions.checkBridge());
+/* v2.5.2 — FAB (#fab) #view-এর বাইরে থাকে, তাই আলাদা লিসনার লাগে
+   (view-এর delegated handler এটা ধরে না)। */
+$('#fab').addEventListener('click', () => actions.fab());
 $('#langSwitch').addEventListener('click', e => {
   const b = e.target.closest('[data-lang]'); if (!b) return;
   applyLanguage(b.dataset.lang); Store.save(db).catch(() => {}); render();

@@ -195,11 +195,17 @@ check('P4 Show Mumax is in the Bridge section, not Diagnostics', () => {
   assert.ok(showIdx > bridgeIdx && showIdx - bridgeIdx < 300, 'Show Mumax sits next to Check for commands now');
   assert.ok(!appSrc.includes('diag.title') || appSrc.indexOf('showMumax') < appSrc.indexOf("t('diag.title')"), 'no Show Mumax inside Diagnostics');
 });
-check('P4 Load-dollars banner is a Fund-view button; rate/margin only on Dashboard', () => {
+check('P4 Load-dollars banner is a Fund-view button; rate/margin live in Settings -> General (v2.5.2)', () => {
   assert.ok(appSrc.includes('<button class="btn sm" data-go="fund"'), '"Load dollars!" is a button opening Fund');
-  assert.ok(!appSrc.includes("id=\"sBase\"") && !appSrc.includes("id=\"sMargin\""), 'no rate/margin inputs in Settings');
-  assert.ok(appSrc.includes("t('set.rateOnDashboard')"), 'Settings points to the Dashboard for rate/margin');
-  assert.ok(appSrc.includes("id=\"dBase\"") && appSrc.includes("id=\"dMargin\""), 'Dashboard keeps the rate/margin editor');
+  /* v2.5.2: the rate/margin editor MOVED from the Dashboard to
+     Settings -> General (item 13: the Dashboard rate card ate prime
+     phone space for rarely-changed fields). The dashboard now shows
+     the computed customer rate on one line; the hint text was
+     reworded to say the rate is set here. */
+  assert.ok(appSrc.includes('id="sBaseRate"') && appSrc.includes('id="sMarginPct"'), 'rate/margin fields are in Settings -> General');
+  assert.ok(appSrc.includes("t('set.rateOnDashboard')"), 'Settings rate hint key still rendered (reworded in v2.5.2)');
+  assert.ok(!appSrc.includes('id="dBase"') && !appSrc.includes('id="dMargin"'), 'no rate/margin inputs on the Dashboard any more');
+  assert.ok(appSrc.includes("t('dash.custRate')"), 'dashboard shows the computed customer rate instead');
 });
 check('P4 updater is a row in About; audit log collapsed below Backup', () => {
   assert.ok(!appSrc.includes('id="updaterSection"'), 'no separate updater card');
@@ -255,15 +261,15 @@ check('NEW Spend buttons added unchanged to profile + PC customers row', () => {
 });
 
 /* ---------- Versions ---------- */
-check('V1 version is 2.5.1 / code 24 everywhere', () => {
+check('V1 version is 2.5.2 / code 25 everywhere', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '2.5.1');
+  assert.strictEqual(pkg.version, '2.5.2');
   const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-  assert.ok(gradle.includes('versionCode 24') && gradle.includes('versionName "2.5.1"'));
+  assert.ok(gradle.includes('versionCode 25') && gradle.includes('versionName "2.5.2"'));
   const main = fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8');
-  assert.ok(main.includes('error.html?v=2.5.1'));
-  assert.ok(htmlSrc.includes('Version 2.5.1'));
-  assert.ok(!appSrc.includes("'2.4.6'"), 'no stale 2.4.6 fallback in app.js');
+  assert.ok(main.includes('error.html?v=2.5.2'));
+  assert.ok(htmlSrc.includes('Version 2.5.2'));
+  assert.ok(!appSrc.includes("'2.5.1'"), 'no stale 2.5.1 fallback in app.js');
 });
 
 console.log(`review-fixes-246 tests passed (${passed} checks)`);
