@@ -24,7 +24,7 @@
       (.apk) -> browser download -> clear next-step messaging; an
       available release with no installer for this device now explains
       itself instead of showing an update with no download button.
-   11. Version 2.5.4 / versionCode 27 everywhere; no Portable. */
+   11. Version 2.5.5 / versionCode 28 everywhere; no Portable. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -230,12 +230,15 @@ check('phone updater: check -> .apk pick -> browser download -> clear next step;
   const resultHtml = fnBody(appSrc, 'function updaterResultHtml()');
   assert.ok(resultHtml.includes("t('upd.noAsset')"), 'available-but-no-asset shows the no-asset explanation');
   assert.ok(resultHtml.includes('updaterState.asset'), 'the explanation is gated on the missing asset');
-  // Download: the phone branch navigates to the asset URL (browser), no fetch/blob.
+  // Download: the phone branch navigates to the RELEASES PAGE (browser),
+  // not the asset URL — v2.5.5 (the WebView could swallow a binary URL
+  // without ever reaching the browser; an HTML page always fires the intent).
   const dl = fnBody(appSrc, 'async function downloadUpdate()');
   const capStart = dl.indexOf('} else if (window.Capacitor) {');
   const webStart = dl.indexOf('} else {', capStart);
   const capBranch = dl.slice(capStart, webStart);
-  assert.ok(capBranch.includes('window.location.assign(asset.url)'), 'phone navigates to the asset URL (system browser)');
+  assert.ok(capBranch.includes('window.location.assign(pageUrl)'), 'phone navigates to the releases page (system browser)');
+  assert.ok(!capBranch.includes('window.location.assign(asset.url)'), 'direct binary asset URL is NOT navigated to any more (v2.5.5)');
   assert.ok(!capBranch.includes('.blob()') && !capBranch.includes('fetchImpl'), 'no fetch/blob in the phone branch');
   assert.ok(dl.includes("t('upd.browserDownloading')"), 'browser-downloading message shown');
   assert.ok(appSrc.includes("startsWith('browser:')"), 'settings UI distinguishes the browser-download state');
@@ -252,15 +255,15 @@ check('no Portable anywhere in the build config', () => {
   assert.ok(pkg.build.win.signAndEditExecutable === true, 'signAndEditExecutable stays true');
 });
 
-/* ---------- 12. Version 2.5.4 / versionCode 27 everywhere ---------- */
-check('version 2.5.4 / versionCode 27 stamped everywhere', () => {
-  assert.strictEqual(pkg.version, '2.5.4', 'package.json version');
-  assert.strictEqual(DU.APP_VERSION, '2.5.4', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 27, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 27\b/.test(gradle), 'build.gradle versionCode 27');
-  assert.ok(/versionName "2\.5\.4"/.test(gradle), 'build.gradle versionName 2.5.4');
-  assert.ok(mainActivity.includes('?v=2.5.4'), 'MainActivity error.html ?v=2.5.4');
-  assert.ok(htmlSrc.includes('Version 2.5.4'), 'index.html verTxt 2.5.4');
+/* ---------- 12. Version 2.5.5 / versionCode 28 everywhere ---------- */
+check('version 2.5.5 / versionCode 28 stamped everywhere', () => {
+  assert.strictEqual(pkg.version, '2.5.5', 'package.json version');
+  assert.strictEqual(DU.APP_VERSION, '2.5.5', 'drive-updater APP_VERSION');
+  assert.strictEqual(DU.APP_VERSION_CODE, 28, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 28\b/.test(gradle), 'build.gradle versionCode 28');
+  assert.ok(/versionName "2\.5\.5"/.test(gradle), 'build.gradle versionName 2.5.5');
+  assert.ok(mainActivity.includes('?v=2.5.5'), 'MainActivity error.html ?v=2.5.5');
+  assert.ok(htmlSrc.includes('Version 2.5.5'), 'index.html verTxt 2.5.5');
   assert.ok(!/2\.5\.2/.test(appSrc.replace(/v2\.5\.2/g, '')), 'no bare 2.5.2 version stamp left in app.js (comments aside)');
 });
 

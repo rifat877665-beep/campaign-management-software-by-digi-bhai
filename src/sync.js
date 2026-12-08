@@ -18,7 +18,12 @@
   /* v2.3.0 Phase 1 (Q2): dollarPurchases সাধারণ কালেকশনের মতোই সিঙ্ক হয়
      (outbox / merge / tombstone) — fund-এর মতোই। অডিট লগ এখানে নেই:
      সেটা কখনো db-তে ঢোকে না, তাই কখনো সিঙ্কেও যায় না। */
-  const COLLECTIONS = ['customers', 'tx', 'fund', 'dollarPurchases', 'profit'];
+  /* v2.5.5 — 'profit' কালেকশন আর সিঙ্ক হয় না: Additional Profit
+     এখন Completed অর্ডার থেকে live derived হয়, db.profit লেজার
+     তুলে দেওয়া হয়েছে (core.js ensure() পুরনো লেজার মুছে দেয়)।
+     পুরনো ডিভাইসের (v2.5.4) Profit সারি ক্লাউডে থাকলেও এখানে
+     আর টানা হয় না — সেগুলো কখনো পড়া হয় না। */
+  const COLLECTIONS = ['customers', 'tx', 'fund', 'dollarPurchases'];
   const STATUS = { OFFLINE: 'offline', SYNCED: 'synced', SYNCING: 'syncing', ERROR: 'error', CLOUD_OFF: 'cloud-off' };
 
   function nowISO() { return new Date().toISOString(); }

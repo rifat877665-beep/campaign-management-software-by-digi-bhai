@@ -58,14 +58,14 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const APP_VERSION = '2.5.4';
+  const APP_VERSION = '2.5.5';
   /* v2.3.3 (B): Android versionCode — build.gradle-এর versionCode-এর
-     সঙ্গে মিলিয়ে রাখতে হবে (এখন 27, v2.5.4)। বুটে এই কোডের সঙ্গে
+     সঙ্গে মিলিয়ে রাখতে হবে (এখন 28, v2.5.5)। বুটে এই কোডের সঙ্গে
      localStorage-এর `cmsdb_last_version_code` মার্কার মেলানো হয় —
      না মিললে ফোনে একবার আবার লগইন করতে হয় (sync-firebase.js-এর
      shouldForceRelogin দেখুন)। শুধু ফোনের (Capacitor) পথে ব্যবহৃত হয়;
      PC (Electron) এই কোড দেখে না। */
-  const APP_VERSION_CODE = 27;
+  const APP_VERSION_CODE = 28;
   const GITHUB_REPO = 'rifat877665-beep/campaign-management-software-by-digi-bhai';
   const RELEASES_API_URL = 'https://api.github.com/repos/' + GITHUB_REPO + '/releases/latest';
   const RELEASES_PAGE_URL = 'https://github.com/' + GITHUB_REPO + '/releases/latest';
@@ -272,11 +272,24 @@
     return m ? ('v' + m[1]) : null;
   }
 
+  // v2.5.5 — রিলিজ ট্যাগের পাতা: ফোনে ডাউনলোডের জন্য ব্রাউজারে এই
+  // পাতাটাই খোলা হয় (সরাসরি APK লিংকে নয় — binary URL-এ WebView
+  // নিজে নেভিগেট করে ব্রাউজার ইনটেন্ট নাও ফায়ার করতে পারে, কিন্তু
+  // HTML পাতায় নেভিগেট করলে Capacitor-এর shouldOverrideUrlLoading
+  // ব্রাউজার খোলে — github.com allowNavigation-এ নেই)।
+  function releasesTagUrl(tagName) {
+    const tag = String(tagName || '').trim();
+    if (!/^v\d+\.\d+\.\d+$/.test(tag)) return RELEASES_PAGE_URL;
+    return 'https://github.com/' + GITHUB_REPO + '/releases/tag/' + tag;
+  }
+
   // রিলিজ পাতা দিয়ে fallback চেক: API ব্যর্থ হলে (rate-limit /
   // 404 / নেটওয়ার্ক) পাতাটি থেকে সর্বশেষ ট্যাগ পড়া হয়। সফল হলে
   // parseRelease-এর মতো ফল, assets: [] (পাতা থেকে asset লিংক
-  // নির্ভরযোগ্যভাবে তোলা যায় না — ডাউনলোড বোতাম তখন দেখায় না,
-  // সংস্করণটুকু অন্তত সত্যি জানা যায়) + viaFallback: true।
+  // নির্ভরযোগ্যভাবে তোলা যায় না) + viaFallback: true + releasesPageUrl
+  // (v2.5.5 — fallback-এও ডাউনলোডের পথ থাকে: রিলিজ পাতাটা ব্রাউজারে
+  // খুলে APK-তে ট্যাপ করা যায়; "আপডেট আছে" বলে বোতাম না দেওয়ার
+  // দশা আর নেই)।
   // ব্যর্থ হলে null — কলার তখন আসল API এররটাই ফেরায়।
   async function checkForUpdateViaReleasesPage(fetchImpl, current, pageUrl) {
     let res;
@@ -294,6 +307,7 @@
     const parsed = parseRelease({ tag_name: tag, draft: false, prerelease: false, body: '', assets: [] }, current);
     if (!parsed.ok) return null;
     parsed.viaFallback = true;
+    parsed.releasesPageUrl = releasesTagUrl(tag);
     return parsed;
   }
 
@@ -488,8 +502,9 @@
       action: String((e && e.action) || '').slice(0, 64),
       summary: String((e && e.summary) || '').slice(0, 500)
     })) : [];
-    /* v2.5.3 — settled profit: total + count + recent entries (the
-       Profit ledger). The fund is never touched by settlement. */
+    /* v2.5.5 — additional profit (DERIVED from Completed orders, not a
+       ledger): total + count + recent entries. The fund is never
+       touched by settlement. app.js passes C.profitSummary(db) here. */
     const pr = (i.profit && typeof i.profit === 'object') ? i.profit : {};
     const profit = {
       total: num(pr.total), count: num(pr.count),
@@ -870,6 +885,7 @@
     BRIDGE_COMMAND_PREFIX, BRIDGE_COMMAND_SUFFIX, BRIDGE_RESULT_SUFFIX,
     parseVersion, compareVersions, isNewerVersion, isReleaseTag,
     parseRelease, pickUpdateAsset, checkForUpdate, parseReleasesPageTag, parseGitHubApiError, classifyGitHubApiError,
+    releasesTagUrl,
     driveListUrl, driveDownloadUrl, buildDriveUploadBody, driveCreateMetadata,
     driveVisibleListUrl, bridgeFolderQuery, bridgeFileQuery, bridgeCommandListQuery,
     sanitizeBridgeValue, assertNoSecrets, buildBridgeState, BRIDGE_SETTINGS_KEYS,

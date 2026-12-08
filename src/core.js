@@ -36,11 +36,11 @@
         ownerName: 'এম হক মান্না', theme: 'light', templates: { ...DEFAULT_TEMPLATES },
         invoiceText: DEFAULT_INVOICE_TEXT, invoiceLogo: ''
       },
-      customers: [], tx: [], fund: [], dollarPurchases: [],
-      /* v2.5.3 — Profit ledger: settled orders' leftover (profit) lives
-         here as synced records {id, customerId, txId, amount, date,
-         createdAt}. The fund is never touched by settlement. */
-      profit: []
+      customers: [], tx: [], fund: [], dollarPurchases: []
+      /* v2.5.5 — NO profit ledger any more: Additional Profit is
+         DERIVED live from Completed orders (received − used), not a
+         snapshot. The v2.5.3/v2.5.4 db.profit ledger is dropped
+         (ensure() migrates + deletes it). */
     };
   }
 
@@ -53,7 +53,19 @@
     db.tx = Array.isArray(db.tx) ? db.tx : [];
     db.fund = Array.isArray(db.fund) ? db.fund : [];
     db.dollarPurchases = Array.isArray(db.dollarPurchases) ? db.dollarPurchases : [];
-    db.profit = Array.isArray(db.profit) ? db.profit : [];
+    /* v2.5.5 — migration from the Settled snapshot model: an old
+       settled tx becomes a plain Completed order (its leftover is now
+       Additional Profit, derived live from the order itself); the
+       db.profit ledger is deleted. fund profitApplied is untouched
+       (the fund credit still counts what was already applied).
+       Idempotent — running it again changes nothing. */
+    for (const t of db.tx) {
+      if (t && t.settled) {
+        t.status = 'Completed';
+        delete t.settled; delete t.settledProfit; delete t.settledAt;
+      }
+    }
+    if ('profit' in db) delete db.profit;
     db.version = 1;
     return db;
   }
@@ -90,9 +102,14 @@
   }
 
   /* একটি লেনদেনের হিসাব। marginPct ও rate লেনদেনের সময়ের মান ধরে রাখা হয়।
-     v2.5.3 (additive only): settled লেনদেনের remaining 0, status 'Settled';
-     লাভ tx.settledProfit-এ আর db.profit লেজারে থাকে। অমীমাংসিত লেনদেনের
-     হিসাব আগের মতোই — একটাও সূত্র বদলায়নি। */
+     v2.5.5 (live Additional Profit — Settled স্টেট/স্ন্যাপশট তুলে দেওয়া
+     হয়েছে): Completed অর্ডারের বাকি টাকা (প্রাপ্ত − ব্যবহৃত) নিজে
+     থেকেই Additional Profit — derived, কোনো লেজারে জমা নয়। তাই
+     Completed অর্ডারে DISPLAY-তে Used = পুরো প্রাপ্ত ডলার (usedShown),
+     100%, বাকি $0 — পুরো টাকার হিসাব হয়েছে (Meta খরচ + লাভ)। খরচ
+     প্রাপ্ত ছাড়িয়ে গেলে Due (লাভ $0)। Running/Pending-এ আগের মতোই
+     সাধারণ হিসাব। আসল Meta খরচ `used`-এই থাকে — শুধু দেখানোর
+     সংখ্যাটা (usedShown) আলাদা; ফান্ড/মোট হিসাব `used` দিয়েই হয়। */
   function calcTx(tx) {
     const paid = +tx.paid || 0;
     const pct = (+tx.marginPct || 0) / 100;
@@ -101,16 +118,18 @@
     const rate = +tx.rate || 0;
     const dollars = rate > 0 ? net / rate : 0;
     const used = +tx.used || 0;
-    const settled = !!tx.settled;
-    const settledProfit = settled ? Math.max(0, +tx.settledProfit || 0) : 0;
-    const remaining = settled ? 0 : dollars - used;
+    const complete = tx.status === 'Completed';
+    const leftover = dollars - used;
+    const isDue = leftover < -EPS;
+    const additionalProfit = (complete && !isDue) ? Math.max(0, leftover) : 0;
+    const remaining = (complete && !isDue) ? 0 : leftover;
+    const usedShown = (complete && !isDue) ? dollars : used;
     let status;
-    if (settled) status = 'Settled';
-    else if (remaining < -EPS) status = 'Due';
+    if (isDue) status = 'Due';
     else if (!tx.status || tx.status === 'Running') status = 'Active';
     else status = tx.status;
     const perDollarCommission = dollars > 0 ? marginCost / dollars : 0;
-    return { paid, marginCost, net, rate, dollars, used, remaining, status, perDollarCommission, settled, settledProfit };
+    return { paid, marginCost, net, rate, dollars, used, usedShown, remaining, status, perDollarCommission, complete, additionalProfit };
   }
 
   /* v2.3.0 Phase 1 (Q2): ডলার কেনার লগের ভারিত গড় রেট —
@@ -139,13 +158,10 @@
     for (const t of txs) {
       const k = calcTx(t);
       paid += k.paid; received += k.dollars; used += k.used; margin += k.marginCost;
-      /* v2.5.3: remaining সরাসরি k.remaining-এর যোগফল — settled
-         লেনদেনের remaining calcTx-এই 0, তাই Profit-এ যাওয়া লাভ আর
-         বাকি হিসেবে গোনা হয় না। অমীমাংসিত লেনদেনের জন্য k.remaining =
-         dollars − used, তাই আগের (received − used) হিসাবের সঙ্গে একই।
-         (আগের settledLeft-ভিত্তিক হিসাব ভুল ছিল: settledProfit সেন্টে
-         গোল করা (8.21) কিন্তু dollars গোল করা নয় (28.2051…), ফলে
-         −$0.005-এর মতো অবশিষ্টাংশ থেকে যেত।) */
+      /* v2.5.5: remaining সরাসরি k.remaining-এর যোগফল — Completed
+         লেনদেনের remaining calcTx-এই 0 (বাকি টাকা Additional Profit-এ
+         গেছে), তাই সেটা আর বাকি হিসেবে গোনা হয় না। অমীমাংসিত
+         লেনদেনের জন্য k.remaining = dollars − used, আগের মতোই। */
       remaining += k.remaining;
       if (t.status === 'Running') running++;
       if (t.status === 'Pending') pending++;
@@ -153,7 +169,12 @@
     let status;
     if (!txs.length) status = 'New';
     else if (remaining < -EPS) status = 'Due'; /* v2.4.6: 'Running with Due' নয় — লেনদেনের মতোই 'Due' (একই অবস্থা, একই ভাষা) */
-    else if (Math.abs(remaining) <= EPS) status = 'Settled';
+    /* v2.5.5 — 'Settled' কাস্টমার স্ট্যাটাস আর নেই (Settled মডেল
+       তুলে দেওয়া হয়েছে): সব অর্ডার Completed আর বাকি $0 হলে
+       কাস্টমার 'Completed'। শুধু বাকি $0 হলেই নয় — অর্ডারগুলো
+       আসলেই Completed হতে হবে (Running অর্ডার পুরো খরচ হয়ে
+       গেলেও Completed নয়)। */
+    else if (txs.every(t => t.status === 'Completed')) status = 'Completed';
     else if (running) status = 'Active';
     else if (pending) status = 'Pending';
     else status = 'Active';
@@ -161,13 +182,24 @@
     return { count: txs.length, paid, received, used, remaining, margin, status, dueBdt: remaining < -EPS ? -remaining * rate : 0 };
   }
 
-  /* v2.5.3 — সমন্বিত (settled) লাভের হিসাব: db.profit লেজারের যোগফল।
-     এটা আসল লাভ (প্রাপ্ত − খরচ), profitOf()-এর আনুমানিক লাভের মতো নয়। */
+  /* v2.5.5 — Additional Profit, LIVE derived (কোনো স্ন্যাপশট লেজার
+     নয়): প্রতিটি Completed (Due নয়) অর্ডারের বাকি টাকা (প্রাপ্ত −
+     ব্যবহৃত) অতিরিক্ত লাভ। স্ট্যাটাস আবার Running/Pending করলে
+     লাভটাও আপনা-আপনি ফিরে যায় — হিসাব স্ট্যাটাসের সঙ্গেই চলে।
+     এন্ট্রির আকার পুরনো লেজারের মতোই {customerId, txId, amount,
+     date} — ড্যাশবোর্ডের তালিকা + ব্রিজ state-এ কিছু বদলাতে হয় না। */
   function profitSummary(db) {
-    const entries = (db && Array.isArray(db.profit)) ? db.profit : [];
+    const txs = (db && Array.isArray(db.tx)) ? db.tx : [];
+    const entries = [];
     let total = 0;
-    for (const p of entries) total += +p.amount || 0;
-    return { total, count: entries.length, entries };
+    for (const t of txs) {
+      const k = calcTx(t);
+      if (k.additionalProfit > EPS) {
+        total += k.additionalProfit;
+        entries.push({ id: t.id, customerId: t.customerId, txId: t.id, amount: r2(k.additionalProfit), date: String(t.date || '').slice(0, 10) });
+      }
+    }
+    return { total: r2(total), count: entries.length, entries };
   }
 
   const r2 = n => Math.round((+n || 0) * 100) / 100;
@@ -216,7 +248,7 @@
     };
     return JSON.stringify({
       customers: db.customers || [], tx: db.tx || [], fund: db.fund || [],
-      dollarPurchases: db.dollarPurchases || [], profit: db.profit || [],
+      dollarPurchases: db.dollarPurchases || [],
       settings: viewSettings
     });
   }

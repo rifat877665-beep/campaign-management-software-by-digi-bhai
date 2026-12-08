@@ -11,6 +11,11 @@ contextBridge.exposeInMainWorld('api', {
   listBackups: () => call('backup:list'),
   openBackupFolder: () => call('backup:openFolder'),
   openWhatsApp: url => call('wa:open', url),
+  /* v2.5.5 — বাইরের লিংক (শুধু GitHub রিলিজ পাতা) সিস্টেম ব্রাউজারে খোলা */
+  openExternal: url => call('open:external', url),
+  /* v2.5.5 — PC Google লগইন, সিস্টেম ব্রাউজারে (Firebase handler) */
+  authBrowserLogin: () => call('auth:browser-login'),
+  authBrowserLoginCancel: () => call('auth:browser-login-cancel'),
   /* v2.2.0 Phase E — ইন-অ্যাপ আপডেটার (GitHub Releases, on-demand only) */
   updater: {
     download: (url, filename) => call('updater:download', url, filename),

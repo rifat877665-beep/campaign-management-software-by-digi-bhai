@@ -30,7 +30,7 @@ for (const m of appSrc.matchAll(/(?:I18n\.t|\bt)\('([^']+)'\)/g)) {
 }
 // Also dynamic status keys: t('status.' + x)
 for (const m of appSrc.matchAll(/t\('status\.' \+ ([a-zA-Z.]+)\)/g)) { /* covered by status.* keys */ }
-const statuses = ['Active', 'Running', 'Completed', 'Pending', 'Due', 'Settled', 'Running with Due', 'New'];
+const statuses = ['Active', 'Running', 'Completed', 'Pending', 'Due', 'Running with Due', 'New']; /* v2.5.5 — 'Settled' আর নেই */
 for (const s of statuses) used.add('status.' + s);
 
 const missing = [...used].filter(k => !(k in en) || !(k in bn));

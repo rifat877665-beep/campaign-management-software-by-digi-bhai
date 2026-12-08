@@ -208,10 +208,10 @@ thead th.name-col{position:sticky;top:0;left:0;z-index:4;background:var(--card);
 td.name-col{position:sticky;left:0;z-index:1;background:var(--card);box-shadow:1px 0 0 var(--line)}
 tbody tr:hover td.name-col{background:var(--card)}
 .badge{display:inline-block;padding:3px 10px;border-radius:99px;font-size:12.5px;font-weight:700}
-.b-Active,.b-Running{background:#dcf5e6;color:#0b7a3b}.b-Completed{background:#e6e9f5;color:#3d4670}
-/* v2.5.3 — Settled (Complete): clear BLUE badge so a settled order is
-   unmistakable; Settling (Complete — হিসাব চলছে): amber, like Pending. */
-.b-Settled{background:#dbeafe;color:#1d4ed8}.b-Settling{background:#fff1d6;color:#9a6200}
+.b-Active,.b-Running{background:#dcf5e6;color:#0b7a3b}.b-Completed{background:#dbeafe;color:#1d4ed8}
+/* v2.5.5 — Completed (done) is BLUE: a Completed order's leftover is
+   Additional Profit (live), so Completed is the final state. The old
+   .b-Settled / .b-Settling classes are gone with the Settled model. */
 .b-Pending{background:#fff1d6;color:#9a6200}.b-Due,.b-Running\ with\ Due{background:#fde2e0;color:#b42318}.b-New{background:#e3efff;color:#175cd3}
 /* v2.5.3 — settlement note under a status badge (final/expected profit). */
 .settle-note{font-size:11.5px;color:var(--muted);margin-top:3px;white-space:nowrap}
@@ -416,9 +416,14 @@ body.gated .app{display:none}
   .pc-sub{display:flex;flex-direction:column;align-items:flex-end;font-size:12.5px;color:var(--muted);text-align:right}
   /* v2.5.3 — card action rows: one consistent alignment — all buttons
      the same height, labels/icons centred, icon-only buttons fixed 44px.
-     Mixed `btn` / `btn sm` in one row used to sit at different heights. */
-  .pc-actions{display:flex;gap:8px;margin-top:10px;align-items:center}
-  .pc-actions .btn{flex:1;min-height:44px;padding:8px 6px;font-size:13.5px;min-width:0;display:inline-flex;align-items:center;justify-content:center;gap:4px}
+     Mixed `btn` / `btn sm` in one row used to sit at different heights.
+     v2.5.5 — the tx card now has SIX buttons in ONE .pc-actions row, so
+     the row WRAPS (flex-wrap): on a 320–360px phone the two text buttons
+     take the first line and the four 44px icons the next — a wrapped item
+     never shrinks below its 130px basis, so a label never wraps to two
+     lines and grows tall. Every button stays 44px high. */
+  .pc-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
+  .pc-actions .btn{flex:1 1 130px;min-height:44px;padding:8px 6px;font-size:13.5px;min-width:0;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px}
   /* v2.5.0 — ফোন কার্ডে মুছার বোতাম ছোট আইকন-মাত্র (🗑), এক পাশে:
      বড় পুরো-চওড়া "🗑 Delete" নয় — ভুলে চাপা কঠিন, জায়গাও কম নেয়। */
   .pc-actions .btn.icon-only{flex:0 0 auto;min-width:44px;width:44px;padding:0;font-size:17px}

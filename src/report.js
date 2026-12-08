@@ -41,11 +41,13 @@
   }
 
   /* Dashboard-এর কম-ব্যালেন্স নিয়মেরই পুনর্ব্যবহার (কোনো নতুন সংজ্ঞা
-     নয়): লেনদেন আছে, Settled নয়, Due নয়, আর অবশিষ্ট সীমার নিচে।
+     নয়): লেনদেন আছে, Completed নয়, Due নয়, আর অবশিষ্ট সীমার নিচে।
+     v2.5.5 — 'Settled' আর নেই; Completed অর্ডারের remaining $0, তাই
+     Completed কাস্টমারকে কম-ব্যালেন্স হিসেবে ধরা যাবে না।
      কঠোর `<` — $৫.০০ ঠিক সীমায় ফ্ল্যাগ হয় না, $৪.৯৯ হয়। */
   function isLowBalance(db, s) {
     var limit = db && db.settings ? (+db.settings.lowBalanceUsd || 0) : 0;
-    return s.count > 0 && s.status !== 'Settled' && s.remaining >= -EPS && s.remaining < limit;
+    return s.count > 0 && s.status !== 'Completed' && s.remaining >= -EPS && s.remaining < limit;
   }
   function isDue(s) { return s.remaining < -EPS; }
 

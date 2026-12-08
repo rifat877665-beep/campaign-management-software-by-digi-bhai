@@ -31,8 +31,7 @@
 
   const COMMAND_KINDS = ['add_daily_spend', 'add_customer', 'update_setting', 'get_state',
     'update_customer', 'add_transaction', 'update_transaction', 'delete_transaction',
-    'delete_customer', 'add_fund', 'update_fund', 'delete_fund', 'set_total_spend', 'get_data',
-    'settle_transaction', 'unsettle_transaction'];
+    'delete_customer', 'add_fund', 'update_fund', 'delete_fund', 'set_total_spend', 'get_data'];
   const COMMAND_FILE_PREFIX = 'cmd-';
   const COMMAND_FILE_SUFFIX = '.json';
   const RESULT_FILE_SUFFIX = '.result.json';
@@ -205,12 +204,17 @@
     if (args.date !== undefined && (typeof args.date !== 'string' || !isValidDateString(args.date))) throw bridgeError('invalid-date', 'add_transaction needs a valid date YYYY-MM-DD (got: ' + JSON.stringify(args.date) + ')');
     if (args.note !== undefined && (typeof args.note !== 'string' || args.note.length > 500)) throw bridgeError('invalid-args', 'add_transaction: note must be text of at most 500 characters');
   }
+  /* v2.5.5 — status বদলানো যায় (Running / Completed / Pending / Due):
+     'Settled' আর নেই — Complete করলেই হিসাব শেষ (live Additional
+     Profit), আর Running/Pending-এ ফেরালেই আগের হিসাব ফিরে আসে। */
+  const TX_STATUSES = ['Running', 'Completed', 'Pending', 'Due'];
   function validateUpdateTransactionArgs(args) {
-    const extra = unknownArgs(args, ['id', 'paid', 'rate', 'date', 'note']);
+    const extra = unknownArgs(args, ['id', 'paid', 'rate', 'date', 'note', 'status']);
     if (extra.length) throw bridgeError('invalid-args', 'update_transaction: unknown arg(s): ' + extra.join(', '));
     if (typeof args.id !== 'string' || !args.id.trim()) throw bridgeError('invalid-args', 'update_transaction needs a transaction id (from get_data)');
-    const fields = ['paid', 'rate', 'date', 'note'].filter(k => args[k] !== undefined);
-    if (!fields.length) throw bridgeError('invalid-args', 'update_transaction: nothing to change — pass at least one of paid, rate, date, note');
+    const fields = ['paid', 'rate', 'date', 'note', 'status'].filter(k => args[k] !== undefined);
+    if (!fields.length) throw bridgeError('invalid-args', 'update_transaction: nothing to change — pass at least one of paid, rate, date, note, status');
+    if (args.status !== undefined && (typeof args.status !== 'string' || !TX_STATUSES.includes(args.status))) throw bridgeError('invalid-args', 'update_transaction: status must be one of ' + TX_STATUSES.join(', ') + ' (got: ' + JSON.stringify(args.status) + ')');
     if (args.paid !== undefined && (typeof args.paid !== 'number' || !isFinite(args.paid) || args.paid <= 0)) throw bridgeError('invalid-amount', 'update_transaction: paid must be a number greater than 0 (got: ' + JSON.stringify(args.paid) + ')');
     if (args.rate !== undefined && (typeof args.rate !== 'number' || !isFinite(args.rate) || args.rate <= 0)) throw bridgeError('invalid-args', 'update_transaction: rate must be a number greater than 0 (got: ' + JSON.stringify(args.rate) + ')');
     if (args.date !== undefined && (typeof args.date !== 'string' || !isValidDateString(args.date))) throw bridgeError('invalid-date', 'update_transaction needs a valid date YYYY-MM-DD (got: ' + JSON.stringify(args.date) + ')');
@@ -265,30 +269,6 @@
     if (args.campaign.trim().length > 200) throw bridgeError('invalid-args', 'set_total_spend: campaign name is too long');
     if (typeof args.total !== 'number' || !isFinite(args.total) || args.total < 0) throw bridgeError('invalid-amount', 'set_total_spend needs total (cumulative used $) as a number of 0 or more (got: ' + JSON.stringify(args.total) + ')');
   }
-  /* v2.5.3 — settle_transaction: match by transaction id, or by Page
-     name + date (a customer can have several transactions, so the date
-     is required when matching by Page). */
-  function validateSettleTransactionArgs(args) {
-    const extra = unknownArgs(args, ['id', 'campaign', 'date']);
-    if (extra.length) throw bridgeError('invalid-args', 'settle_transaction: unknown arg(s): ' + extra.join(', '));
-    const hasId = typeof args.id === 'string' && !!args.id.trim();
-    const hasPage = typeof args.campaign === 'string' && !!args.campaign.trim();
-    if (!hasId && !hasPage) throw bridgeError('invalid-args', 'settle_transaction needs a transaction id, or a campaign (Page name) + date');
-    if (hasPage && (typeof args.date !== 'string' || !isValidDateString(args.date))) throw bridgeError('invalid-date', 'settle_transaction needs a valid date YYYY-MM-DD when matching by campaign (got: ' + JSON.stringify(args.date) + ')');
-    if (hasPage && args.campaign.trim().length > 200) throw bridgeError('invalid-args', 'settle_transaction: campaign name is too long');
-  }
-  /* v2.5.4 — unsettle_transaction: same matching as settle (id, or
-     Page name + date), same strictness — never auto-unsettles. */
-  function validateUnsettleTransactionArgs(args) {
-    const extra = unknownArgs(args, ['id', 'campaign', 'date']);
-    if (extra.length) throw bridgeError('invalid-args', 'unsettle_transaction: unknown arg(s): ' + extra.join(', '));
-    const hasId = typeof args.id === 'string' && !!args.id.trim();
-    const hasPage = typeof args.campaign === 'string' && !!args.campaign.trim();
-    if (!hasId && !hasPage) throw bridgeError('invalid-args', 'unsettle_transaction needs a transaction id, or a campaign (Page name) + date');
-    if (hasPage && (typeof args.date !== 'string' || !isValidDateString(args.date))) throw bridgeError('invalid-date', 'unsettle_transaction needs a valid date YYYY-MM-DD when matching by campaign (got: ' + JSON.stringify(args.date) + ')');
-    if (hasPage && args.campaign.trim().length > 200) throw bridgeError('invalid-args', 'unsettle_transaction: campaign name is too long');
-  }
-
   /* কমান্ড অবজেক্ট যাচাই → সাধারণীকৃত কমান্ড (args ডিফল্ট {}),
      অথবা bridgeError throw। */
   function validateCommand(cmd) {
@@ -312,8 +292,6 @@
       case 'update_fund': validateUpdateFundArgs(args); break;
       case 'delete_fund': validateDeleteFundArgs(args); break;
       case 'set_total_spend': validateSetTotalSpendArgs(args); break;
-      case 'settle_transaction': validateSettleTransactionArgs(args); break;
-      case 'unsettle_transaction': validateUnsettleTransactionArgs(args); break;
       case 'get_data':
         if (Object.keys(args).length) throw bridgeError('invalid-args', 'get_data takes no args');
         break;
@@ -563,6 +541,11 @@
 
   function execUpdateTransaction(db, args, deps) {
     const Core = deps.Core;
+    /* v2.5.5 — defense in depth: the executor validates the status too
+       (commands normally come via parseCommandFile, which validates
+       first — but a direct executeCommand call must not write a bad
+       status either). */
+    if (args.status !== undefined && (typeof args.status !== 'string' || !TX_STATUSES.includes(args.status))) throw bridgeError('invalid-args', 'update_transaction: status must be one of ' + TX_STATUSES.join(', ') + ' (got: ' + JSON.stringify(args.status) + ')');
     const tx = (db.tx || []).find(x => x.id === args.id);
     if (!tx) throw bridgeError('not-found', 'no transaction with id "' + args.id + '" (use get_data to list transaction ids)');
     const changed = {};
@@ -570,6 +553,7 @@
     if (args.rate !== undefined) { changed.rate = { from: +tx.rate || 0, to: +args.rate }; tx.rate = +args.rate; }
     if (args.date !== undefined) { changed.date = { from: tx.date || '', to: args.date }; tx.date = args.date; }
     if (args.note !== undefined) { changed.note = { from: tx.note || '', to: String(args.note).trim() }; tx.note = String(args.note).trim(); }
+    if (args.status !== undefined) { changed.status = { from: tx.status || '', to: args.status }; tx.status = args.status; }
     tx.updatedAt = deps.nowISO || new Date().toISOString();
     const k = Core.calcTx(tx);
     const c = (db.customers || []).find(x => x.id === tx.customerId);
@@ -698,144 +682,14 @@
     };
   }
 
-  /* ---------- v2.5.3 — Order Complete → Profit settlement ----------
-     Two steps by design: (1) the transaction is marked Complete in the
-     app (status 'Completed') — nothing is finalized yet, the leftover
-     shows as expected profit; (2) Settle finalizes with the CURRENT
-     recorded spend: profit = dollars received − spend used. The
-     leftover moves to the db.profit ledger, the transaction's remaining
-     becomes $0 and its status 'Settled'. The fund is never touched.
-     Settle is shared by the bridge command and the app's Settle button
-     (settleTransaction below) so both paths do exactly the same thing. */
-
-  /* Match the transaction to settle / unsettle: by id, or by Page name
-     + date. Ambiguous or missing matches error — never guess. verb is
-     the action word used in the ambiguous-match error ('settle' or
-     'unsettle'). */
-  function resolveSettleTx(db, args, verb) {
-    const action = verb || 'settle';
-    if (typeof args.id === 'string' && args.id.trim()) {
-      const tx = (db.tx || []).find(x => x.id === args.id.trim());
-      if (!tx) throw bridgeError('not-found', 'no transaction with id "' + args.id.trim() + '" (use get_data to list transaction ids)');
-      const c = (db.customers || []).find(x => x.id === tx.customerId);
-      return { customer: c || null, tx };
-    }
-    const page = String(args.campaign || '').trim();
-    const matches = ((db && db.customers) || []).filter(c => normPage(c.page) === normPage(page));
-    if (!matches.length) throw bridgeError('customer-not-found', 'no customer with Page "' + page + '"');
-    if (matches.length > 1) throw bridgeError('multiple-customers', 'more than one customer has Page "' + page + '" — use a unique Page name');
-    const c = matches[0];
-    const txs = (db.tx || []).filter(x => x.customerId === c.id && String(x.date || '').slice(0, 10) === args.date);
-    if (!txs.length) throw bridgeError('not-found', 'no transaction for ' + c.code + ' (' + c.name + ') on ' + args.date + ' (use get_data to list transaction ids)');
-    if (txs.length > 1) throw bridgeError('multiple-tx', 'more than one transaction for ' + c.code + ' (' + c.name + ') on ' + args.date + ' — ' + action + ' by transaction id instead');
-    return { customer: c, tx: txs[0] };
-  }
-
-  /* The settle itself (pure logic, shared by bridge + app UI).
-     Idempotent: settling an already-settled transaction is a no-op
-     returning the settled state. A Due transaction cannot settle —
-     profit is $0 and it stays Due. */
-  function settleTransaction(db, tx, deps) {
-    const Core = deps.Core;
-    const now = deps.nowISO || new Date().toISOString();
-    const c = (db.customers || []).find(x => x.id === tx.customerId) || null;
-    if (tx.settled) {
-      return {
-        result: {
-          alreadySettled: true,
-          customer: c ? { code: c.code, name: c.name } : null,
-          transactionId: tx.id, date: tx.date || '',
-          profitUsd: r2(+tx.settledProfit || 0), remainingUsd: 0, status: 'Settled',
-          settledAt: tx.settledAt || ''
-        },
-        changed: false, outbox: []
-      };
-    }
-    if (tx.status !== 'Completed') throw bridgeError('not-completed', 'transaction ' + tx.id + ' is not marked Complete yet (status: ' + (tx.status || 'Running') + ') — mark it Complete first, then settle', { code: 'not-completed', transactionId: tx.id, status: tx.status || 'Running' });
-    const k = Core.calcTx(tx);
-    if (k.remaining < -Core.EPS) throw bridgeError('due', 'transaction ' + tx.id + ' is Due ($' + r2(-k.remaining).toFixed(2) + ') — it cannot settle; profit is $0 and the Due stays. Settle only after the Due is cleared.', { code: 'due', transactionId: tx.id, dueUsd: r2(-k.remaining) });
-    const profit = r2(Math.max(0, k.remaining));
-    tx.settled = true;
-    tx.settledAt = now;
-    tx.settledProfit = profit;
-    tx.updatedAt = now;
-    db.profit = db.profit || [];
-    const entry = {
-      id: Core.uid(), customerId: tx.customerId, txId: tx.id, amount: profit,
-      date: String(tx.date || '').slice(0, 10) || Core.todayISO(), createdAt: now, updatedAt: now
-    };
-    db.profit.push(entry);
-    return {
-      result: {
-        alreadySettled: false,
-        customer: c ? { code: c.code, name: c.name } : null,
-        transactionId: tx.id, date: tx.date || '',
-        profitUsd: profit, remainingUsd: 0, status: 'Settled',
-        settledAt: now, profitId: entry.id
-      },
-      changed: true, outbox: [{ type: 'tx', id: tx.id }, { type: 'profit', id: entry.id }]
-    };
-  }
-
-  function execSettleTransaction(db, args, deps) {
-    const target = resolveSettleTx(db, args);
-    if (!target.tx) throw bridgeError('invalid-args', 'settle_transaction needs a transaction to settle');
-    return settleTransaction(db, target.tx, deps);
-  }
-
-  /* ---------- v2.5.4 — Reopen: undo a settlement ----------
-     Mirrors settleTransaction: removes ALL db.profit entries for the
-     transaction, clears tx.settled / tx.settledProfit / tx.settledAt,
-     and leaves tx.status as-is (it stays 'Completed', so calcTx
-     naturally returns 'Completed' again, remaining = dollars − used,
-     spend % back to the real value, spend buttons return). The fund
-     is never touched. Idempotent: un-settling a transaction that was
-     never settled is a no-op. A Due transaction was never settled, so
-     re-opening it is a no-op too. Removed profit rows come back as
-     tombstones so other devices delete them too. */
-  function unsettleTransaction(db, tx, deps) {
-    const Core = deps.Core;
-    const now = deps.nowISO || new Date().toISOString();
-    const c = (db.customers || []).find(x => x.id === tx.customerId) || null;
-    const customer = c ? { code: c.code, name: c.name } : null;
-    if (!tx.settled) {
-      const k0 = Core.calcTx(tx);
-      return {
-        result: {
-          alreadyUnsettled: true,
-          customer, transactionId: tx.id, date: tx.date || '',
-          profitUsd: 0, removedProfitEntries: 0,
-          remainingUsd: r2(k0.remaining), status: k0.status
-        },
-        changed: false, outbox: [], tombstones: []
-      };
-    }
-    const profit = r2(+tx.settledProfit || 0);
-    const removed = ((db.profit || []).filter(p => p.txId === tx.id)).map(p => p.id);
-    db.profit = (db.profit || []).filter(p => p.txId !== tx.id);
-    delete tx.settled;
-    delete tx.settledProfit;
-    delete tx.settledAt;
-    tx.updatedAt = now;
-    const k = Core.calcTx(tx);
-    return {
-      result: {
-        alreadyUnsettled: false,
-        customer, transactionId: tx.id, date: tx.date || '',
-        profitUsd: profit, removedProfitEntries: removed.length,
-        remainingUsd: r2(k.remaining), status: k.status
-      },
-      changed: true,
-      outbox: [{ type: 'tx', id: tx.id }],
-      tombstones: removed.map(id => ({ type: 'profit', id }))
-    };
-  }
-
-  function execUnsettleTransaction(db, args, deps) {
-    const target = resolveSettleTx(db, args, 'unsettle');
-    if (!target.tx) throw bridgeError('invalid-args', 'unsettle_transaction needs a transaction to reopen');
-    return unsettleTransaction(db, target.tx, deps);
-  }
+  /* ---------- v2.5.5 — Complete → Additional Profit (live) ----------
+     There is NO settle/unsettle command any more. Marking a transaction
+     'Completed' (via update_transaction, or the app UI) makes its
+     leftover (received − used) Additional Profit automatically — it is
+     DERIVED from the order (Core.profitSummary), not a ledger. Changing
+     the status back to Running/Pending restores the ordinary accounting.
+     The old settle_transaction / unsettle_transaction commands (v2.5.3 /
+     v2.5.4) were removed in v2.5.5; sending one now is 'unknown-kind'. */
 
   function execGetData(db, args, deps) {
     const copy = v => JSON.parse(JSON.stringify(v == null ? [] : v));
@@ -844,12 +698,13 @@
         generatedAt: deps.nowISO || new Date().toISOString(),
         counts: {
           customers: (db.customers || []).length, transactions: (db.tx || []).length,
-          fund: (db.fund || []).length, dollarPurchases: (db.dollarPurchases || []).length,
-          profit: (db.profit || []).length
+          fund: (db.fund || []).length, dollarPurchases: (db.dollarPurchases || []).length
         },
         customers: copy(db.customers), transactions: copy(db.tx),
         fund: copy(db.fund), dollarPurchases: copy(db.dollarPurchases),
-        profit: copy(db.profit)
+        /* v2.5.5 — Additional Profit is derived (Completed orders), not a
+           ledger: the live total + per-order entries, same shape as before. */
+        additionalProfit: deps.Core.profitSummary(db)
       },
       changed: false, outbox: []
     };
@@ -872,8 +727,6 @@
       case 'update_fund': return execUpdateFund(db, command.args || {}, deps);
       case 'delete_fund': return execDeleteFund(db, command.args || {}, deps);
       case 'set_total_spend': return execSetTotalSpend(db, command.args || {}, deps);
-      case 'settle_transaction': return execSettleTransaction(db, command.args || {}, deps);
-      case 'unsettle_transaction': return execUnsettleTransaction(db, command.args || {}, deps);
       case 'get_data': return execGetData(db, command.args || {}, deps);
       case 'get_state':
         /* no-op — আসল state লেখা app.js-এর কাজ (refreshBridgeStateFile),
@@ -895,8 +748,6 @@
     resolveCustomerByCodeOrPage,
     execAddDailySpend, execAddCustomer, execUpdateSetting, executeCommand,
     execUpdateCustomer, execAddTransaction, execUpdateTransaction, execDeleteTransaction,
-    execDeleteCustomer, execAddFund, execUpdateFund, execDeleteFund, execSetTotalSpend, execGetData,
-    execSettleTransaction, settleTransaction, resolveSettleTx,
-    execUnsettleTransaction, unsettleTransaction
+    execDeleteCustomer, execAddFund, execUpdateFund, execDeleteFund, execSetTotalSpend, execGetData
   };
 });

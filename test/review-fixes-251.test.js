@@ -49,11 +49,17 @@ function fnBody(src, sig) {
   assert.fail('unbalanced braces in ' + sig);
 }
 
-/* ---------- 1. Phone updater: browser download, no fetch+blob ---------- */
-check('phone download opens the asset URL in the system browser, no fetch+blob', () => {
+/* ---------- 1. Phone updater: releases PAGE in the system browser, no fetch+blob ----------
+   v2.5.5 — the phone no longer navigates to the direct binary asset URL
+   (the WebView could swallow it without ever reaching the browser);
+   it opens the release TAG page (HTML) so Capacitor's
+   shouldOverrideUrlLoading fires the browser intent, and the user taps
+   the APK there. */
+check('phone download opens the releases page in the system browser, no fetch+blob', () => {
   const body = fnBody(appSrc, 'async function downloadUpdate()');
   assert.ok(body.includes('window.Capacitor'), 'phone branch is Capacitor-gated');
-  assert.ok(body.includes('window.location.assign(asset.url)'), 'asset URL is navigated to (Capacitor launchIntent -> system browser)');
+  assert.ok(body.includes('window.location.assign(pageUrl)'), 'releases page URL is navigated to (Capacitor launchIntent -> system browser)');
+  assert.ok(!body.includes('window.location.assign(asset.url)'), 'direct binary asset URL is NOT navigated to any more (v2.5.5)');
   assert.ok(!body.includes("window.open(asset.url"), 'window.open is NOT used for the asset (dropped by the WebView)');
   // The fetch+blob path must not exist in the PHONE (Capacitor) branch:
   // slice from the Capacitor branch to the final else (plain-web fallback).
@@ -67,7 +73,7 @@ check('phone download opens the asset URL in the system browser, no fetch+blob',
   assert.ok(!capBranch.includes('fetchImpl'), 'no fetch() of the asset in the phone branch');
   assert.ok(body.includes("t('upd.openingBrowser')"), 'opening-browser message shown');
   assert.ok(body.includes("t('upd.browserDownloading')"), 'browser-downloading message shown');
-  assert.ok(body.includes("updaterState.downloadedPath = 'browser:' + asset.name"), 'browser download is recorded with a browser: marker');
+  assert.ok(body.includes("updaterState.downloadedPath = 'browser:' + (updaterState.tagName || asset.name)"), 'browser download is recorded with a browser: marker');
   // The Settings hint renders the browser message, not a fake file path.
   assert.ok(appSrc.includes("startsWith('browser:')"), 'settings UI distinguishes the browser-download state');
   assert.ok(appSrc.includes("t('upd.browserDownloading')"), 'settings hint shows the browser-downloading text');
@@ -117,15 +123,15 @@ check('no Portable anywhere in the build config', () => {
   assert.ok(pkg.build.win.signAndEditExecutable === true, 'signAndEditExecutable stays true');
 });
 
-/* ---------- 5. Version 2.5.4 / versionCode 27 everywhere (bumped per release; v2.5.1 fixture below stays) ---------- */
-check('version 2.5.4 / versionCode 27 stamped everywhere', () => {
-  assert.strictEqual(pkg.version, '2.5.4', 'package.json version');
-  assert.strictEqual(DU.APP_VERSION, '2.5.4', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 27, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 27\b/.test(gradle), 'build.gradle versionCode 27');
-  assert.ok(/versionName "2\.5\.4"/.test(gradle), 'build.gradle versionName 2.5.4');
-  assert.ok(mainActivity.includes('?v=2.5.4'), 'MainActivity error.html ?v=2.5.4');
-  assert.ok(htmlSrc.includes('Version 2.5.4'), 'index.html verTxt 2.5.4');
+/* ---------- 5. Version 2.5.5 / versionCode 28 everywhere (bumped per release; v2.5.1 fixture below stays) ---------- */
+check('version 2.5.5 / versionCode 28 stamped everywhere', () => {
+  assert.strictEqual(pkg.version, '2.5.5', 'package.json version');
+  assert.strictEqual(DU.APP_VERSION, '2.5.5', 'drive-updater APP_VERSION');
+  assert.strictEqual(DU.APP_VERSION_CODE, 28, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 28\b/.test(gradle), 'build.gradle versionCode 28');
+  assert.ok(/versionName "2\.5\.5"/.test(gradle), 'build.gradle versionName 2.5.5');
+  assert.ok(mainActivity.includes('?v=2.5.5'), 'MainActivity error.html ?v=2.5.5');
+  assert.ok(htmlSrc.includes('Version 2.5.5'), 'index.html verTxt 2.5.5');
   assert.ok(!/2\.5\.2/.test(appSrc.replace(/v2\.5\.2/g, '')), 'no bare 2.5.2 version stamp left in app.js');
 });
 
