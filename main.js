@@ -253,7 +253,10 @@ ipcMain.handle('pdf:print', async (_e, html, filename) => {
   try {
     pdfWin = new BrowserWindow({ show: false, webPreferences: { offscreen: true, nodeIntegration: false, contextIsolation: true } });
     await pdfWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
-    const data = await pdfWin.webContents.printToPDF({ pageSize: 'A4', printBackground: true, margins: { top: 12, bottom: 12, left: 12, right: 12 } });
+    /* v2.5.7 (item 6, smoke found) — printToPDF-এর margins ইঞ্চিতে:
+       12 (mm ভেবে) দিলে "margins must be less than or equal to
+       pageSize" এরর হয়, কারণ 12in > A4। 12mm ≈ 0.47in। */
+    const data = await pdfWin.webContents.printToPDF({ pageSize: 'A4', printBackground: true, margins: { top: 0.47, bottom: 0.47, left: 0.47, right: 0.47 } });
     const dest = path.join(app.getPath('downloads'), safe);
     fs.writeFileSync(dest, data);
     return { ok: true, path: dest };

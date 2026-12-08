@@ -279,6 +279,7 @@ check('item 22: Command Check explains before re-auth and maps Drive errors to p
   assert.ok(appSrc.includes('bridge.errNetwork'), 'network error text');
   assert.ok(appSrc.includes('bridge.errTokenExpired'), 'token-expired text');
   assert.ok(appSrc.includes("t('bridge.skipped')"), 'failure toast keeps the skipped prefix (v2.4.4) with the plain error as its reason');
+  assert.ok(appSrc.includes("if (e === 'busy') return t('bridge.cycleReason.busy');"), 'known cycle reasons map to their plain translated text');
   assert.ok(appSrc.includes('await ensureDriveToken({ interactive: !!(opts && opts.manual) });'), 'runBridgeCycle passes manual through — re-auth only when the user tapped, after the ask');
   const cb = appSrc.slice(appSrc.indexOf('checkBridge: async ()'), appSrc.indexOf('checkBridge: async ()') + 2000);
   assert.ok(cb.indexOf('bridge.reauthAsk') < cb.indexOf('runBridgeCycle({ manual: true })'), 'the ask comes before any re-auth attempt');

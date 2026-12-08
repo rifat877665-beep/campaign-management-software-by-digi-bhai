@@ -1650,6 +1650,15 @@ async function runBridgeCycle(opts) {
         bridgeState.lastCycleAt = new Date().toISOString();
         bridgeState.lastCycleReason = 'ok';
         if (view === 'settings') refreshBridgeLines();
+        /* v2.5.7 (smoke found) — চক্রে কমান্ড চললে (খরচ/স্ট্যাটাস
+           বদলালে) চলতি ভিউটাও নতুন করে দেখানো হয়, নইলে পর্দায় পুরনো
+           সংখ্যাই থেকে যায় (যেমন Completed-এর নীল বার দেখা যেত না)।
+           মোডাল খোলা থাকলে (ফর্ম ভরছেন) রি-রেন্ডার নয় — পরের
+           নেভিগেশনে নতুন তথ্য আসবে। */
+        if (summary.executed > 0) {
+          const ov = document.getElementById('overlay');
+          if (!ov || ov.classList.contains('hidden')) render();
+        }
         return { ok: true, ...summary };
       } catch (e) {
         if (attempt === 0 && await tryRecoverDriveAuth(e, !!(opts && opts.manual))) continue;
@@ -2171,7 +2180,7 @@ function txCards() {
     <div class="pc-row1"><b class="pc-name">${esc(custName(tx.customerId))}</b><span class="muted pc-date">${fdate(tx.date)}</span></div>
     <div class="pc-row2">${esc(tx.page || '')}</div>
     <div class="pc-money"><div class="pc-amounts"><span>${bdt(k.paid)} → ${usd(k.dollars)}</span><span class="muted">${esc(t('tx.usedCol'))} ${usd(k.usedShown)}</span></div><div class="pc-remaining"><small class="muted">${esc(t('tx.leftCol'))}</small><br><b class="amt ${negCls(k.remaining)}">${usd(k.remaining)}</b></div></div>
-    <div class="pbar-wrap"><div class="pbar ${spentBarClsOf(k)}"><i style="width:${pct.toFixed(0)}%"></i></div><small>${pct.toFixed(0)}% · ${settleBadge(tx, k)}</small></div>
+    <div class="pbar-wrap"><div class="pbar ${spentBarClsOf(k)}"><i style="width:${pct.toFixed(0)}%"></i></div><small>${k.complete ? `<span class="used-pct b">${pct.toFixed(0)}%</span>` : pct.toFixed(0) + '%'} · ${settleBadge(tx, k)}</small></div>
     <!-- v2.5.7 (items 17+25) — ONE action row: View first; spend buttons only for active orders (Completed-এ আর খরচ নেই); Edit/Delete শুধু View-এর ভেতরে। -->
     <div class="pc-actions"><button class="btn" data-act="viewTx" data-id="${tx.id}">${ic('eye')} ${esc(t('common.view'))}</button>${tx.status !== 'Completed' ? `<button class="btn" data-act="setTotalSpend" data-id="${tx.id}">${esc(t('tx.setTotalSpend'))}</button><button class="btn" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button>` : ''}<button class="btn sm icon-only" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}" aria-label="${esc(t('tx.viewNote'))}">${ic('note')}</button><button class="btn sm icon-only" data-act="profile" data-id="${tx.customerId}" title="${esc(t('common.viewProfile'))}" aria-label="${esc(t('common.viewProfile'))}">${ic('user')}</button><button class="btn" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">${ic('clip')}</button></div>
   </article>`;
@@ -2970,6 +2979,12 @@ function showInvoice(custId) {
    আসল এরর স্ট্রিং অডিট লগে থাকে (runBridgeCycle-এ)। */
 function bridgePlainErrorText(errText) {
   const e = String(errText || '');
+  /* চক্রের কারণগুলো (busy / not-linked / unavailable) আগেই সরল ভাষায়
+     আছে (bridge.cycleReason.*) — সেগুলোই দেখানো হয়, যাতে হাতে চাপলে
+     সবসময় নির্দিষ্ট কারণসহ "Command check skipped:" টোস্ট আসে। */
+  if (e === 'busy') return t('bridge.cycleReason.busy');
+  if (e === 'not-linked') return t('bridge.cycleReason.not-linked');
+  if (e === 'unavailable') return t('bridge.cycleReason.unavailable');
   if (/drive-token-expired|401/.test(e)) return t('bridge.errTokenExpired');
   if (/insufficientPermissions/.test(e)) return t('bridge.errNoScope');
   if (/accessNotConfigured/.test(e)) return t('bridge.errApiNotEnabled');
