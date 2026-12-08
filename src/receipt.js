@@ -41,7 +41,7 @@
   function buildReceipt(db, tx, C) {
     if (!db || !tx || !C) return null;
     var c = (db.customers || []).find(function (x) { return x.id === tx.customerId; }) || null;
-    var k = C.calcTx(tx);
+    var k = C.calcTx(tx, db.settings);
     var s = c ? C.customerSummary(db, c) : null;
     return {
       txId: tx.id,
@@ -92,7 +92,7 @@
       .sort(function (a, b) { return String(a.date || '').localeCompare(String(b.date || '')); });
     var s = C.customerSummary(db, customer);
     var items = txs.map(function (tx) {
-      var k = C.calcTx(tx);
+      var k = C.calcTx(tx, db.settings);
       return {
         txId: tx.id,
         dateISO: String(tx.date || '').slice(0, 10),

@@ -110,12 +110,18 @@
      প্রাপ্ত ছাড়িয়ে গেলে Due (লাভ $0)। Running/Pending-এ আগের মতোই
      সাধারণ হিসাব। আসল Meta খরচ `used`-এই থাকে — শুধু দেখানোর
      সংখ্যাটা (usedShown) আলাদা; ফান্ড/মোট হিসাব `used` দিয়েই হয়। */
-  function calcTx(tx) {
+  function calcTx(tx, settings) {
     const paid = +tx.paid || 0;
-    const pct = (+tx.marginPct || 0) / 100;
+    /* v2.5.7 (items 3+4) — লেনদেনের নিজের marginPct/rate না থাকলে
+       (পুরনো/খালি/ইমপোর্ট করা লেনদেন) Settings-এর ডিফল্ট ব্যবহার হয়:
+       marginPct না থাকলে/0 হলে ডিফল্ট মার্জিন (২৩%), rate না থাকলে
+       ডিফল্ট ডলার রেট। লেনদেনে নিজের মান থাকলে সেটাই থাকে — পুরনো
+       সঠিক রেকর্ড কখনো বদলায় না। settings না দিলে আগের মতোই 0। */
+    const marginPct = (+tx.marginPct || 0) || (settings ? (+settings.marginPct || 0) : 0);
+    const pct = marginPct / 100;
     const marginCost = paid * pct;
     const net = paid - marginCost;
-    const rate = +tx.rate || 0;
+    const rate = (+tx.rate || 0) || (settings ? (+settings.baseRate || 0) : 0);
     const dollars = rate > 0 ? net / rate : 0;
     const used = +tx.used || 0;
     const complete = tx.status === 'Completed';
@@ -129,7 +135,7 @@
     else if (!tx.status || tx.status === 'Running') status = 'Active';
     else status = tx.status;
     const perDollarCommission = dollars > 0 ? marginCost / dollars : 0;
-    return { paid, marginCost, net, rate, dollars, used, usedShown, remaining, status, perDollarCommission, complete, additionalProfit };
+    return { paid, marginPct, marginCost, net, rate, dollars, used, usedShown, remaining, status, perDollarCommission, complete, additionalProfit };
   }
 
   /* v2.3.0 Phase 1 (Q2): ডলার কেনার লগের ভারিত গড় রেট —
@@ -156,7 +162,7 @@
     const txs = db.tx.filter(t => t.customerId === c.id);
     let paid = 0, received = 0, used = 0, usedShown = 0, margin = 0, running = 0, pending = 0, remaining = 0;
     for (const t of txs) {
-      const k = calcTx(t);
+      const k = calcTx(t, db.settings);
       paid += k.paid; received += k.dollars; used += k.used; usedShown += k.usedShown; margin += k.marginCost;
       /* v2.5.5: remaining সরাসরি k.remaining-এর যোগফল — Completed
          লেনদেনের remaining calcTx-এই 0 (বাকি টাকা Additional Profit-এ
@@ -185,6 +191,45 @@
     return { count: txs.length, paid, received, used, usedShown, remaining, margin, status, dueBdt: remaining < -EPS ? -remaining * rate : 0 };
   }
 
+  /* v2.5.7 (item 5) — কাস্টমার লিস্টের (শুধু লিস্টের) সারাংশ:
+     শুধু চলমান (Running/Pending/Due) অর্ডারের টাকা গোনা হয়;
+     Completed অর্ডার 0 ধরা হয় — পুরো Completed কাস্টমার তাই
+     Paid/Received/Used/Remaining সব 0 দেখায়, স্ট্যাটাস 'Completed'।
+     স্ট্যাটাস + লেনদেনের সংখ্যা পুরো সারাংশ থেকেই থাকে (ইতিহাস
+     লুকানো হয় না — History/প্রোফাইলে সবই আছে)। Dashboard KPI,
+     Reports, WhatsApp, রসিদ/ইনভয়েস — সব আগের মতোই পুরো
+     customerSummary ব্যবহার করে (ব্যবসার মোট হিসাব)। */
+  function customerActiveSummary(db, c) {
+    const full = customerSummary(db, c);
+    let paid = 0, received = 0, used = 0, usedShown = 0, margin = 0, remaining = 0;
+    for (const t of db.tx.filter(t => t.customerId === c.id && t.status !== 'Completed')) {
+      const k = calcTx(t, db.settings);
+      paid += k.paid; received += k.dollars; used += k.used; usedShown += k.usedShown; margin += k.marginCost;
+      remaining += k.remaining;
+    }
+    const rate = customerRate(db.settings);
+    return { ...full, paid, received, used, usedShown, margin, remaining, dueBdt: remaining < -EPS ? -remaining * rate : 0 };
+  }
+
+  /* v2.5.7 (items 19+20) — লেনদেন সাজানোর ক্রম: Due (টাকা বাকি/
+     ওভারস্পেন্ড — সবচেয়ে জরুরি) → Pending → Running/Active →
+     Completed (সবার নিচে)। স্ট্যাটাস calcTx-এর derived স্ট্যাটাস
+     (Due ওভারস্পেন্ড থেকেও আসে) — সংরক্ষিত status নয়। একই
+     স্ট্যাটাসে নতুন তারিখ আগে। */
+  function txStatusRank(tx) {
+    const s = calcTx(tx).status;
+    if (s === 'Due') return 0;
+    if (s === 'Pending') return 1;
+    if (s === 'Active' || s === 'Running') return 2;
+    return 3; /* Completed */
+  }
+  function sortTxByStatus(rows) {
+    return [...(rows || [])].sort((a, b) => {
+      const r = txStatusRank(a) - txStatusRank(b);
+      if (r) return r;
+      return String(b.date || '').localeCompare(String(a.date || ''));
+    });
+  }
   /* v2.5.5 — Additional Profit, LIVE derived (কোনো স্ন্যাপশট লেজার
      নয়): প্রতিটি Completed (Due নয়) অর্ডারের বাকি টাকা (প্রাপ্ত −
      ব্যবহৃত) অতিরিক্ত লাভ। স্ট্যাটাস আবার Running/Pending করলে
@@ -196,7 +241,7 @@
     const entries = [];
     let total = 0;
     for (const t of txs) {
-      const k = calcTx(t);
+      const k = calcTx(t, db.settings);
       if (k.additionalProfit > EPS) {
         total += k.additionalProfit;
         entries.push({ id: t.id, customerId: t.customerId, txId: t.id, amount: r2(k.additionalProfit), date: String(t.date || '').slice(0, 10) });
@@ -260,7 +305,7 @@
     const f = fundSummary(db);
     let paid = 0, margin = 0, dollars = 0, used = 0, usedShown = 0;
     for (const t of txs) {
-      const k = calcTx(t);
+      const k = calcTx(t, db.settings);
       paid += k.paid; margin += k.marginCost; dollars += k.dollars; used += k.used; usedShown += k.usedShown;
     }
     const estCost = dollars * f.avgRate;
@@ -316,7 +361,7 @@
 
   return {
     EPS, DEFAULT_TEMPLATES, DEFAULT_INVOICE_TEXT, defaultDb, ensure, uid, todayISO, nextCustId, customerRate, waNumber,
-    calcTx, fundSummary, purchaseAvgRate, customerSummary, profitOf, profitSummary, profitCreditSummary,
+    calcTx, fundSummary, purchaseAvgRate, customerSummary, customerActiveSummary, txStatusRank, sortTxByStatus, profitOf, profitSummary, profitCreditSummary,
     profitLoadSuggestion, profitAppliedAmount, dbFingerprint, messageFor, waLink, campaignDateTime
   };
 });

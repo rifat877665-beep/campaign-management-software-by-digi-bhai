@@ -158,7 +158,7 @@
       var running = txs.filter(function (x) { return x.status === 'Running'; });
       var pacingTx = null, pacingPct = 0;
       running.forEach(function (x) {
-        var k = core.calcTx(x);
+        var k = core.calcTx(x, db.settings);
         if (k.dollars > 0) {
           var p = k.used / k.dollars * 100;
           if (p >= PACING_PCT && p > pacingPct) { pacingPct = p; pacingTx = x; }

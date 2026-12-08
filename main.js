@@ -235,6 +235,34 @@ ipcMain.handle('updater:download', async (_e, url, filename) => {
   try { const p = await updaterDownload(url, filename, 5); return { ok: true, path: p }; }
   catch (e) { return { ok: false, error: e.message }; }
 });
+/* v2.5.7 (item 6) — আসল PDF রসিদ/ইনভয়েস (PC): renderer-এর দেওয়া
+   standalone HTML লুকানো উইন্ডোতে লোড করে printToPDF → Downloads-এ
+   .pdf ফাইল। HTML শুধু এই অ্যাপের নিজের রসিদ/ইনভয়েস ডকুমেন্ট
+   (data: URL, কোনো বাইরের লিংক নয়); ফাইলের নাম কঠোর যাচাই
+   ([A-Za-z0-9._-], শুধু .pdf) — path traversal অসম্ভব। */
+function pdfSafeName(name) {
+  const base = path.basename(String(name || ''));
+  if (!/^[A-Za-z0-9][A-Za-z0-9._\- ]*\.pdf$/i.test(base)) return null;
+  return base;
+}
+ipcMain.handle('pdf:print', async (_e, html, filename) => {
+  const safe = pdfSafeName(filename);
+  if (!safe) return { ok: false, error: 'bad pdf filename' };
+  if (typeof html !== 'string' || html.length > 512 * 1024) return { ok: false, error: 'bad pdf html' };
+  let pdfWin = null;
+  try {
+    pdfWin = new BrowserWindow({ show: false, webPreferences: { offscreen: true, nodeIntegration: false, contextIsolation: true } });
+    await pdfWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+    const data = await pdfWin.webContents.printToPDF({ pageSize: 'A4', printBackground: true, margins: { top: 12, bottom: 12, left: 12, right: 12 } });
+    const dest = path.join(app.getPath('downloads'), safe);
+    fs.writeFileSync(dest, data);
+    return { ok: true, path: dest };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  } finally {
+    try { if (pdfWin && !pdfWin.isDestroyed()) pdfWin.destroy(); } catch (e) { /* ignore */ }
+  }
+});
 ipcMain.handle('updater:open', async (_e, filePath) => {
   try {
     const dl = app.getPath('downloads');

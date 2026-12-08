@@ -15,6 +15,10 @@ const Report = require('../src/report.js');
 function freshDb() {
   const db = C.ensure(C.defaultDb());
   db.settings.lowBalanceUsd = 5;
+  /* v2.5.7 (items 3+4) — লেনদেনের marginPct 0 হলে Settings-এর
+     ডিফল্ট মার্জিন (২৩%) ধরা হয়; এই ফিক্সচার মার্জিন ছাড়া
+     $১০০-এর পরিষ্কার হিসাব চায়, তাই ডিফল্টটাই 0% করা হলো। */
+  db.settings.marginPct = 0;
   return db;
 }
 function mkCustomer(db, name) {
@@ -22,7 +26,7 @@ function mkCustomer(db, name) {
   db.customers.push(c);
   return c;
 }
-/* margin 0%, rate 100 → paid ৳10000 = প্রাপ্ত $100 ঠিকঠাক। */
+/* margin 0% (Settings ডিফল্ট 0% — v2.5.7-এ tx marginPct 0 হলে ডিফল্ট ধরা হয়), rate 100 → paid ৳10000 = প্রাপ্ত $100 ঠিকঠাক। */
 function mkTx(db, c, used) {
   const tx = {
     id: C.uid(), date: '2026-12-01', customerId: c.id, page: c.page,

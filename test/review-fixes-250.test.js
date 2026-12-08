@@ -66,20 +66,31 @@ check('low-balance threshold default is 5 and no code resets it', () => {
   assert.ok(!/lowBalanceUsd\s*=\s*3/.test(appSrc), 'no code sets the threshold to 3');
 });
 
-/* ---------- 5 (items list: delete buttons) ---------- */
-check('delete buttons are small icon-only on phone + PC, confirm popup kept', () => {
+/* ---------- 5 (items list: delete buttons) — v2.5.7 item 25 (view-first):
+   Edit/Delete no longer sit on any list row/card/table; Delete lives
+   in the detail view (tx/fund) and the edit-form footer (customer),
+   with the confirm popup kept. The v2.5.0 "icon-only delete on every
+   row" contract is superseded by the Master Prompt (9 Dec 2026). ---------- */
+check('delete buttons are view-first: none on list rows/cards; Delete in the detail view + form footer, confirm popup kept', () => {
   assert.ok(!appSrc.includes("🗑 ${esc(t('common.delete'))}"), 'no big full-width "🗑 Delete" button remains');
-  for (const act of ['delCust', 'delTx', 'delFund']) {
-    assert.ok(appSrc.includes('icon-only" data-act="' + act + '"'), 'phone card delete is icon-only: ' + act);
-    assert.ok(appSrc.includes('title="${esc(t(\'common.delete\'))}"'), 'delete button carries its name in title');
+  // No Delete (and no Edit) on any list: tx table/cards, customer table/cards, fund table/cards.
+  const txTable = appSrc.slice(appSrc.indexOf('function txTable()'), appSrc.indexOf('function txCards()'));
+  const txCards = appSrc.slice(appSrc.indexOf('function txCards()'), appSrc.indexOf('function viewTx('));
+  const custTable = appSrc.slice(appSrc.indexOf('function custRows()'), appSrc.indexOf('function custCards()'));
+  for (const [name, region] of [['tx table', txTable], ['tx cards', txCards], ['customer table', custTable]]) {
+    assert.ok(!region.includes('data-act="delTx"') && !region.includes('data-act="delCust"') && !region.includes('data-act="delFund"'), 'no Delete on the ' + name);
+    assert.ok(!region.includes('data-act="editTx"') && !region.includes('data-act="editCust"') && !region.includes('data-act="editFund"'), 'no Edit on the ' + name);
   }
+  assert.ok(!appSrc.includes('<button class="btn sm danger" data-act="delCust"'), 'PC customer table delete is gone (view-first)');
+  assert.ok(!appSrc.includes('<button class="btn sm danger" data-act="delTx"'), 'PC tx table delete is gone (view-first)');
+  assert.ok(!appSrc.includes('<button class="btn sm danger" data-act="delFund"'), 'PC fund table delete is gone (view-first)');
+  // Delete still exists — in the detail views (tx + fund) with its name in title.
+  assert.ok(appSrc.includes('data-act="delTx"'), 'tx detail view still has Delete');
+  assert.ok(appSrc.includes('data-act="delFund"'), 'fund detail view still has Delete');
+  assert.ok(appSrc.includes('title="${esc(t(\'common.delete\'))}"'), 'delete button carries its name in title');
   for (const act of ['delCustForm', 'delTxForm', 'delFundForm']) {
     assert.ok(appSrc.includes('icon-only" data-act="' + act + '"'), 'form-footer delete is small icon-only: ' + act);
   }
-  // PC tables already were icon-only — still are (🗑 with no text).
-  assert.ok(appSrc.includes('<button class="btn sm danger" data-act="delCust"'), 'PC customer table delete stays icon-only');
-  assert.ok(appSrc.includes('<button class="btn sm danger" data-act="delTx"'), 'PC tx table delete stays icon-only');
-  assert.ok(appSrc.includes('<button class="btn sm danger" data-act="delFund"'), 'PC fund table delete stays icon-only');
   // Confirm popup is kept on every delete path.
   for (const [fn, key] of [['delCust', 'cust.delConfirm'], ['delTx', 'tx.delConfirm'], ['delFund', 'fund.delConfirm']]) {
     const idx = appSrc.indexOf(fn + ': async');

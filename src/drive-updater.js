@@ -47,25 +47,28 @@
      (sync-firebase.js-এর _googleAccessToken)।
 
    UPDATER (GitHub Releases — রিপো rifat877665-beep/campaign-management-software-by-digi-bhai):
-   - শুধু চাপ দিলে (on-demand) চেক করে — কখনো স্বয়ংক্রিয় নয়, কখনো
-     ব্যাকগ্রাউন্ডে নয়। শুধু `vX.Y.Z` রিলিজ ট্যাগ গোনা হয় — draft /
+   - চালু হওয়ার ~৩০ সেকেন্ড পর একবার নিজে থেকে চেক করে (v2.5.7 —
+     নীরব; নতুন সংস্করণ থাকলেই শুধু জানায়), আর Settings → Check for
+     update চাপলেও চেক করে। ডাউনলোড/ইনস্টল কখনো নিজে থেকে হয় না —
+     ব্যবহারকারী চাপ দিলেই হয়। শুধু `vX.Y.Z` রিলিজ ট্যাগ গোনা হয় — draft /
      prerelease কখনো নয়; সংস্করণ সংখ্যায় তুলনা করা হয় (স্ট্রিং নয়),
      তাই 2.10.0 > 2.2.0 ঠিকমতো ধরা পড়ে। কখনো downgrade নয়।
-   - ডাউনলোড/ইনস্টল কখনো নিজে থেকে হয় না — ব্যবহারকারী চাপ দিলেই হয়। */
+   - প্রতিটি চেকে cache-buster (`?_=<ms>`) থাকে — পুরনো ক্যাশ করা
+     ট্যাগ যাতে আর না আসে (v2.5.7, item 24)। */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.DriveUpdater = factory();
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const APP_VERSION = '2.5.6';
+  const APP_VERSION = '2.5.7';
   /* v2.3.3 (B): Android versionCode — build.gradle-এর versionCode-এর
-     সঙ্গে মিলিয়ে রাখতে হবে (এখন 28, v2.5.5)। বুটে এই কোডের সঙ্গে
+     সঙ্গে মিলিয়ে রাখতে হবে (এখন 30, v2.5.7)। বুটে এই কোডের সঙ্গে
      localStorage-এর `cmsdb_last_version_code` মার্কার মেলানো হয় —
      না মিললে ফোনে একবার আবার লগইন করতে হয় (sync-firebase.js-এর
      shouldForceRelogin দেখুন)। শুধু ফোনের (Capacitor) পথে ব্যবহৃত হয়;
      PC (Electron) এই কোড দেখে না। */
-  const APP_VERSION_CODE = 29;
+  const APP_VERSION_CODE = 30;
   const GITHUB_REPO = 'rifat877665-beep/campaign-management-software-by-digi-bhai';
   const RELEASES_API_URL = 'https://api.github.com/repos/' + GITHUB_REPO + '/releases/latest';
   const RELEASES_PAGE_URL = 'https://github.com/' + GITHUB_REPO + '/releases/latest';
@@ -319,17 +322,27 @@
   // রিলিজ পাতা দিয়ে fallback চেষ্টা হয় — শুধু 'http-403' বলে
   // থেমে যাওয়া হয় না। কখনো throw করে না — app.js সবসময় একটা
   // দেখানোর মতো ফল পায়।
+  // v2.5.7 (item 24) — ক্যাশ-বাস্টার: GitHub API/রিলিজ পাতার উত্তরে
+  // পুরনো ক্যাশ করা ট্যাগ (যেমন v2.5.5-এর চেকে v2.5.6 না দেখা) যাতে
+  // আর না আসে — প্রতিটি চেকে আলাদা `_=<ms>` কোয়েরি থাকে। টেস্টে
+  // opts.noCacheBuster দিয়ে বন্ধ করা যায়।
+  function cacheBustedUrl(url, noBust) {
+    if (noBust) return url;
+    const u = String(url || '');
+    return u + (u.indexOf('?') >= 0 ? '&' : '?') + '_=' + Date.now();
+  }
+
   async function checkForUpdate(opts) {
     const o = opts || {};
     const fetchImpl = o.fetchImpl || (typeof fetch !== 'undefined' ? fetch : null);
     const current = o.currentVersion || APP_VERSION;
-    const url = o.apiUrl || RELEASES_API_URL;
+    const url = cacheBustedUrl(o.apiUrl || RELEASES_API_URL, o.noCacheBuster);
     if (!fetchImpl) return { ok: false, error: 'network' };
     let res;
     try {
       res = await fetchImpl(url, { headers: { Accept: 'application/vnd.github+json' } });
     } catch (e) {
-      const fb = await checkForUpdateViaReleasesPage(fetchImpl, current, o.releasesPageUrl);
+      const fb = await checkForUpdateViaReleasesPage(fetchImpl, current, cacheBustedUrl(o.releasesPageUrl, o.noCacheBuster));
       if (fb) return fb;
       return { ok: false, error: 'network' };
     }
@@ -341,7 +354,7 @@
         else if (res && typeof res.json === 'function') bodyText = JSON.stringify(await res.json());
       } catch (e) { bodyText = ''; }
       const classified = classifyGitHubApiError(status, bodyText);
-      const fb = await checkForUpdateViaReleasesPage(fetchImpl, current, o.releasesPageUrl);
+      const fb = await checkForUpdateViaReleasesPage(fetchImpl, current, cacheBustedUrl(o.releasesPageUrl, o.noCacheBuster));
       if (fb) return fb;
       return { ok: false, error: classified.error, message: classified.message || '' };
     }
@@ -884,7 +897,7 @@
     BRIDGE_FOLDER_NAME, BRIDGE_SCREEN_NAME, BRIDGE_STATE_NAME, BRIDGE_FOLDER_MIME,
     BRIDGE_COMMAND_PREFIX, BRIDGE_COMMAND_SUFFIX, BRIDGE_RESULT_SUFFIX,
     parseVersion, compareVersions, isNewerVersion, isReleaseTag,
-    parseRelease, pickUpdateAsset, checkForUpdate, parseReleasesPageTag, parseGitHubApiError, classifyGitHubApiError,
+    parseRelease, pickUpdateAsset, checkForUpdate, cacheBustedUrl, parseReleasesPageTag, parseGitHubApiError, classifyGitHubApiError,
     releasesTagUrl,
     driveListUrl, driveDownloadUrl, buildDriveUploadBody, driveCreateMetadata,
     driveVisibleListUrl, bridgeFolderQuery, bridgeFileQuery, bridgeCommandListQuery,

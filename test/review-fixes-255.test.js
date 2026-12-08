@@ -21,7 +21,7 @@
       buildBrowserLoginUrl + pendingRedirectKey pure helpers; the
       popup login stays untouched as the fallback; the phone
       redirect login is untouched.
-   7. Version 2.5.6 / versionCode 29 everywhere; no Portable.
+   7. Version 2.5.7 / versionCode 30 everywhere; no Portable.
    8. Bridge gap found by these tests: update_transaction now accepts
       a status (Running / Completed / Pending / Due) so the bridge can
       mark an order Complete — Complete is just a status now. */
@@ -158,7 +158,7 @@ check('report: a Completed customer is NOT flagged low-balance (remaining $0 is 
 check('header: Command Check button shows the sync icon, keeps its label + action', () => {
   const line = htmlSrc.split('\n').find(l => l.includes('bridgeCheckBtn'));
   assert.ok(line, 'bridgeCheckBtn exists in index.html');
-  assert.ok(line.includes('🔄') || line.includes('↻'), 'button shows a sync icon, not a magnifier');
+  assert.ok(line.includes('🔄') || line.includes('↻') || line.includes('<svg'), 'button shows a sync icon, not a magnifier (v2.5.7 item 16: inline SVG, no emoji)');
   assert.ok(!line.includes('🔍'), 'no magnifier icon on the Command Check button');
   assert.ok(line.includes('data-act="checkBridge"'), 'it still runs the bridge command check');
   assert.ok(line.includes('কমান্ড চেক'), 'label is still কমান্ড চেক (hidden on phones by CSS)');
@@ -177,15 +177,18 @@ check('toolbar search: both toggles expand the field AND focus it', () => {
   assert.ok(appSrc.includes('id="tq"'), 'Transactions search input exists');
 });
 
-/* ---------- 4. Phone Transactions cards: one action row ---------- */
-check('phone tx cards: exactly ONE .pc-actions row, with the spend buttons + icon-only actions', () => {
+/* ---------- 4. Phone Transactions cards: one action row ----------
+   v2.5.7 item 25 (view-first): Edit + Delete left the single row —
+   they now live in the detail view; View took their place. */
+check('phone tx cards: exactly ONE .pc-actions row, with the spend buttons + View + icon-only actions', () => {
   const cards = fnBody(appSrc, 'function txCards()');
   assert.strictEqual((cards.match(/pc-actions/g) || []).length, 1, 'one .pc-actions row per card');
   assert.ok(cards.includes('data-act="setTotalSpend"'), 'Set Total Spend is in the single row');
   assert.ok(cards.includes('data-act="addUse"'), 'Add Spend is in the single row');
   assert.ok(cards.includes('data-act="profile"'), 'profile icon is in the single row');
-  assert.ok(cards.includes('data-act="editTx"'), 'edit icon is in the single row');
-  assert.ok(cards.includes('data-act="delTx"'), 'delete icon is in the single row');
+  assert.ok(cards.includes('data-act="viewTx"'), 'View is in the single row (detail view now hosts Edit/Delete)');
+  assert.ok(!cards.includes('data-act="editTx"'), 'Edit is gone from the row (detail view now)');
+  assert.ok(!cards.includes('data-act="delTx"'), 'Delete is gone from the row (detail view now)');
   assert.ok(cards.includes('k.usedShown'), 'card shows usedShown (full dollars when Completed)');
 });
 
@@ -195,7 +198,7 @@ check('phone card actions: the row wraps instead of squeezing (v2.5.5 — six bu
   // and the four 44px icons line 2 — a wrapped item never shrinks below
   // its basis, so a label never wraps to two lines and grows tall.
   assert.ok(css.includes('.pc-actions{display:flex;flex-wrap:wrap;'), 'pc-actions wraps');
-  assert.ok(css.includes('.pc-actions .btn{flex:1 1 130px;'), 'text buttons have a 130px flex basis');
+  assert.ok(css.includes('.pc-actions .btn{flex:1 1 110px;'), 'text buttons have a 110px flex basis (v2.5.7 item 15: compacted from 130px)');
   assert.ok(css.includes('white-space:nowrap'), 'card action labels never wrap');
 });
 
@@ -316,16 +319,16 @@ check('bridge: update_transaction accepts status (Running/Completed/Pending/Due)
   assert.throws(() => Bridge.executeCommand(db, { kind: 'update_transaction', args: { id: 'tx-faisal', status: 'Done' } }, deps()), e => /invalid-args/.test(e.code || e.message), 'unknown status is rejected');
 });
 
-/* ---------- 9. Version 2.5.6 / versionCode 29 everywhere ---------- */
-check('version 2.5.5 / versionCode 29 stamped everywhere; no Portable', () => {
-  assert.strictEqual(pkg.version, '2.5.6', 'package.json version');
-  assert.strictEqual(DU.APP_VERSION, '2.5.6', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 29, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 29\b/.test(gradle), 'build.gradle versionCode 29');
-  assert.ok(/versionName "2\.5\.6"/.test(gradle), 'build.gradle versionName 2.5.6');
-  assert.ok(htmlSrc.includes('Version 2.5.6'), 'index.html verTxt 2.5.5');
-  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.6'"), 'app.js fallback version 2.5.5');
-  assert.ok(mainSrc.includes('error.html?v=2.5.6') || fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8').includes('?v=2.5.6'), 'MainActivity error.html ?v=2.5.6');
+/* ---------- 9. Version 2.5.7 / versionCode 30 everywhere ---------- */
+check('version 2.5.5 / versionCode 30 stamped everywhere; no Portable', () => {
+  assert.strictEqual(pkg.version, '2.5.7', 'package.json version');
+  assert.strictEqual(DU.APP_VERSION, '2.5.7', 'drive-updater APP_VERSION');
+  assert.strictEqual(DU.APP_VERSION_CODE, 30, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 30\b/.test(gradle), 'build.gradle versionCode 30');
+  assert.ok(/versionName "2\.5\.7"/.test(gradle), 'build.gradle versionName 2.5.6');
+  assert.ok(htmlSrc.includes('Version 2.5.7'), 'index.html verTxt 2.5.5');
+  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.7'"), 'app.js fallback version 2.5.5');
+  assert.ok(mainSrc.includes('error.html?v=2.5.7') || fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8').includes('?v=2.5.7'), 'MainActivity error.html ?v=2.5.7');
   assert.ok(!/portable/i.test(JSON.stringify(pkg.scripts || {})), 'no Portable in package scripts');
 });
 

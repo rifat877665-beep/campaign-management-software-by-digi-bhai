@@ -174,7 +174,7 @@ function startMockVisibleDrive() {
 function startMockGitHub(payloads) {
   // payloads: { '/releases/latest': object | { status, body } }
   const server = http.createServer((req, res) => {
-    const p = payloads[req.url];
+    const p = payloads[req.url.split('?')[0]]; // v2.5.7: cache-buster query (?_=...) is ignored
     if (!p) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end('{"message":"Not Found"}'); }
     if (p.raw != null) { res.writeHead(p.status || 200, { 'Content-Type': 'text/html' }); return res.end(p.raw); }
     if (p.status) { res.writeHead(p.status, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(p.body)); }

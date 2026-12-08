@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('api', {
     /* v2.5.1 — PC ডাউনলোড প্রগ্রেস: main 'updater:progress' ইভেন্ট পাঠায় */
     onProgress: cb => ipcRenderer.on('updater:progress', (_e, p) => { try { cb(p); } catch (e) {} })
   },
+  /* v2.5.7 (item 6) — আসল PDF রসিদ/ইনভয়েস (PC printToPDF) */
+  printPdf: (html, filename) => call('pdf:print', html, filename),
   proofs: {
     list: txId => call('proof:list', txId),
     get: (txId, proofId) => call('proof:get', txId, proofId),

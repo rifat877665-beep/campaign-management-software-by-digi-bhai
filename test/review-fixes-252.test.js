@@ -24,7 +24,7 @@
       (.apk) -> browser download -> clear next-step messaging; an
       available release with no installer for this device now explains
       itself instead of showing an update with no download button.
-   11. Version 2.5.6 / versionCode 29 everywhere; no Portable. */
+   11. Version 2.5.7 / versionCode 30 everywhere; no Portable. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -121,52 +121,66 @@ check('search is an icon toggle (same ids, same filtering); filter toggle shares
   assert.ok(txBody.indexOf('id="tq"') < txBody.indexOf('id="txFilters"'), 'Transactions search sits outside the collapsible filters block');
 });
 
-/* ---------- 4. Customer card: Set Total Spend first + pri; Edit removed ---------- */
-check('customer card: Set Total Spend first + pri, duplicate Edit removed (Edit stays in the profile modal)', () => {
+/* ---------- 4. Customer card: Set Total Spend first + pri; Edit removed ----------
+   v2.5.7 item 25 (view-first): Delete is gone from the card too — both
+   Edit and Delete now live in the profile modal / edit form. */
+check('customer card: Set Total Spend first + pri, Edit + Delete removed (both stay in the profile modal / edit form)', () => {
   const body = fnBody(appSrc, 'function custCards()');
   assert.ok(body.indexOf('setTotalSpend') < body.indexOf('addUse'), 'Set Total Spend comes before Add Spend in the card');
   assert.ok(body.includes('class="btn pri" data-act="setTotalSpend"'), 'Set Total Spend is the primary button');
   assert.ok(!body.includes('editCust'), 'duplicate Edit button is gone from the customer card');
+  assert.ok(!body.includes('delCust'), 'Delete is gone from the customer card (view-first)');
   assert.ok(appSrc.includes('data-act="editCust"'), 'Edit still exists somewhere (profile modal)');
-  assert.ok(body.includes('icon-only" data-act="delCust"'), 'customer delete stays small icon-only');
   // Labels and behaviour of the spend buttons are untouched.
   assert.ok(body.includes("t('tx.addSpend')") && body.includes("t('tx.setTotalSpend')"), 'spend button labels unchanged');
 });
 
-/* ---------- 5. Transaction card: Note + Edit icon-only ---------- */
-check('transaction card: Note and Edit are icon-only', () => {
+/* ---------- 5. Transaction card: Note icon-only; Edit/Delete moved to the detail view ----------
+   v2.5.7 item 25 (view-first): Edit + Delete no longer sit on the card. */
+check('transaction card: Note is icon-only; Edit + Delete moved to the detail view', () => {
   const body = fnBody(appSrc, 'function txCards()');
   assert.ok(body.includes('icon-only" data-act="viewNote"'), 'Note is icon-only');
-  assert.ok(body.includes('icon-only" data-act="editTx"'), 'Edit is icon-only');
+  assert.ok(!body.includes('data-act="editTx"'), 'Edit is gone from the card (detail view now)');
+  assert.ok(!body.includes('data-act="delTx"'), 'Delete is gone from the card (detail view now)');
+  assert.ok(body.includes('data-act="viewTx"'), 'View button opens the detail view');
   assert.ok(!body.includes("📝 ${esc(t('tx.noteBtn'))}"), 'Note no longer takes a full button slot');
   assert.ok(!body.includes("✏️ ${esc(t('common.edit'))}"), 'Edit no longer takes a full button slot');
   assert.ok(body.includes('title="${esc(t(\'tx.viewNote\'))}"'), 'Note keeps its name in title');
-  assert.ok(body.includes('title="${esc(t(\'common.edit\'))}"'), 'Edit keeps its name in title');
-  assert.ok(body.includes('icon-only" data-act="delTx"'), 'transaction delete stays small icon-only');
+  assert.ok(appSrc.includes('data-act="editTx"'), 'Edit still exists somewhere (detail view)');
   assert.ok(body.includes("t('tx.addSpend')") && body.includes("t('tx.setTotalSpend')"), 'spend button labels unchanged');
 });
 
-/* ---------- 6. Fund card: Edit icon-only; purchase-log checkbox untouched ---------- */
-check('fund card: Edit is icon-only; purchase-log checkbox untouched', () => {
+/* ---------- 6. Fund card: Edit/Delete moved to the detail view; purchase-log checkbox untouched ----------
+   v2.5.7 item 25 (view-first). */
+check('fund card: Edit + Delete moved to the detail view; purchase-log checkbox untouched', () => {
   const body = fnBody(appSrc, 'function viewFund(v, top)');
-  assert.ok(body.includes('icon-only" data-act="editFund"'), 'fund Edit is icon-only');
-  assert.ok(!appSrc.includes('<button class="btn" data-act="editFund"'), 'no full-width fund Edit button remains');
+  assert.ok(!body.includes('data-act="editFund"'), 'fund Edit is gone from the card (detail view now)');
+  assert.ok(!body.includes('data-act="delFund"'), 'fund Delete is gone from the card (detail view now)');
+  assert.ok(body.includes('data-act="viewFund"'), 'View button opens the detail view');
+  assert.ok(appSrc.includes('data-act="editFund"'), 'Edit still exists somewhere (detail view)');
+  assert.ok(!body.includes('<button class="btn" data-act="editFund"'), 'no full-width fund Edit button remains on the card');
   assert.ok(appSrc.includes('name="addPurchase"'), '"ডলার কেনার লগেও যোগ করো" checkbox still exists');
   assert.ok(appSrc.includes("t('fund.addToPurchaseLog')"), 'purchase-log label key still used');
-  assert.ok(body.includes('icon-only" data-act="delFund"'), 'fund delete stays small icon-only');
 });
 
-/* ---------- 7. Dashboard: duplicate new-customer gone; rate editor moved to Settings ---------- */
-check('dashboard: no duplicate new-customer button; rate editor moved to Settings, one-line rate shown', () => {
+/* ---------- 7. Dashboard: no duplicate new-customer; compact inline rate editor (v2.5.7 item 10) ----------
+   The v2.5.2 "rate editor moved to Settings" contract is partly
+   superseded: a compact inline editor is back on the Dashboard
+   (dashRate + saveDashRate), the full editor stays in Settings, and
+   the one-line customer rate is still shown. */
+check('dashboard: no duplicate new-customer button; compact inline rate editor on the Dashboard + full editor in Settings, one-line rate shown', () => {
   const body = fnBody(appSrc, 'function viewDashboard(v, top)');
   const newCustCount = (body.match(/newCust/g) || []).length;
   assert.strictEqual(newCustCount, 1, 'newCust appears exactly once on the dashboard (empty-state onboarding only)');
   assert.ok(body.includes('dash.restoreBackup'), 'the one newCust is in the empty-state onboarding card');
-  assert.ok(!body.includes('id="dBase"') && !body.includes('id="dMargin"'), 'no rate inputs on the dashboard any more');
-  assert.ok(!body.includes('saveRate'), 'no saveRate button on the dashboard any more');
+  assert.ok(!body.includes('id="dBase"') && !body.includes('id="dMargin"'), 'no old rate inputs on the dashboard any more');
+  assert.ok(!body.includes('saveRate'), 'no old saveRate button on the dashboard any more');
   assert.ok(!appSrc.includes('saveRate: () =>'), 'saveRate action is gone (Settings saves the rate now)');
+  assert.ok(body.includes('id="dashRate"'), 'compact inline rate input on the Dashboard');
+  assert.ok(body.includes('data-act="saveDashRate"'), 'compact inline rate save on the Dashboard');
+  assert.ok(appSrc.includes('saveDashRate:'), 'saveDashRate action exists');
   assert.ok(body.includes("t('dash.custRate')") && body.includes('C.customerRate(s)'), 'dashboard shows the computed customer rate on one line');
-  // Settings -> General now holds the rate editor.
+  // Settings -> General still holds the full rate editor.
   assert.ok(appSrc.includes('id="sBaseRate"'), 'Settings General has the base-rate field');
   assert.ok(appSrc.includes('id="sMarginPct"'), 'Settings General has the margin field');
   assert.ok(appSrc.includes("t('dash.baseRate')") && appSrc.includes("t('dash.baseMargin')"), 'rate fields reuse the dashboard labels');
@@ -255,15 +269,15 @@ check('no Portable anywhere in the build config', () => {
   assert.ok(pkg.build.win.signAndEditExecutable === true, 'signAndEditExecutable stays true');
 });
 
-/* ---------- 12. Version 2.5.6 / versionCode 29 everywhere ---------- */
-check('version 2.5.5 / versionCode 29 stamped everywhere', () => {
-  assert.strictEqual(pkg.version, '2.5.6', 'package.json version');
-  assert.strictEqual(DU.APP_VERSION, '2.5.6', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 29, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 29\b/.test(gradle), 'build.gradle versionCode 29');
-  assert.ok(/versionName "2\.5\.6"/.test(gradle), 'build.gradle versionName 2.5.6');
-  assert.ok(mainActivity.includes('?v=2.5.6'), 'MainActivity error.html ?v=2.5.6');
-  assert.ok(htmlSrc.includes('Version 2.5.6'), 'index.html verTxt 2.5.5');
+/* ---------- 12. Version 2.5.7 / versionCode 30 everywhere ---------- */
+check('version 2.5.5 / versionCode 30 stamped everywhere', () => {
+  assert.strictEqual(pkg.version, '2.5.7', 'package.json version');
+  assert.strictEqual(DU.APP_VERSION, '2.5.7', 'drive-updater APP_VERSION');
+  assert.strictEqual(DU.APP_VERSION_CODE, 30, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 30\b/.test(gradle), 'build.gradle versionCode 30');
+  assert.ok(/versionName "2\.5\.7"/.test(gradle), 'build.gradle versionName 2.5.6');
+  assert.ok(mainActivity.includes('?v=2.5.7'), 'MainActivity error.html ?v=2.5.7');
+  assert.ok(htmlSrc.includes('Version 2.5.7'), 'index.html verTxt 2.5.5');
   assert.ok(!/2\.5\.2/.test(appSrc.replace(/v2\.5\.2/g, '')), 'no bare 2.5.2 version stamp left in app.js (comments aside)');
 });
 

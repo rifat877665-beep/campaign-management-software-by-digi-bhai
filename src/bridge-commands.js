@@ -388,7 +388,7 @@
     const target = deps.resolveSpendCustomer(db, args);
     const c = target.customer, tx = target.tx;
     if (!c || !tx) throw bridgeError('invalid-args', 'add_daily_spend needs a customer with a Running transaction');
-    const before = Core.calcTx(tx);
+    const before = Core.calcTx(tx, db.settings);
     /* নির্ধারিত পরিচয় {date, source:'mcp'} — একই দিনের খরচ দুইবার
        লেখা হলেও (চক্র আবার চললে, বা MCP + bridge দুই পথে লেখা হলে)
        টাকা দুইবার যোগ হয় না; অঙ্ক বদলালে শুধু পার্থক্যটুকু যোগ হয়। */
@@ -416,7 +416,7 @@
     const applied = SpendImport.applyDatedSpend(tx, date, amount, SPEND_SOURCE);
     if (!applied.applied) throw bridgeError('invalid-amount', 'could not record spend for ' + date + ' (invalid date or amount)');
     tx.updatedAt = deps.nowISO || new Date().toISOString();
-    const after = Core.calcTx(tx);
+    const after = Core.calcTx(tx, db.settings);
     return {
       result: {
         customer: { code: c.code, name: c.name },
@@ -528,7 +528,7 @@
       used: 0, status: 'Running', note: String(args.note || '').trim()
     };
     db.tx.push(nt);
-    const k = Core.calcTx(nt);
+    const k = Core.calcTx(nt, db.settings);
     return {
       result: {
         transactionId: nt.id, customer: { code: c.code, name: c.name },
@@ -555,7 +555,7 @@
     if (args.note !== undefined) { changed.note = { from: tx.note || '', to: String(args.note).trim() }; tx.note = String(args.note).trim(); }
     if (args.status !== undefined) { changed.status = { from: tx.status || '', to: args.status }; tx.status = args.status; }
     tx.updatedAt = deps.nowISO || new Date().toISOString();
-    const k = Core.calcTx(tx);
+    const k = Core.calcTx(tx, db.settings);
     const c = (db.customers || []).find(x => x.id === tx.customerId);
     return {
       result: {
@@ -571,7 +571,7 @@
     const Core = deps.Core;
     const tx = (db.tx || []).find(x => x.id === args.id);
     if (!tx) throw bridgeError('not-found', 'no transaction with id "' + args.id + '" (use get_data to list transaction ids)');
-    const k = Core.calcTx(tx);
+    const k = Core.calcTx(tx, db.settings);
     const c = (db.customers || []).find(x => x.id === tx.customerId);
     const deleted = {
       transactionId: tx.id, customer: c ? { code: c.code, name: c.name } : null,
@@ -666,11 +666,11 @@
     const target = deps.resolveSpendCustomer(db, args);
     const c = target.customer, tx = target.tx;
     if (!c || !tx) throw bridgeError('invalid-args', 'set_total_spend needs a customer with a Running transaction');
-    const before = Core.calcTx(tx);
+    const before = Core.calcTx(tx, db.settings);
     const total = Math.max(0, +args.total || 0);
     tx.used = total;
     tx.updatedAt = deps.nowISO || new Date().toISOString();
-    const after = Core.calcTx(tx);
+    const after = Core.calcTx(tx, db.settings);
     return {
       result: {
         customer: { code: c.code, name: c.name },

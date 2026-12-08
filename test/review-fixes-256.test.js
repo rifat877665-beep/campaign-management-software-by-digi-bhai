@@ -14,7 +14,7 @@
    the Reports monthly list; the .pr-name CSS conflict (nowrap/ellipsis
    vs -webkit-box line-clamp:2) is resolved to one single-line ellipsis
    rule. PC tables unchanged; settlement model, updater, login and fund
-   accounting untouched. Version 2.5.6 / versionCode 29. */
+   accounting untouched. Version 2.5.7 / versionCode 30. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -36,9 +36,12 @@ function check(name, fn) {
   console.log('PASS ' + name);
 }
 
-/* ---------- 1. Dashboard recent list: stacked card, no flat row ---------- */
+/* ---------- 1. Dashboard recent list: stacked card, no flat row ----------
+   v2.5.7: profile button icon is now the inline SVG (item 16), and
+   + Spend is gated on active orders (item 17) — the stacked
+   name+date / money+badge / buttons structure is unchanged. */
 check('dashboard recent list: stacked .pr-row (name+date / money+badge / two buttons)', () => {
-  const dash = '<div class="pr-row"><div class="pr-top"><div class="pr-name">${esc(custName(tx.customerId))}</div><div class="pr-date">${fdate(tx.date)}</div></div><div class="pr-mid"><div class="pr-money"><b class="amt">${usd(k.remaining)}</b><small class="muted">${esc(t(\'tx.left\'))}</small></div>${settleBadge(tx, k)}</div><div class="pr-actions"><button class="btn sm" data-act="profile" data-id="${tx.customerId}">👤 ${esc(t(\'common.viewProfile\'))}</button><button class="btn sm" data-act="addUse" data-id="${tx.id}">${esc(t(\'tx.addSpend\'))}</button></div></div>';
+  const dash = '<div class="pr-row"><div class="pr-top"><div class="pr-name">${esc(custName(tx.customerId))}</div><div class="pr-date">${fdate(tx.date)}</div></div><div class="pr-mid"><div class="pr-money"><b class="amt">${usd(k.remaining)}</b><small class="muted">${esc(t(\'tx.left\'))}</small></div>${settleBadge(tx, k)}</div><div class="pr-actions"><button class="btn sm" data-act="profile" data-id="${tx.customerId}">${ic(\'user\')} ${esc(t(\'common.viewProfile\'))}</button>${tx.status !== \'Completed\' ? `<button class="btn sm" data-act="addUse" data-id="${tx.id}">${esc(t(\'tx.addSpend\'))}</button>` : \'\'}</div></div>';
   assert.ok(appSrc.includes(dash), 'dashboard phone-list uses the stacked .pr-row');
   assert.ok(!appSrc.includes('<div class="pr-row"><div class="pr-main">'), 'no old flat .pr-row with .pr-main left anywhere');
   // The badge sits in the money row (row 2), not inside the name block —
@@ -58,7 +61,7 @@ check('profile tx list + reports monthly rows use the same stacked .pr-row', () 
   assert.ok(appSrc.includes('data-act="receipt" data-id="${tx.id}"'), 'profile receipt button kept');
   const rep = '<div class="pr-row"><div class="pr-top"><div class="pr-name">${esc(txCountText(x.n))} · ${bdt(x.paid)}</div><div class="pr-date">${x.k.slice(5)}/${x.k.slice(0, 4)}</div></div><div class="pr-mid"><div class="pr-money"><b class="amt">${msk(bdt(x.estProfit))}</b><small class="muted">${esc(t(\'rep.profitCol\'))}</small></div></div></div>';
   assert.ok(appSrc.includes(rep), 'reports monthly rows use the stacked .pr-row (no buttons)');
-  assert.strictEqual((appSrc.match(/<div class="pr-row">/g) || []).length, 3, 'exactly three .pr-row sites, all stacked');
+  assert.strictEqual((appSrc.match(/<div class="pr-row">/g) || []).length, 4, 'exactly four .pr-row sites, all stacked (v2.5.7 item 13 adds the Reports History modal, same pattern)');
 });
 
 /* ---------- 3. CSS: stacked card, 44px buttons, one .pr-name rule ---------- */
@@ -83,16 +86,16 @@ check('PC dashboard recent table unchanged (tablewrap, same columns + profile bu
   assert.ok(appSrc.includes('<td class="act"><button class="btn sm" data-act="profile" data-id="${tx.customerId}">'), 'PC table keeps the View Profile button');
 });
 
-/* ---------- 5. Version 2.5.6 / versionCode 29 everywhere ---------- */
-check('version 2.5.6 / versionCode 29 stamped everywhere; no Portable', () => {
-  assert.strictEqual(pkg.version, '2.5.6', 'package.json version');
-  assert.strictEqual(DU.APP_VERSION, '2.5.6', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 29, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 29\b/.test(gradle), 'build.gradle versionCode 29');
-  assert.ok(/versionName "2\.5\.6"/.test(gradle), 'build.gradle versionName 2.5.6');
-  assert.ok(htmlSrc.includes('Version 2.5.6'), 'index.html verTxt 2.5.6');
-  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.6'"), 'app.js fallback version 2.5.6');
-  assert.ok(mainJava.includes('?v=2.5.6'), 'MainActivity error.html ?v=2.5.6');
+/* ---------- 5. Version 2.5.7 / versionCode 30 everywhere ---------- */
+check('version 2.5.6 / versionCode 30 stamped everywhere; no Portable', () => {
+  assert.strictEqual(pkg.version, '2.5.7', 'package.json version');
+  assert.strictEqual(DU.APP_VERSION, '2.5.7', 'drive-updater APP_VERSION');
+  assert.strictEqual(DU.APP_VERSION_CODE, 30, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 30\b/.test(gradle), 'build.gradle versionCode 30');
+  assert.ok(/versionName "2\.5\.7"/.test(gradle), 'build.gradle versionName 2.5.6');
+  assert.ok(htmlSrc.includes('Version 2.5.7'), 'index.html verTxt 2.5.6');
+  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.7'"), 'app.js fallback version 2.5.6');
+  assert.ok(mainJava.includes('?v=2.5.7'), 'MainActivity error.html ?v=2.5.7');
   assert.ok(!/portable/i.test(JSON.stringify(pkg.scripts || {})), 'no Portable in package scripts');
 });
 
@@ -186,12 +189,12 @@ check('display sites use usedShown; fund/receipt/audit keep the raw used', () =>
   assert.ok(appSrc.includes('<b>${usd(all.usedShown)}</b>'), 'dashboard totalUsed KPI uses usedShown');
   assert.ok(appSrc.includes('${esc(t(\'dash.totalUsedSub\'))} ${usd(all.dollars - all.usedShown)}'), 'dashboard Remaining sub uses usedShown');
   // Customers table + phone cards.
-  assert.ok(appSrc.includes('${usd(s.usedShown)} ${usedPctHtml(s.usedShown, s.received)}'), 'customers table uses usedShown');
-  assert.ok(appSrc.includes('const q = usedPct(s.usedShown, s.received);'), 'customer cards percent uses usedShown');
+  assert.ok(appSrc.includes('${usd(s.usedShown)} ${usedPctHtml(s.usedShown, s.received, undefined, s.status === \'Completed\')}'), 'customers table uses usedShown (v2.5.7 item 2: blue % for Completed)');
+  assert.ok(appSrc.includes('const q = usedPct(s.usedShown, s.received, s.status === \'Completed\');'), 'customer cards percent uses usedShown (v2.5.7 item 2: blue % for Completed)');
   assert.ok(appSrc.includes('${esc(t(\'cust.used\'))} ${usd(s.usedShown)}'), 'customer cards amount uses usedShown');
   // Customer profile KPI + per-order table.
   assert.ok(appSrc.includes('<b class="amt">${usd(s.usedShown)}</b>'), 'profile Used KPI uses usedShown');
-  assert.ok(appSrc.includes('${usedPctHtml(s.usedShown, s.received, \'\')}'), 'profile percent uses usedShown');
+  assert.ok(appSrc.includes('${usedPctHtml(s.usedShown, s.received, \'\', s.status === \'Completed\')}'), 'profile percent uses usedShown (v2.5.7 item 2: blue % for Completed)');
   assert.ok(appSrc.includes('<td class="r">${usd(k.usedShown)}</td>'), 'profile per-order Used uses usedShown');
   // Add-spend / set-total-spend dialog text (the editable input keeps raw k.used).
   assert.ok(appSrc.includes('${esc(t(\'tx.spentSoFar\'))} ${usd(k.usedShown)}'), 'add-spend dialog shows usedShown');

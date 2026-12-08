@@ -93,10 +93,10 @@ assert.strictEqual(I18n.STRINGS.bn['switch.on'], 'চালু');
 assert.strictEqual(I18n.STRINGS.bn['switch.off'], 'বন্ধ');
 
 /* ---------- V1: version stamps ---------- */
-assert.strictEqual(pkg.version, '2.5.6', 'package.json version must be 2.5.5');
-assert.ok(/versionCode 29/.test(gradle), 'build.gradle versionCode must be 28');
-assert.ok(/versionName "2.5.6"/.test(gradle), 'build.gradle versionName must be 2.5.5');
-assert.ok(/const APP_VERSION = '2.5.6'/.test(updaterSrc), 'drive-updater APP_VERSION must be 2.5.6');
-assert.ok(/const APP_VERSION_CODE = 29/.test(updaterSrc), 'drive-updater APP_VERSION_CODE must be 29');
+assert.strictEqual(pkg.version, '2.5.7', 'package.json version must be 2.5.7');
+assert.ok(/versionCode 30/.test(gradle), 'build.gradle versionCode must be 30');
+assert.ok(/versionName "2.5.7"/.test(gradle), 'build.gradle versionName must be 2.5.7');
+assert.ok(/const APP_VERSION = '2.5.7'/.test(updaterSrc), 'drive-updater APP_VERSION must be 2.5.7');
+assert.ok(/const APP_VERSION_CODE = 30/.test(updaterSrc), 'drive-updater APP_VERSION_CODE must be 30');
 
 console.log('total-spend-243: all checks passed (T1-T4, S1, V1)');

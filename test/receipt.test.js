@@ -16,6 +16,10 @@ const Bridge = require('../src/bridge-commands.js');
 function freshDb() {
   const db = C.ensure(C.defaultDb());
   db.settings.lowBalanceUsd = 5;
+  /* v2.5.7 (items 3+4) — লেনদেনের marginPct 0 হলে Settings-এর
+     ডিফল্ট মার্জিন (২৩%) ধরা হয়; এই ফিক্সচার মার্জিন ছাড়া
+     $১০০-এর পরিষ্কার হিসাব চায়, তাই ডিফল্টটাই 0% করা হলো। */
+  db.settings.marginPct = 0;
   return db;
 }
 
