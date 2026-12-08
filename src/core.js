@@ -154,10 +154,10 @@
 
   function customerSummary(db, c) {
     const txs = db.tx.filter(t => t.customerId === c.id);
-    let paid = 0, received = 0, used = 0, margin = 0, running = 0, pending = 0, remaining = 0;
+    let paid = 0, received = 0, used = 0, usedShown = 0, margin = 0, running = 0, pending = 0, remaining = 0;
     for (const t of txs) {
       const k = calcTx(t);
-      paid += k.paid; received += k.dollars; used += k.used; margin += k.marginCost;
+      paid += k.paid; received += k.dollars; used += k.used; usedShown += k.usedShown; margin += k.marginCost;
       /* v2.5.5: remaining সরাসরি k.remaining-এর যোগফল — Completed
          লেনদেনের remaining calcTx-এই 0 (বাকি টাকা Additional Profit-এ
          গেছে), তাই সেটা আর বাকি হিসেবে গোনা হয় না। অমীমাংসিত
@@ -179,7 +179,10 @@
     else if (pending) status = 'Pending';
     else status = 'Active';
     const rate = customerRate(db.settings);
-    return { count: txs.length, paid, received, used, remaining, margin, status, dueBdt: remaining < -EPS ? -remaining * rate : 0 };
+    /* v2.5.6 — `used` আসল Meta খরচই থাকে (ফান্ড/হিসাব/রসিদের জন্য);
+       `usedShown` দেখানোর সংখ্যা: Completed অর্ডারে পুরো প্রাপ্ত
+       ডলার, Running/Pending-এ আসল খরচ — সব ভিউ একই সংখ্যা দেখায়। */
+    return { count: txs.length, paid, received, used, usedShown, remaining, margin, status, dueBdt: remaining < -EPS ? -remaining * rate : 0 };
   }
 
   /* v2.5.5 — Additional Profit, LIVE derived (কোনো স্ন্যাপশট লেজার
@@ -255,13 +258,15 @@
 
   function profitOf(db, txs) {
     const f = fundSummary(db);
-    let paid = 0, margin = 0, dollars = 0, used = 0;
+    let paid = 0, margin = 0, dollars = 0, used = 0, usedShown = 0;
     for (const t of txs) {
       const k = calcTx(t);
-      paid += k.paid; margin += k.marginCost; dollars += k.dollars; used += k.used;
+      paid += k.paid; margin += k.marginCost; dollars += k.dollars; used += k.used; usedShown += k.usedShown;
     }
     const estCost = dollars * f.avgRate;
-    return { paid, margin, dollars, used, estCost, estProfit: paid - estCost, avgRate: f.avgRate };
+    /* v2.5.6 — `usedShown`: দেখানোর মোট Used (Completed = পুরো প্রাপ্ত
+       ডলার)। `used` আসল Meta খরচই থাকে — ফান্ড/হিসাব বদলায় না। */
+    return { paid, margin, dollars, used, usedShown, estCost, estProfit: paid - estCost, avgRate: f.avgRate };
   }
 
   /* v2.3.0 Phase 3 (W1): {date} {time} — ক্যাম্পেইনের রেকর্ড থেকে।
@@ -293,7 +298,10 @@
     const dt = campaignDateTime(db, c, tx);
     const map = {
       name: c.name, page: c.page || '', owner: db.settings.ownerName || '',
-      received: f2(s.received), used: f2(s.used), remaining: f2(s.remaining),
+      /* v2.5.6 — গ্রাহককে পাঠানো মেসেজেও দেখানোর Used (usedShown):
+         Completed অর্ডারে পুরো প্রাপ্ত ডলার, অবশিষ্ট $0 — সব ভিউয়ের
+         সঙ্গে মেলে (ব্যবহৃত + অবশিষ্ট = প্রাপ্ত)। */
+      received: f2(s.received), used: f2(s.usedShown), remaining: f2(s.remaining),
       due: f2(Math.abs(Math.min(0, s.remaining))), status: s.status,
       date: dt.date, time: dt.time
     };

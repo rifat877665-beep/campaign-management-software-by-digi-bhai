@@ -431,16 +431,25 @@ body.gated .app{display:none}
   .pc-proof .btn{width:100%}
   .pbar-wrap{min-width:0;margin-top:10px}
   .pbar{width:100%}
-  .pr-row{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0}
+  /* v2.5.6 — Dashboard recent list was a single non-wrapping flex row:
+     .pr-main + .pr-money + two flex-shrink:0 buttons overflowed a ~360px
+     phone (\"+ Spend\" cut off at the right edge, name squeezed to
+     nothing, \"left\" crowding the badge — user's screenshot 8 Dec 2026).
+     The row is now a stacked card: name+date / money+badge / buttons.
+     .pr-name is ONE rule now (single-line ellipsis) — the old nowrap
+     rule and the -webkit-box line-clamp:2 override conflicted. */
+  .pr-row{display:flex;flex-direction:column;align-items:stretch;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0}
   .pr-main{flex:1;min-width:0}
-  .pr-date{font-size:12.5px;color:var(--muted)}
-  .pr-name{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  /* v2.3.2 (D-04): recent-transaction নাম ২ লাইন পর্যন্ত ভাঙতে পারে */
-  .pr-name{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal}
-  .pr-money{text-align:right;flex-shrink:0}
+  .pr-top{display:flex;align-items:baseline;gap:8px;min-width:0}
+  .pr-name{flex:1;min-width:0;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pr-date{flex-shrink:0;font-size:12.5px;color:var(--muted)}
+  .pr-mid{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+  .pr-money{text-align:left;flex-shrink:0}
   .pr-money .amt{font-size:17px}
   .pr-money small{display:block}
-  .pr-row .btn{flex-shrink:0}
+  .pr-actions{display:flex;gap:8px}
+  .pr-actions .btn{flex:1 1 0;min-width:0;min-height:44px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px}
+  .pr-actions .btn.icon-only{flex:0 0 auto;width:44px;min-width:44px;padding:0}
   .tx-total-strip{display:block;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:10px;font-size:13.5px;font-weight:600}
   /* Dashboard order (§2.1): KPI -> alerts -> fund -> rate -> recent; donut -> Reports */
   .dash-donut{display:none}

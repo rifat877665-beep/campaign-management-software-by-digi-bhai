@@ -107,7 +107,9 @@
       var s = core.customerSummary(db, c);
       return {
         c: c, s: s,
-        received: s.received, used: s.used, remaining: s.remaining,
+        /* v2.5.6 — Reports-এও দেখানোর Used (usedShown): Completed
+           অর্ডারে পুরো প্রাপ্ত ডলার — Transactions-এর সঙ্গে মেলে। */
+        received: s.received, used: s.usedShown, remaining: s.remaining,
         due: isDue(s), low: isLowBalance(db, s),
         daysLeft: daysLeftFor(db, c, s)
       };
