@@ -67,6 +67,11 @@
       if (t && t.settled) {
         t.status = 'Completed';
         delete t.settled; delete t.settledProfit; delete t.settledAt;
+        /* v2.6.1 (D7) — পুরনো settled অর্ডার Completed হওয়ার সঙ্গে
+           তার enabled অ্যালার্মও বন্ধ (reconcileAlarms আগেই এটা
+           ঢাকত, এখন মাইগ্রেশনেই হয়)। ফ্ল্যাগ বদল মাত্র — হিসাবের
+           লাইন একটিও ছোঁয়া হয়নি। */
+        if (t.alarm && t.alarm.enabled) t.alarm.enabled = false;
       }
     }
     /* v2.6.0 (alarm) — পুরনো transaction-এ alarm ফিল্ড নেই =
@@ -76,7 +81,7 @@
       if (t && t.alarm !== undefined && t.alarm !== null) {
         const a = t.alarm;
         if (typeof a !== 'object' || !(+a.fireAt > 0)) delete t.alarm;
-        else { a.enabled = a.enabled === true; a.note = typeof a.note === 'string' ? a.note : ''; a.mode = a.mode === 'relative' ? 'relative' : 'date'; }
+        else { a.enabled = a.enabled === true; a.note = typeof a.note === 'string' ? a.note.slice(0, 200) : ''; a.mode = a.mode === 'relative' ? 'relative' : 'date'; }
       }
     }
     if ('profit' in db) delete db.profit;

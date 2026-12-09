@@ -77,8 +77,8 @@
     var now = typeof nowMs === 'number' ? nowMs : Date.now();
     if (mode === 'relative') {
       var days = Math.max(0, Math.floor(+input.days || 0));
-      var hours = Math.max(0, Math.floor(+input.hours || 0));
-      var minutes = Math.max(0, Math.floor(+input.minutes || 0));
+      var hours = Math.min(23, Math.max(0, Math.floor(+input.hours || 0)));
+      var minutes = Math.min(59, Math.max(0, Math.floor(+input.minutes || 0)));
       var totalMin = days * 24 * 60 + hours * 60 + minutes;
       if (!(totalMin > 0)) return { error: 'empty' };
       if (days > MAX_RELATIVE_DAYS) return { error: 'invalid' };
@@ -124,11 +124,9 @@
     };
   }
 
-  function isDue(alarm, nowMs) {
-    var a = normalizeAlarm(alarm);
-    return !!(a && a.enabled && a.fireAt <= (typeof nowMs === 'number' ? nowMs : Date.now()));
-  }
-  /* ফোনে ইন-অ্যাপ safety net: OS নোটিফিকেশন বেজে গেছে, কিন্তু
+  /* v2.6.1 (D8) — isDue সরানো হয়েছে: অ্যাপে কোথাও ব্যবহৃত হতো না
+     (checkDueAlarms নিজে normalizeAlarm দিয়ে due বের করে); শুধু
+     টেস্টই ডাকত। ফোনে ইন-অ্যাপ safety net: OS নোটিফিকেশন বেজে গেছে, কিন্তু
      অ্যালার্ম এখনো enabled (ব্যবহারকারী কিছু করেননি — সোয়াইপ করে
      সরিয়ে দিয়েছেন) — অ্যাপ খুললে ব্যানার দেখানো হবে। */
   function isMissed(alarm, nowMs) {
@@ -296,7 +294,6 @@
     computeFireTime: computeFireTime,
     notificationId: notificationId,
     payload: payload,
-    isDue: isDue,
     isMissed: isMissed,
     applyCompleted: applyCompleted,
     getPlugin: getPlugin,

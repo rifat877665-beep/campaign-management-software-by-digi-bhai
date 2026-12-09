@@ -2818,11 +2818,11 @@ async function viewSettings(v, top) {
      ইমপোর্ট → WhatsApp টেমপ্লেট → Diagnostics (ভাঁজ করা) → Delete
      (একদম নিচে)। কিছুই মোছা হয়নি — শুধু সাজানো হয়েছে। */
   v.innerHTML = `<div class="set-stack">
-  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.6.0')}</span></div>
+  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.6.1')}</span></div>
     <div class="about-logo"><img src="assets/logo-full.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))}</p>
     <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
-    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.6.0')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint" style="margin-top:6px">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
+    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.6.1')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint" style="margin-top:6px">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
     ${updaterState.downloading ? `<div class="row" style="margin-top:8px;align-items:center;gap:8px"><progress id="updProgress" max="100" value="0" style="flex:1;height:14px"></progress><span id="updProgressTxt" class="muted">${esc(t('upd.downloading'))}</span></div>` : ''}
     <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
     ${updaterState.downloadedPath && String(updaterState.downloadedPath).startsWith('browser:') ? `<p class="hint">${esc(t('upd.browserDownloading'))}</p>` : (updaterState.downloadedPath ? `<p class="hint">${esc(t('upd.manualFile'))}: ${esc(updaterState.downloadedPath)}<br>${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : (updaterState.status === 'available' ? `<p class="hint">${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : ''))}
@@ -3465,7 +3465,7 @@ function updateAlarmPreview(ov) {
       time: ov.querySelector('[name="alarmTime"]').value
     });
   }
-  p.textContent = r.error ? t(r.error === 'empty' ? 'alarm.invalidEmpty' : 'alarm.invalidPast')
+  p.textContent = r.error ? t(r.error === 'empty' ? 'alarm.invalidEmpty' : r.error === 'invalid' ? 'alarm.invalid' : 'alarm.invalidPast')
     : t('alarm.willRing') + ': ' + Alarm.formatFireTime(r.fireAt);
 }
 function openAlarmDialog(txId) {
@@ -3493,25 +3493,25 @@ function openAlarmDialog(txId) {
     title: t('alarm.setTitle') + ' — ' + custName(tx.customerId),
     body: `<div class="form alarm-form">
       <label class="full alarm-toggle-row"><span>${esc(t('alarm.on'))}</span><input type="checkbox" name="alarmOn" class="alarm-toggle" ${!a || a.enabled ? 'checked' : ''}></label>
-      <div class="alarm-modes">
+      <div class="alarm-modes full">
         <label><input type="radio" name="alarmMode" value="date" ${mode === 'date' ? 'checked' : ''}> ${esc(t('alarm.modeDate'))}</label>
         <label><input type="radio" name="alarmMode" value="relative" ${mode === 'relative' ? 'checked' : ''}> ${esc(t('alarm.modeRelative'))}</label>
       </div>
-      <div id="alarmDateFields" class="${mode === 'date' ? '' : 'hidden'}">
+      <div id="alarmDateFields" class="full ${mode === 'date' ? '' : 'hidden'}">
         <label>${esc(t('alarm.date'))} <input type="date" name="alarmDate" value="${dateVal}"></label>
         <label>${esc(t('alarm.time'))} <input type="time" name="alarmTime" value="${timeVal}"></label>
       </div>
-      <div id="alarmRelFields" class="${mode === 'relative' ? '' : 'hidden'}">
+      <div id="alarmRelFields" class="full ${mode === 'relative' ? '' : 'hidden'}">
         <label>${esc(t('alarm.days'))} <input type="number" name="alarmDays" min="0" max="365" value="${relD}"></label>
         <label>${esc(t('alarm.hours'))} <input type="number" name="alarmHours" min="0" max="23" value="${relH}"></label>
         <label>${esc(t('alarm.minutes'))} <input type="number" name="alarmMinutes" min="0" max="59" value="${relM}"></label>
       </div>
-      <div class="alarm-preview" id="alarmPreview"></div>
-      <div class="alarm-notes"><label>${esc(t('alarm.note'))}</label>
-        <div class="note-chips">${chips}</div>
+      <div class="alarm-preview full" id="alarmPreview"></div>
+      <div class="alarm-notes full"><label>${esc(t('alarm.noteCustom'))}</label>
         <input name="alarmNote" placeholder="${esc(t('alarm.notePh'))}" value="${esc(note)}" autocomplete="off">
+        <div class="note-chips">${chips}</div>
       </div>
-      <div id="alarmExactWarn" class="alarm-warn hidden"></div>
+      <div id="alarmExactWarn" class="alarm-warn full hidden"></div>
     </div>`,
     onOpen: ov => {
       const syncMode = () => {
@@ -3569,7 +3569,7 @@ function openAlarmDialog(txId) {
           time: ov.querySelector('[name="alarmTime"]').value
         });
       }
-      if (r.error) { toast(t(r.error === 'empty' ? 'alarm.invalidEmpty' : 'alarm.invalidPast'), true); return false; }
+      if (r.error) { toast(t(r.error === 'empty' ? 'alarm.invalidEmpty' : r.error === 'invalid' ? 'alarm.invalid' : 'alarm.invalidPast'), true); return false; }
       const noteVal = (ov.querySelector('[name="alarmNote"]').value || '').trim();
       tx.alarm = { enabled: true, fireAt: r.fireAt, note: noteVal, mode: m, setAt: Date.now() };
       await commit(t('alarm.saved'), [{ type: 'tx', id: tx.id }]);
