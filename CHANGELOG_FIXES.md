@@ -1,3 +1,167 @@
+# CHANGELOG_FIXES.md — v2.6.0 (নতুন ফিচার: অ্যালার্ম সিস্টেম — ক্যাম্পেইনের অ্যালার্ম, ফোন বন্ধ থাকলেও বাজবে)
+
+> **শাখা:** `dev/v2.6.0` (ভিত্তি v2.5.9, commit `5594cee`)। **কোড কমিট:** `9629727` (অ্যালার্ম সিস্টেম, ৩০টি ফাইল)। **সংস্করণ সর্বত্র:** 2.6.0 / Android versionCode 33। **GitHub-এ push করা হয়নি, Release
+> বানানো হয়নি** — ব্যবহারকারীর অনুমতি ছাড়া হবে না।
+>
+> **আর্থিক নিয়ম (অপরিবর্তনীয়):** `usedShown` (Completed Used = পুরো প্রাপ্ত ডলার) বদলানো হয়নি।
+> **`src/core.js`-এর গণিত একদম ছোঁয়া হয়নি** — শুধু `ensure()`-এ অ্যালার্ম ফিল্ডের ন্যূনতম
+> additive normalization যোগ হয়েছে (টাকার হিসাবের লাইন একটিও বদলায়নি)।
+>
+> **ব্যবহারকারীর নির্দেশ (9 Dec 07:41–07:49):** ফোনে অ্যালার্ম ম্যান্ডেটরি — অ্যাপ বন্ধ থাকলেও
+> যাতে কাজ করে। ডিজাইন অনুমোদিত 07:49 ("তোমার প্রত্যেকটা আইডিয়াই আমার ভালো লেগেছে")। প্রতিটি
+> ঠিক আসল রেন্ডার করা আউটপুটে (headless smoke, ফোন 360px/320px + PC 1280px) যাচাই করা হয়েছে,
+> শুধু কোড পড়ে নয়। v2.6.0-এর প্রতিটি স্ক্রিনশট পড়ে দেখা হয়েছে (তালিকা নিচে)।
+
+## পরীক্ষার সারাংশ
+
+- **`npm test`:** ৩১টি ফাইল, **৩২৩ PASS, ০ FAIL** (ভিত্তি v2.5.9: ২৮২ PASS; নতুন
+  `test/alarm.test.js`-এ ২১টি চেক + `test/review-fixes-260.test.js`-এ ২০টি চেক = +৪১। পুরনো
+  টেস্টগুলোতে সংস্করণ 2.5.9/code 32 → 2.6.0/code 33 আপডেট করা হয়েছে — ব্যতিক্রম: 257-এর
+  মক GitHub release `tag_name: 'v2.5.9'` / `r.latest === '2.5.9'` মক ডাটা, সংস্করণ স্ট্যাম্প
+  নয়, তাই অপরিবর্তিত রাখা হয়েছে।)
+- **Headless Electron smoke (`~/workspace/.build-tools/scratch/v260-verify/smoke260.js`, ১৮৮টি চেক):**
+  src mode — রান ৪: **১৮৮/১৮৮ PASS**; প্রতিটিতে **০ JS console এরর/এক্সেপশন**। আসল `data.json`
+  অপরিবর্তিত। (রান ৩: ১৮৬/১৮৮ — ২টি ব্যর্থতা ছিল smoke স্ক্রিপ্টের ভুল চেক, অ্যাপের বাগ নয়:
+  অ্যাপ সঠিক টোস্ট দেখিয়েছিল "Alarm cancelled — the campaign is completed" ও সঠিক updater
+  রিলিজ v2.6.1 ফেরত দিয়েছিল; চেক দুটি ঠিক করে পুরো রান আবার চালানো হয়েছে। রান ১–২-এও
+  smoke স্ক্রিপ্টের বাগ ধরা পড়ে — eval `\n` escaping, `#tbl editTx` ভুল সিলেক্টর (PC
+  টেবিলে edit বোতাম নেই — Edit থাকে tx detail মোডালের ভেতরে)।) asar (packaged) mode:
+  রান ১: **১৮৮/১৮৮ PASS**; রান ২ (repeat): **১৮৮/১৮৮ PASS**; প্রতিটিতে **০ JS console এরর/এক্সেপশন** (নতুন dist থেকে — v2.6.0 asar-এ অ্যালার্ম কোড আছে) — Desktop 1280px + ফোন 360px + 320px, স্ক্রিনশট (gate, alarm banner, alarm dialog, receipt modal, receipt modal signed, phone PDF)।
+- **E2E:** লগইন → Dashboard → Customer list → কাস্টমার খোলা → Add Spend +$2 (tx-3) →
+  Dashboard KPI + কাস্টমার সারি বদলায় ($36.71 → $34.71) → Set Total Spend দিয়ে ফেরত ($30) —
+  ডাটা এক স্ক্রিন থেকে অন্য স্ক্রিনে ঠিকমতো যায় (v2.5.9-এর E2E-ই, ১৮৮টি চেকের ভেতরে)।
+- **APK:** versionCode 33 / versionName 2.6.0, 9,377,849 বাইট (সাইন করা), SHA-256 `6e53a1b72aaca1fc0711936ec37779d723de1ae29699461699dba8347a2e8ba4`; একই debug keystore দিয়ে সাইন (signer SHA-256 `a007c3e0…c9d0`, SHA-1
+  `35e1d6e5…69ba` — আগের সব সংস্করণের সঙ্গে একই); ভেতরের src ফাইল কমিট করা src-এর সঙ্গে
+  হুবহু মেলে (SHA-256 যাচাই); dex ৭টি (frozen .dex/.2/.3 + 4 + 5 + 6 + **7 নতুন** —
+  LocalNotifications), ০ overlap (dexdump-এ যাচাই); capacitor.plugins.json-এ
+  LocalNotifications + Filesystem + Share + GoogleAuth।
+- **PC exe আইকন:** win-unpacked exe থেকে আইকন বের করে `build/icon.png`-এর সঙ্গে তুলনা —
+  **48px: 2304/2304 পিক্সেল হুবহু, 256px: 65536/65536 পিক্সেল হুবহু (max diff 0)**। Setup.exe
+  84,498,896 বাইট, SHA-256 `7829106e684129cce1bfe271efd88a8d875ee84c4377fa299fcb671f51412c58`; Portable-2.6.0.exe নেই।
+- **যা যাচাই হয়নি (স্পষ্ট করে):** আসল Android ফোনে অ্যাপ-বন্ধ অবস্থায় অ্যালার্ম বাজা,
+  exact-alarm অনুমতির ফ্লো, রিস্টার্টের পর অ্যালার্ম থাকা, লাইভ PC ↔ ফোন অ্যালার্ম সিঙ্ক
+  (মক Capacitor-এ প্রমাণিত, আসল ফোনে বাকি); আসল ফোনে PDF সেভ/শেয়ার (আইটেম ৪৮ — মক-এ
+  প্রমাণিত, আসল ফোনে বাকি), আসল PC-তে পপ-আপ Google লগইন (আইটেম ৪৬), লাইভ Google-এ PC
+  নীরব re-auth (আইটেম ৪৩), লাইভ Firestore-এ আসল PC ↔ আসল ফোন দুই ডিভাইসে সিঙ্ক (আইটেম
+  ৪৪), ব্যবহারকারীর আসল db-তে লাইভ Additional Profit ক্রেডিটের মান (আইটেম ২১),
+  `window.print()` ডায়ালগ (আইটেম ৭), ফোনের আপডেটার (আইটেম ২৪), আর ফোনে কোন ভার্সন চলছে
+  (Settings-এ দেখে নিশ্চিত করতে হবে)।
+
+## স্ক্রিনশট যাচাই (সব পড়ে দেখা হয়েছে — src রান ৪)
+
+- **PC 1280px:** gate (locked), **অ্যালার্ম ব্যানার — Test Customer (নাম) → খরচ চেক করতে হবে
+  (নোট) → 9 Dec 2026, 03:24 (সময়), Dismiss / After 1 hour / After 2 hours / After 3
+  hours / Go to campaign**, transactions (Running সারিতে ঘণ্টা আইকন, tx-3-এ হলুদ/চালু আইকন,
+  Karim-এর Completed সারিতে কোনো আইকন নেই), dashboard, customers, fund, reports, settings
+  (Version 2.6.0), audit, receipt modal (লোগো + দুই টাইটেল + ফুটার + তারিখ, Used $28.21 /
+  $0.00 — অপরিবর্তিত), receipt modal signed (seal + signature উপরে-নিচে, কোনো লেবেল নেই),
+  invoice modal, profile।
+- **ফোন 360px:** **অ্যালার্ম ডায়ালগ — "Set alarm — Rahim Uddin", তারিখ মোড (Date 12/09/2026
+  + Time 04:26 AM), "Alarm off" প্রিভিউ, নোটে ৮টি চিপ সব দেখা যায় ("ফান্ড লোড করতে হবে"
+  চিপটি সিলেক্টেড — আগের সেভ করা নোট), Cancel/Save ফিট**, dashboard, customers, fund,
+  reports, settings, audit, receipt modal।
+- **ফোন 320px:** **অ্যালার্ম ডায়ালগ — আপেক্ষিক মোড ("After some time" সিলেক্টেড, Days 0 /
+  Hours 2 / Minutes 0 — আগের সেভ করা মোড), ৮টি চিপ, কোনো horizontal overflow নেই**,
+  tx কার্ড (Running কার্ডে ঘণ্টা আইকন, Karim-এর Completed কার্ডে কোনো আইকন নেই — শুধু
+  View/Note/Profile), dashboard, customers, profile।
+- **PDF (pdftoppm-এ রেন্ডার করে দেখা + pdftotext):** PC receipt PDF (1 পাতা A4), phone PDF
+  (1 পাতা A4), invoice PDF (1 পাতা) — সব অপরিবর্তিত লেআউট।
+
+---
+
+## ১–৪৯: v2.5.8 (৪৪টি) + v2.5.9 (৫টি) — v2.6.0-এ regression যাচাই (সব PASS)
+
+v2.5.8-এর ৪৪টি ও v2.5.9-এর ৫টি সংশোধন v2.6.0-এর smoke-এ (source + asar) আবার রেন্ডার করা
+আউটপুটে যাচাই করা হয়েছে — কোনোটিতেই regression নেই। বিস্তারিত মূল কারণ/পরিবর্তন v2.5.8 ও
+v2.5.9 অংশে (নিচে); এখানে v2.6.0-এর যাচাই-ফল: সব PASS (আইটেম ২ Completed নীল বার, ৫ Karim
+তালিকায় $0, ৬ আসল PDF, ৮ Additional Profit $8.21 + ক্রেডিট, ১২ Generate Report Now, ১৩
+Reports History, ১৯ tx সাজানো, ২৬/২৭/২৮ Completed কার্ড, ২৯/৩৭ কাস্টমার সাজানো, ৩০/৩১/৩৩
+tx কার্ড, ৩২ আইকন 20px/stroke 2.25, ৩৪ Fund মোবাইল View+Edit, ৩৫/৪১ Reports Receipt, ৩৬
+Dashboard লেআউট, ৪২/K Settings রসিদ কাস্টমাইজেশন, ৪৩ নীরব re-auth + ব্যানার (মক), ৪৪
+তিনমুখী সিঙ্ক (মক), ৪৫ Activity log (PC 24 / ফোন 25 এন্ট্রি), ৪৬ gate-এ শুধু popup Google,
+৪৭ রসিদ মোডাল অপরিবর্তিত, ৪৮ ফোন PDF bytes (%PDF header), ৪৯ কাস্টমার-ভিউ হিসাব)।
+
+---
+
+## অ্যালার্ম সিস্টেম (নতুন ফিচার — ব্যবহারকারীর অনুমোদিত ডিজাইন, issue-list section S, 9 Dec 2026 07:49)
+
+- **এক ক্যাম্পেইনে এক অ্যালার্ম।** প্রতিটি ক্যাম্পেইন কার্ডে (ফোন) ও PC transactions টেবিলে
+  ঘণ্টার আইকন — চাপ দিলে অ্যালার্ম ডায়ালগ। Completed ক্যাম্পেইনে আইকন নেই, অ্যালার্ম নেই।
+- **On/Off টগল।** OFF = অ্যালার্ম বাতিল, কখনো বাজবে না। ON = সময় সেট।
+- **দুইভাবে সময়:** (ক) তারিখ দিয়ে — তারিখ + সময় (যেমন 10 Dec, 15:00); (খ) আপেক্ষিক —
+  "X দিন, Y ঘণ্টা, Z মিনিট পর" (যেমন ২ দিন ৩ ঘণ্টা পর)। দুইভাবেই সেভের আগে সঠিক
+  তারিখ+সময় প্রিভিউ দেখায় ("Will ring at: …")।
+- **নোট:** ৮টি আগে-থেকে-ঠিক-করা নোট চিপ হিসেবে, ঠিক এই ক্রমে — খরচ চেক করতে হবে / টাকার
+  জন্য ফোন দিতে হবে / অর্ডার কমপ্লিট হওয়ার শেষ সময় / ক্যাম্পেইন শেষ হচ্ছে / ব্যালেন্স কম —
+  ক্লায়েন্টকে জানাতে হবে / ফান্ড লোড করতে হবে / ক্লায়েন্টকে আপডেট দিতে হবে / লিড চেক করতে
+  হবে — সাথে custom নোটের ফিল্ড। **নিজের নোট লিখলে সেটাই ব্যবহৃত হয়** (চিপ override করে না);
+  চিপে চাপ দিলে নোট ফিল্ডে বসে।
+- **বাজলে যা দেখায়:** মালিকের নাম (ওপরে) → নোট → সময়। অ্যাকশন: Dismiss, Snooze **১/২/৩
+  ঘণ্টা** (১০ মিনিট নয়), "Go to campaign" (ক্যাম্পেইন খোলে)।
+- **ফোন (ম্যান্ডেটরি):** অ্যাপ বন্ধ থাকলেও বাজে — `@capacitor/local-notifications@6.1.0`
+  (Capacitor 6 compatible) দিয়ে OS-স্তরে সিডিউল; শব্দ + ভাইব্রেশন; নোটিফিকেশনে চাপ দিলে
+  ক্যাম্পেইন খোলে; Snooze/Dismiss অ্যাকশন। AndroidManifest-এ POST_NOTIFICATIONS (Android
+  13+), SCHEDULE_EXACT_ALARM (Android 12+ — প্লাগইন নিজে ঘোষণা করে না, অ্যাপ ঘোষণা করে),
+  RECEIVE_BOOT_COMPLETED, WAKE_LOCK। ডায়ালগ খুললে `checkExactNotificationSetting()` দিয়ে
+  exact-alarm অনুমতি চেক হয় — না থাকলে সতর্কতা + সেটিংস খোলার বোতাম (অনুমতি ছাড়া অ্যালার্ম
+  ১০–৩০ মিনিট দেরি হতে পারে)। `allowWhileIdle` (Doze-এও বাজে)। রিস্টার্টের পর প্লাগইনের
+  নেটিভ রিসিভারগুলো (TimedNotificationPublisher, NotificationDismissReceiver,
+  LocalNotificationRestoreReceiver, directBootAware) অ্যালার্ম আবার রেজিস্টার করে; অ্যাপের
+  `reconcileAlarms()` (প্রতি স্টার্টে) দ্বিতীয় নিরাপত্তা। JS timer/setTimeout ব্যবহার করা
+  হয়নি (অ্যাপ বন্ধ হলে মরে যায়)। `@capgo/capacitor-rich-notifications` ব্যবহার করা হয়নি
+  (Capacitor 9 লক্ষ্য করে; অ্যাপ Capacitor 6.2.4)।
+- **PC:** একই ডায়ালগ, একই ফিল্ড। সফটওয়্যার খোলা থাকলে হলুদ ব্যানার (নাম → নোট → সময়) +
+  শব্দ (WebAudio ৩× 880 Hz বীপ); বন্ধ থাকলে কিছু নয় — ব্যবহারকারী এটা মেনে নিয়েছেন।
+- **সিঙ্ক:** অ্যালার্ম transaction-এর ওপরেই থাকে (`tx.alarm = {enabled, mode, fireAt, note,
+  days, hours, minutes}`) — আলাদা store নেই। বিদ্যমান whole-record Firestore push-এ সিঙ্ক
+  হয় — PC-তে সেট করলে ফোনে বাজে, ফোনে সেট করলে PC-তে আসে (একই absolute timestamp ms-এ,
+  একই notification id — tx id-র djb2 hash, ধনাত্মক 31-bit int, সব ডিভাইসে একই; smoke-এ
+  প্রমাণিত tx-1 → 90774512)। পুরনো transaction (alarm ফিল্ড নেই) = কোনো অ্যালার্ম নেই
+  (backward compat)। `.itcb` ব্যাকআপে অ্যালার্ম স্বয়ংক্রিয়ভাবে থাকে (পুরো db-ই ব্যাকআপ)।
+- **অটো-ক্যানসেল:** ক্যাম্পেইন Completed হলে (tx ফর্ম, ব্রিজ কমান্ড, বা delete — যেভাবেই হোক)
+  অ্যালার্ম নিজে থেকে বাতিল হয় — pending নোটিফিকেশন ক্যানসেল + অ্যালার্ম মোছা + টোস্ট "Alarm
+  cancelled — the campaign is completed"। Completed ক্যাম্পেইনের অ্যালার্ম কখনো বাজে না।
+  `applyCompleted` status-guarded (non-Completed tx-এ চালানো যায় না — unit টেস্ট এই ফাঁক
+  ধরে, implementation ঠিক করা হয়েছে)।
+- **v1 স্কোপ:** ONE-TIME অ্যালার্ম মাত্র — repeat (daily/weekly) নেই। সময় device local
+  (Asia/Dhaka) — fire time absolute timestamp (ms) হিসেবে সংরক্ষিত হয়, তাই PC ও ফোন একমত।
+- **ফাইল:** নতুন `src/alarm.js` (~17 KB UMD — preset, snooze, compute/normalize/payload/id,
+  প্লাগইন ব্রিজ, reconcile, isDue/isMissed — missed ৫ মিনিট পর); `src/app.js` (ঘণ্টা আইকন +
+  `alarmBtnHtml`, `openAlarmDialog` — সেভের সময় overlay DOM সরাসরি পড়ে, modal-এর সংগৃহীত
+  `data` দিয়ে নয়, কারণ checkbox/radio মান সেখানে নির্ভরযোগ্য নয় — `scheduleAlarmForTx`,
+  ব্যানার, শব্দ, 30 সেকেন্ডের চেকার, reconcile, action handler; hook: txForm onSave,
+  bridge apply, delTx/delTxForm, doSync, init, `#alarmBanner` ক্লিক, ৬টি actions-map এন্ট্রি,
+  ৮টি `__CMSDB_TEST__` hook); `src/i18n.js` (৩০টি `alarm.*` কী EN+BN); `src/core.js`
+  (`ensure()`-এ শুধু অ্যালার্ম normalization); `src/index.html` (`alarm.js` script +
+  `#alarmBanner`); `src/styles.css` (`.alarm-btn.on` হলুদ, `.alarm-toggle`, `.note-chip`,
+  `.alarm-warn`, `#alarmBanner` — ব্রিজ ব্যানার থেকে আলাদা হলুদ, ≤820px-এ stack);
+  AndroidManifest (৪টি permission), build.gradle (versionCode 33), package.json
+  (local-notifications 6.1.0 + version 2.6.0), package-lock.json।
+- **পরীক্ষা:** unit ২১টি চেক (দুই compute মোড, ভুল/খালি/অতীত সময় বাতিল — 2026-02-30 সহ,
+  >365 দিন বাতিল, ৮টি preset নোট ঠিক ক্রমে, snooze [1,2,3], payload ক্রম নাম→নোট→সময়,
+  notificationId স্থিতিশীলতা, normalizeAlarm, isDue/isMissed, applyCompleted-এর status
+  guard, core.ensure backward compat, মক Capacitor schedule/cancel/checkExactAlarm/
+  reconcile) + `review-fixes-260` ২০টি চেক (সংস্করণ স্ট্যাম্প, manifest permission,
+  plugins.json এন্ট্রি, local-notifications 6.x, rich-notifications নেই, setTimeout সিডিউল
+  নেই, repeat নেই, ডায়ালগ/ব্যানার কাঠামো, অটো-ক্যানসেল, আলাদা alarm store নেই, alarm.js
+  লোড ক্রম, i18n EN+BN ৩০টি কী, Completed-এ আইকন নেই, src-এ Portable নেই)। Smoke
+  (মক `window.Capacitor` LocalNotifications): PC ডায়ালগ — ৮টি চিপ ঠিক ক্রমে, প্রিভিউ
+  "Will ring at: 9 Dec 2026, 04:16", আপেক্ষিক 2d/3h → "11 Dec 2026, 06:16", fireAt ঠিক
+  save+51h, চিপ নোট ভরে, custom নোট override করে, মক schedule payload (id 90774512,
+  title = নাম, body = custom নোট + newline + সময়, allowWhileIdle, ALARM, dismiss/
+  snooze-1/2/3 অ্যাকশন), toggle-off ক্যানসেল করে, PC ব্যানার (নাম→নোট→সময়, স্ক্রিনশট),
+  Snooze 2h ঠিক +7,200,000 ms, Dismiss, Go to campaign, OS নোটিফিকেশন ট্যাপে ক্যাম্পেইন
+  খোলে, Completed অটো-ক্যানসেল (tx detail মোডাল দিয়ে — status পরে Running-এ ফেরানো
+  হয়েছে)। ফোন 360px + 320px: Running কার্ডে ঘণ্টা, Completed কার্ডে নেই, ডায়ালগে ৮টি চিপ,
+  কোনো horizontal overflow নেই (স্ক্রিনশট পড়ে দেখা)।
+- **Smoke-এ ধরা ঠিক (এই বিল্ড):** (১) ডায়ালগ টগল প্রথমে অ্যাপের `.switch` বোতাম কম্পোনেন্ট
+  দিয়ে বানানো হয়েছিল — টেস্টের আগেই ধরা পড়ে; native styled checkbox `class="alarm-toggle"`
+  দিয়ে বদলানো হয়েছে (`.switch` ডায়ালগ সেভ পথে নির্ভরযোগ্য boolean দেয় না)। (২)
+  `applyCompleted`-এর status guard — unit টেস্ট প্রমাণ করে non-Completed tx-ও "completed"
+  করা যেত; implementation ঠিক করা হয়েছে, টেস্ট রাখা হয়েছে।
+
+---
+
 # CHANGELOG_FIXES.md — v2.5.9 (৫টি সংশোধন: Activity log + ব্রাউজার লগইন তোলা + পেশাদার রসিদ + ফোনে PDF সেভ + কাস্টমার-ভিউ হিসাব)
 
 > **শাখা:** `dev/v2.5.9` (ভিত্তি v2.5.8, commit `d658eb3`)। **কোড কমিট:** `6a3018d` (৫টি আইটেম + smoke-এ ধরা ৩টি regression, ৩৫টি ফাইল)।. **সংস্করণ সর্বত্র:** 2.5.9 / Android versionCode 32। **GitHub-এ push করা হয়নি, Release বানানো হয়নি** — ব্যবহারকারীর অনুমতি ছাড়া হবে না।
