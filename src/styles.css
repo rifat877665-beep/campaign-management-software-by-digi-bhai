@@ -210,7 +210,7 @@ thead th.name-col{position:sticky;top:0;left:0;z-index:4;background:var(--card);
 td.name-col{position:sticky;left:0;z-index:1;background:var(--card);box-shadow:1px 0 0 var(--line)}
 tbody tr:hover td.name-col{background:var(--card)}
 .badge{display:inline-block;padding:3px 10px;border-radius:99px;font-size:12.5px;font-weight:700}
-.b-Active,.b-Running{background:#dcf5e6;color:#0b7a3b}.b-Completed{background:#dbeafe;color:#1d4ed8}
+.b-Active,.b-Running{background:#dcf5e6;color:#0b7a3b}.b-Completed{background:#dbeafe;color:#1d4ed8}.b-CarryForward{background:#ccfbf1;color:#0f766e}
 /* v2.5.5 — Completed (done) is BLUE: a Completed order's leftover is
    Additional Profit (live), so Completed is the final state. The old
    .b-Settled / .b-Settling classes are gone with the Settled model. */
@@ -644,7 +644,7 @@ body.gated .app{display:none}
 [data-theme=dark] .alarm-btn.on{color:#fbbf24;border-color:#b45309;background:#3a2a08}
 .alarm-toggle{width:24px;height:24px;accent-color:#4f46e5;cursor:pointer;flex-shrink:0}
 .alarm-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;font-weight:700}
-/* v2.6.1 — `.form label{flex-direction:column}` (styles.css:260,
+/* v2.7.0 — `.form label{flex-direction:column}` (styles.css:260,
    0,1,1) `.alarm-toggle-row` / `.alarm-modes label`-কে হারিয়ে
    দিত — লেবেল চেকবক্স/রেডিওর ওপরে বসত। ≥ স্পেসিফিসিটিতে row ফিরিয়ে
    দেওয়া হলো, যাতে টগল ও রেডিও লেবেলের পাশে থাকে। */
@@ -657,7 +657,7 @@ body.gated .app{display:none}
 #alarmDateFields label,#alarmRelFields label{display:flex;flex-direction:column;gap:4px;font-weight:600;font-size:13px}
 #alarmDateFields input,#alarmRelFields input{padding:9px 10px;border:1px solid var(--line,#d7dbe7);border-radius:10px;font-size:15px;background:var(--card,#fff);color:var(--ink,#0b1f4e)}
 .alarm-preview{border:1px solid var(--line,#d7dbe7);border-radius:10px;padding:10px 12px;font-weight:700;background:var(--card2,#f7f8fc);align-self:start}
-/* v2.6.1 — কাস্টম নোটের ফিল্ড চিপের ওপরে, পুরো চওড়া (input
+/* v2.7.0 — কাস্টম নোটের ফিল্ড চিপের ওপরে, পুরো চওড়া (input
    আগে চিপের নিচে + ফোল্ডের নিচে থাকত বলে ব্যবহারকারী লিখতেই
    পারতেন না)। */
 .alarm-notes{display:flex;flex-direction:column;gap:8px}

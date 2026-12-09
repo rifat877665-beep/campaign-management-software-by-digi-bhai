@@ -29,7 +29,7 @@
       strings are gone.
    7. Alignment: card action rows share one height/centering; toast
       sits above the FAB; no overflow at 360/320 (guards + min-width:0).
-   8. Version 2.6.1 / versionCode 34 everywhere; no Portable. */
+   8. Version 2.7.0 / versionCode 34 everywhere; no Portable. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -348,16 +348,16 @@ check('CSS: BLUE Completed badge, no Settled/Settling classes, aligned card acti
   assert.ok(cssSrc.includes('min-width:0'), 'flex children can shrink (no overflow from long names)');
 });
 
-/* ---------- 8. Version 2.6.1 / versionCode 34 everywhere; no Portable ---------- */
-check('version 2.6.1 / versionCode 34 stamped everywhere; no Portable', () => {
-  assert.strictEqual(pkg.version, '2.6.1', 'package.json version');
-  assert.strictEqual(DU.APP_VERSION, '2.6.1', 'drive-updater APP_VERSION');
+/* ---------- 8. Version 2.7.0 / versionCode 34 everywhere; no Portable ---------- */
+check('version 2.7.0 / versionCode 34 stamped everywhere; no Portable', () => {
+  assert.strictEqual(pkg.version, '2.7.0', 'package.json version');
+  assert.strictEqual(DU.APP_VERSION, '2.7.0', 'drive-updater APP_VERSION');
   assert.strictEqual(DU.APP_VERSION_CODE, 34, 'drive-updater APP_VERSION_CODE');
   assert.ok(/versionCode 34\b/.test(gradle), 'build.gradle versionCode 34');
-  assert.ok(/versionName "2\.6\.1"/.test(gradle), 'build.gradle versionName 2.6.1');
-  assert.ok(mainActivity.includes('?v=2.6.1'), 'MainActivity error.html ?v=2.6.1');
-  assert.ok(htmlSrc.includes('Version 2.6.1'), 'index.html verTxt 2.5.5');
-  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.6.1'"), 'app.js fallback version 2.5.5');
+  assert.ok(/versionName "2\.7\.0"/.test(gradle), 'build.gradle versionName 2.7.0');
+  assert.ok(mainActivity.includes('?v=2.7.0'), 'MainActivity error.html ?v=2.7.0');
+  assert.ok(htmlSrc.includes('Version 2.7.0'), 'index.html verTxt 2.5.5');
+  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.0'"), 'app.js fallback version 2.5.5');
   assert.ok(!/2\.5\.2/.test(appSrc.replace(/v2\.5\.2/g, '')), 'no bare 2.5.2 version stamp left in app.js (comments aside)');
   assert.ok(!/portable/i.test(pkg.scripts && JSON.stringify(pkg.scripts) || ''), 'no Portable in package scripts');
 });

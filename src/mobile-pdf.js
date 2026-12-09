@@ -34,7 +34,10 @@
       var s = document.createElement('script');
       s.src = src;
       s.onload = function () { resolve(true); };
-      s.onerror = function () { reject(new Error('script-load-failed: ' + src)); };
+      /* v2.7.0 — ব্যর্থ লোড ক্যাশে রাখা যাবে না: আগের কোড rejected
+         promise ধরে রাখত, ফলে একবার ব্যর্থ হলে আর কখনো আবার চেষ্টা
+         করা যেত না (অফলাইন → অনলাইন হলেও PDF বানানো যেত না)। */
+      s.onerror = function () { delete loadedScripts[src]; reject(new Error('script-load-failed: ' + src)); };
       document.head.appendChild(s);
     });
     return loadedScripts[src];
@@ -84,5 +87,63 @@
     }
   }
 
-  return { ensureLibs, htmlToPdfBytes, loadScript };
+  function asciiOnly(s) { return String(s == null ? '' : s).replace(/[^\x20-\x7E]/g, '').trim(); }
+  function money(n) { var v = +n || 0; return (v < 0 ? '-$' : '$') + Math.abs(v).toFixed(2); }
+  function bdt(n) { return 'Tk ' + (+n || 0).toLocaleString('en-US', { maximumFractionDigits: 2 }); }
+
+  /* v2.7.0 — টেক্সট-শুধু ফলব্যাক: html2canvas ফোনে ব্যর্থ হলে
+     (WebView ক্যানভাস/ফন্ট সীমা) রসিদের আসল সংখ্যাগুলো দিয়ে সরল
+     PDF বানানো হয়। jsPDF-এর বিল্ট-ইন ফন্টে বাংলা গ্লিফ নেই, তাই
+     লেবেল ইংরেজিতে আর বাংলা লেখা বাদ পড়ে — কিন্তু সংখ্যা, তারিখ
+     আর রসিদ নম্বর আসল থাকে; কিছু না পাওয়ার চেয়ে এটাই ভালো।
+     doc হলো receiptDocHtml/invoiceDocHtml-এর আউটপুট ({html,
+     filename, kind, data, receiptNo}) — সংখ্যা Receipt.* থেকেই। */
+  function textPdfBytes(doc) {
+    if (!doc || !doc.data) throw new Error('no-receipt-data');
+    if (typeof window === 'undefined' || !window.jspdf) throw new Error('pdf-libs-missing');
+    var JsPdf = window.jspdf.jsPDF;
+    var pdf = new JsPdf({ unit: 'pt', format: 'a4', compress: true });
+    var d = doc.data;
+    var rows = [];
+    var title = asciiOnly((d.display && d.display.title) || d.title || '') || (doc.kind === 'invoice' ? 'Invoice' : 'Receipt');
+    rows.push({ t: title, s: 16, b: true });
+    if (doc.kind === 'invoice') {
+      rows.push({ t: 'Invoice: ' + asciiOnly(d.invoiceNo || ''), s: 12, b: true });
+      rows.push({ t: 'Date: ' + asciiOnly(d.dateISO || d.dateLabel || ''), s: 11 });
+      rows.push({ t: 'Customer: ' + asciiOnly(d.customerName || ''), s: 11 });
+      if (asciiOnly(d.page || '')) rows.push({ t: 'Page: ' + asciiOnly(d.page), s: 11 });
+      if (asciiOnly(d.phone || '')) rows.push({ t: 'Phone: ' + asciiOnly(d.phone), s: 11 });
+      rows.push({ t: '', s: 11 });
+      (d.items || []).forEach(function (it) {
+        rows.push({ t: asciiOnly(it.dateISO || it.dateLabel || '') + '  |  Paid ' + bdt(it.paid) + '  |  Received ' + money(it.dollars) + '  |  Used ' + money(it.used) + '  |  Left ' + money(it.remaining) + '  |  ' + asciiOnly(it.status || ''), s: 10 });
+      });
+      rows.push({ t: '', s: 11 });
+      var tot = d.totals || {};
+      rows.push({ t: 'Total paid: ' + bdt(tot.paid) + '   Received: ' + money(tot.dollars) + '   Used: ' + money(tot.used) + '   Remaining: ' + money(tot.remaining), s: 11, b: true });
+    } else {
+      rows.push({ t: 'Receipt: ' + asciiOnly(doc.receiptNo || ''), s: 12, b: true });
+      rows.push({ t: 'Date: ' + asciiOnly(d.dateISO || d.dateLabel || ''), s: 11 });
+      rows.push({ t: 'Customer: ' + asciiOnly(d.customerName || ''), s: 11 });
+      if (asciiOnly(d.page || '')) rows.push({ t: 'Page: ' + asciiOnly(d.page), s: 11 });
+      if (asciiOnly(d.phone || '')) rows.push({ t: 'Phone: ' + asciiOnly(d.phone), s: 11 });
+      rows.push({ t: '', s: 11 });
+      rows.push({ t: 'Paid (BDT): ' + bdt(d.paid), s: 11 });
+      rows.push({ t: 'Received: ' + money(d.dollars), s: 11 });
+      rows.push({ t: 'Used: ' + money(d.used), s: 11 });
+      rows.push({ t: 'Remaining: ' + money(d.remaining), s: 11 });
+      rows.push({ t: 'Status: ' + asciiOnly(d.status || ''), s: 11 });
+    }
+    var y = 56;
+    rows.forEach(function (r) {
+      if (y > 780) { pdf.addPage(); y = 56; }
+      if (!r.t) { y += 8; return; }
+      pdf.setFont('helvetica', r.b ? 'bold' : 'normal');
+      pdf.setFontSize(r.s || 11);
+      pdf.text(r.t, 48, y);
+      y += (r.s || 11) + 7;
+    });
+    return new Uint8Array(pdf.output('arraybuffer'));
+  }
+
+  return { ensureLibs, htmlToPdfBytes, textPdfBytes, loadScript };
 });

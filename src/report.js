@@ -47,7 +47,7 @@
      কঠোর `<` — $৫.০০ ঠিক সীমায় ফ্ল্যাগ হয় না, $৪.৯৯ হয়। */
   function isLowBalance(db, s) {
     var limit = db && db.settings ? (+db.settings.lowBalanceUsd || 0) : 0;
-    return s.count > 0 && s.status !== 'Completed' && s.remaining >= -EPS && s.remaining < limit;
+    return s.count > 0 && s.status !== 'Completed' && s.status !== 'Carry Forward' && s.remaining >= -EPS && s.remaining < limit;
   }
   function isDue(s) { return s.remaining < -EPS; }
 

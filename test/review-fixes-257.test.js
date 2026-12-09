@@ -9,7 +9,7 @@
    UI polish + icons (15+16, last).
    Financial rules (absolute): usedShown (Completed Used = full
    dollars) unchanged; Customer List active-only via a SEPARATE
-   aggregation; Dashboard/Reports keep all values. Version 2.6.1 /
+   aggregation; Dashboard/Reports keep all values. Version 2.7.0 /
    versionCode 34. */
 const assert = require('assert');
 const fs = require('fs');
@@ -169,13 +169,13 @@ check('item 6: buildReceipt/buildInvoice show usedShown (customer view)', () => 
 });
 
 /* ---------- Items 1+24: updater — auto-check + cache-buster ---------- */
-check('item 1+24: version constants are 2.6.1 / 34 everywhere', () => {
-  assert.strictEqual(DU.APP_VERSION, '2.6.1');
+check('item 1+24: version constants are 2.7.0 / 34 everywhere', () => {
+  assert.strictEqual(DU.APP_VERSION, '2.7.0');
   assert.strictEqual(DU.APP_VERSION_CODE, 34);
-  assert.strictEqual(pkg.version, '2.6.1');
+  assert.strictEqual(pkg.version, '2.7.0');
   assert.ok(/versionCode 34/.test(gradle), 'gradle versionCode 34');
-  assert.ok(/versionName "2.6.1"/.test(gradle), 'gradle versionName 2.6.1');
-  assert.ok(htmlSrc.includes('Version 2.6.1'), 'index.html verTxt 2.6.1');
+  assert.ok(/versionName "2.7.0"/.test(gradle), 'gradle versionName 2.7.0');
+  assert.ok(htmlSrc.includes('Version 2.7.0'), 'index.html verTxt 2.7.0');
 });
 check('item 1: auto update check scheduled once after launch (~30s), silent unless an update exists', () => {
   assert.ok(appSrc.includes('function scheduleAutoUpdateCheck'), 'scheduler defined');
@@ -230,11 +230,11 @@ check('item 25: tx + fund detail views exist; list rows no longer carry Edit/Del
 });
 
 /* ---------- Item 17: spend buttons only on active orders ---------- */
-check('item 17: + Spend / Set Total Spend are gated on status !== Completed', () => {
-  const gated = (appSrc.match(/tx\.status !== 'Completed' \? `<button class="btn pri" data-act="addUse"/g) || []).length;
+check('item 17: + Spend / Set Total Spend are gated on status !== Completed and !== Carry Forward', () => {
+  const gated = (appSrc.match(/tx\.status !== 'Completed' && tx\.status !== 'Carry Forward' \? `<button class="btn pri" data-act="addUse"/g) || []).length;
   assert.ok(gated >= 1, 'tx detail view gates spend buttons');
   const table = appSrc.slice(appSrc.indexOf('function txTable()'), appSrc.indexOf('function txCards()'));
-  assert.ok(table.includes("tx.status !== 'Completed' ? `<button class=\"btn sm\" data-act=\"addUse\""), 'tx table gates spend buttons on Completed');
+  assert.ok(table.includes("tx.status !== 'Completed' && tx.status !== 'Carry Forward' ? `<button class=\"btn sm\" data-act=\"addUse\""), 'tx table gates spend buttons on Completed and Carry Forward');
   assert.ok(appSrc.includes("tx.status !== 'Completed'"), 'spend gating present');
 });
 

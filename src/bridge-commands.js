@@ -217,7 +217,7 @@
   /* v2.5.5 — status বদলানো যায় (Running / Completed / Pending / Due):
      'Settled' আর নেই — Complete করলেই হিসাব শেষ (live Additional
      Profit), আর Running/Pending-এ ফেরালেই আগের হিসাব ফিরে আসে। */
-  const TX_STATUSES = ['Running', 'Completed', 'Pending', 'Due'];
+  const TX_STATUSES = ['Running', 'Completed', 'Pending', 'Due', 'Carry Forward'];
   function validateUpdateTransactionArgs(args) {
     const extra = unknownArgs(args, ['id', 'paid', 'rate', 'date', 'note', 'status']);
     if (extra.length) throw bridgeError('invalid-args', 'update_transaction: unknown arg(s): ' + extra.join(', '));
@@ -563,7 +563,21 @@
     if (args.rate !== undefined) { changed.rate = { from: +tx.rate || 0, to: +args.rate }; tx.rate = +args.rate; }
     if (args.date !== undefined) { changed.date = { from: tx.date || '', to: args.date }; tx.date = args.date; }
     if (args.note !== undefined) { changed.note = { from: tx.note || '', to: String(args.note).trim() }; tx.note = String(args.note).trim(); }
-    if (args.status !== undefined) { changed.status = { from: tx.status || '', to: args.status }; tx.status = args.status; }
+    if (args.status !== undefined) {
+      changed.status = { from: tx.status || '', to: args.status };
+      /* v2.7.0 — Carry Forward via bridge: the FULL leftover is
+         held under the customer (same as the dialog); flipping
+         AWAY from Carry Forward voids the held credit first. */
+      if (args.status === 'Carry Forward' && tx.status !== 'Carry Forward') {
+        const r = Core.applyCarryForward(db, tx, Core.carryForwardLeftover(tx, db.settings));
+        if (!r.ok) throw bridgeError('invalid-args', 'update_transaction: no leftover to carry forward (remaining $' + Core.calcTx(tx, db.settings).remaining.toFixed(2) + ')');
+      } else if (tx.status === 'Carry Forward' && args.status !== 'Carry Forward') {
+        Core.voidCarryForward(db, tx);
+        tx.status = args.status;
+      } else {
+        tx.status = args.status;
+      }
+    }
     tx.updatedAt = deps.nowISO || new Date().toISOString();
     const k = Core.calcTx(tx, db.settings);
     const c = (db.customers || []).find(x => x.id === tx.customerId);
@@ -571,9 +585,10 @@
       result: {
         transactionId: tx.id, customer: c ? { code: c.code, name: c.name } : null, changed,
         paid: k.paid, rate: k.rate, dollars: r2(k.dollars), used: r2(k.used),
-        remainingUsd: r2(k.remaining), status: k.status
+        remainingUsd: r2(k.remaining), status: k.status,
+        carriedForwardUsd: r2(k.carriedOut || 0), heldCreditUsd: c ? r2(Core.heldCredit(c)) : 0
       },
-      changed: true, outbox: [{ type: 'tx', id: tx.id }]
+      changed: true, outbox: [{ type: 'tx', id: tx.id }].concat(tx.status === 'Carry Forward' || changed.status && changed.status.from === 'Carry Forward' ? [{ type: 'customers', id: tx.customerId }] : [])
     };
   }
 
@@ -587,8 +602,13 @@
       transactionId: tx.id, customer: c ? { code: c.code, name: c.name } : null,
       date: tx.date || '', paid: k.paid, dollars: r2(k.dollars), used: r2(k.used)
     };
+    /* v2.7.0 — deleting a Carry Forward campaign voids its held
+       credit first, so the dollars do not stay held forever. The
+       customer record changed, so it joins the outbox. */
+    const wasCf = tx.status === 'Carry Forward';
+    if (wasCf) Core.voidCarryForward(db, tx);
     db.tx = (db.tx || []).filter(x => x.id !== tx.id);
-    return { result: { deleted }, changed: true, outbox: [], tombstones: [{ type: 'tx', id: tx.id }] };
+    return { result: { deleted }, changed: true, outbox: wasCf ? [{ type: 'customers', id: tx.customerId }] : [], tombstones: [{ type: 'tx', id: tx.id }] };
   }
 
   function execDeleteCustomer(db, args, deps) {

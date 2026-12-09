@@ -1,6 +1,6 @@
 'use strict';
-/* CM Software v2.6.1 — অ্যালার্ম সিস্টেম (integration checks)।
-   - ভার্সন স্ট্যাম্প: 2.6.1 / versionCode 34 সব জায়গায়।
+/* CM Software v2.7.0 — অ্যালার্ম সিস্টেম (integration checks)।
+   - ভার্সন স্ট্যাম্প: 2.7.0 / versionCode 34 সব জায়গায়।
    - AndroidManifest: POST_NOTIFICATIONS + SCHEDULE_EXACT_ALARM +
      RECEIVE_BOOT_COMPLETED + WAKE_LOCK।
    - LocalNotifications প্লাগইন রেজিস্টার্ড (capacitor.plugins.json)
@@ -44,18 +44,18 @@ const pending = [];
 function chk(name, fn) { pending.push(check(name, fn)); }
 
 /* ---------- ভার্সন স্ট্যাম্প ---------- */
-chk('version: package.json 2.6.1', () => { assert.strictEqual(pkg.version, '2.6.1'); });
-chk('version: build.gradle versionCode 34 / versionName 2.6.1', () => {
+chk('version: package.json 2.7.0', () => { assert.strictEqual(pkg.version, '2.7.0'); });
+chk('version: build.gradle versionCode 34 / versionName 2.7.0', () => {
   assert.ok(/versionCode 34/.test(gradleSrc), 'versionCode 34');
-  assert.ok(/versionName "2\.6\.1"/.test(gradleSrc), 'versionName 2.6.1');
+  assert.ok(/versionName "2\.7\.0"/.test(gradleSrc), 'versionName 2.7.0');
 });
-chk('version: app.js fallbacks + index.html verTxt 2.6.1', () => {
-  assert.ok(appSrc.includes("'2.6.1'"), 'app.js 2.6.1 fallback');
-  assert.ok(htmlSrc.includes('Version 2.6.1'), 'index.html Version 2.6.1');
-  assert.ok(mainJavaSrc.includes('?v=2.6.1'), 'MainActivity ?v=2.6.1');
+chk('version: app.js fallbacks + index.html verTxt 2.7.0', () => {
+  assert.ok(appSrc.includes("'2.7.0'"), 'app.js 2.7.0 fallback');
+  assert.ok(htmlSrc.includes('Version 2.7.0'), 'index.html Version 2.7.0');
+  assert.ok(mainJavaSrc.includes('?v=2.7.0'), 'MainActivity ?v=2.7.0');
 });
-chk('version: drive-updater APP_VERSION 2.6.1 / code 34', () => {
-  assert.ok(driveUpdaterSrc.includes("APP_VERSION = '2.6.1'"), 'APP_VERSION 2.6.1');
+chk('version: drive-updater APP_VERSION 2.7.0 / code 34', () => {
+  assert.ok(driveUpdaterSrc.includes("APP_VERSION = '2.7.0'"), 'APP_VERSION 2.7.0');
   assert.ok(/APP_VERSION_CODE = 34/.test(driveUpdaterSrc), 'APP_VERSION_CODE 34');
 });
 
@@ -159,11 +159,11 @@ chk('i18n: every alarm.* key in EN and BN', () => {
   }
   assert.strictEqual(Alarm.PRESET_NOTES.length, 8, '8 preset notes');
 });
-chk('alarm icon on campaign card (PC table + phone cards), hidden for Completed', () => {
+chk('alarm icon on campaign card (PC table + phone cards), hidden for Completed and Carry Forward', () => {
   assert.ok(appSrc.includes("alarm: '<path d=\"M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9\""), 'alarm bell icon (Feather) in ICONS');
   assert.ok(appSrc.includes('function alarmBtnHtml(tx)'), 'alarmBtnHtml helper');
   assert.ok((appSrc.match(/alarmBtnHtml\(tx\)/g) || []).length >= 3, 'button in PC table + phone cards');
-  assert.ok(appSrc.includes("if (!tx || tx.status === 'Completed') return '';"), 'alarmBtnHtml hides the button for Completed');
+  assert.ok(appSrc.includes("if (!tx || tx.status === 'Completed' || tx.status === 'Carry Forward') return '';"), 'alarmBtnHtml hides the button for Completed and Carry Forward');
 });
 chk('no Portable mention anywhere in src', () => {
   for (const [name, src] of [['app.js', appSrc], ['alarm.js', alarmSrc], ['index.html', htmlSrc], ['styles.css', cssSrc]]) {

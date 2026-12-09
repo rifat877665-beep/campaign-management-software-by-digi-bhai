@@ -211,9 +211,9 @@ check('Dashboard Additional Profit section: total + applied + outstanding, eye-m
 });
 
 /* ---------- 3. One Completed status: no Settled pseudo-option, no edit lock ---------- */
-check('status dropdown is exactly Running / Completed / Pending / Due; Completed txs are NOT locked; no settled branch in the save', () => {
+check('status dropdown is exactly Running / Completed / Pending / Due / Carry Forward; Completed txs are NOT locked; no settled branch in the save', () => {
   const form = fnBody(appSrc, 'function txForm(tx)');
-  assert.ok(form.includes("['Running', 'Completed', 'Pending', 'Due']"), 'dropdown options are Running, Completed, Pending, Due only');
+  assert.ok(form.includes("['Running', 'Completed', 'Pending', 'Due', 'Carry Forward']"), 'dropdown options are Running, Completed, Pending, Due, Carry Forward only');
   assert.ok(!form.includes("'Settled'"), 'no Settled pseudo-option in the edit form');
   assert.ok(!form.includes('isSettled'), 'no settled lock in the edit form');
   assert.ok(!form.includes("t('settle.settledNote')"), 'no settled note in the edit form');
@@ -225,7 +225,7 @@ check('status dropdown is exactly Running / Completed / Pending / Due; Completed
   assert.ok(!appSrc.includes('unsettleTx: async'), 'no unsettleTx action');
   // Transactions status filter has no Settled.
   const txView = fnBody(appSrc, 'function viewTx(v, top)');
-  assert.ok(txView.includes("['Active', 'Completed', 'Pending', 'Due']"), 'Transactions status filter is Active, Completed, Pending, Due');
+  assert.ok(txView.includes("['Active', 'Completed', 'Pending', 'Due', 'Carry Forward']"), 'Transactions status filter is Active, Completed, Pending, Due, Carry Forward');
   assert.ok(!txView.includes("'Settled'"), 'no Settled in the Transactions filter');
   // No Reopen button anywhere the Settle button used to appear.
   for (const fn of ['function txTable()', 'function txCards()', 'function profile(id)']) {

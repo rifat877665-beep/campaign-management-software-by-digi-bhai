@@ -67,7 +67,7 @@
       if (t && t.settled) {
         t.status = 'Completed';
         delete t.settled; delete t.settledProfit; delete t.settledAt;
-        /* v2.6.1 (D7) — পুরনো settled অর্ডার Completed হওয়ার সঙ্গে
+        /* v2.7.0 (D7) — পুরনো settled অর্ডার Completed হওয়ার সঙ্গে
            তার enabled অ্যালার্মও বন্ধ (reconcileAlarms আগেই এটা
            ঢাকত, এখন মাইগ্রেশনেই হয়)। ফ্ল্যাগ বদল মাত্র — হিসাবের
            লাইন একটিও ছোঁয়া হয়নি। */
@@ -83,6 +83,27 @@
         if (typeof a !== 'object' || !(+a.fireAt > 0)) delete t.alarm;
         else { a.enabled = a.enabled === true; a.note = typeof a.note === 'string' ? a.note.slice(0, 200) : ''; a.mode = a.mode === 'relative' ? 'relative' : 'date'; }
       }
+    }
+    /* v2.7.0 (carry forward) — পুরনো কাস্টমার/লেনদেনে carry-forward
+       ফিল্ড নেই = held $0, carried $0 — কোনো এরর নয় (backward
+       compatible)। ভুল এন্ট্রি (পরিমাণ ≤ 0, source ছাড়া) বাদ যায়;
+       carriedOut/carriedIn সংখ্যায় বসে। হিসাবের সূত্র ছোঁয়া হয়নি। */
+    for (const c of db.customers) {
+      if (!c || typeof c !== 'object') continue;
+      if (c.carriedForward === undefined || c.carriedForward === null) c.carriedForward = [];
+      else if (!Array.isArray(c.carriedForward)) c.carriedForward = [];
+      else c.carriedForward = c.carriedForward.filter(e => e && typeof e === 'object' && (+e.amount || 0) > 0 && typeof e.sourceTxId === 'string').map(e => ({
+        amount: Math.round((+e.amount || 0) * 100) / 100,
+        sourceTxId: e.sourceTxId, sourceName: typeof e.sourceName === 'string' ? e.sourceName : '',
+        sourcePage: typeof e.sourcePage === 'string' ? e.sourcePage : '',
+        date: typeof e.date === 'string' ? e.date.slice(0, 10) : ''
+      }));
+    }
+    for (const t of db.tx) {
+      if (!t || typeof t !== 'object') continue;
+      if (t.carriedOut !== undefined && !(+t.carriedOut >= 0)) delete t.carriedOut;
+      if (t.carriedIn !== undefined && !(+t.carriedIn >= 0)) delete t.carriedIn;
+      if (t.carriedFrom !== undefined && !Array.isArray(t.carriedFrom)) delete t.carriedFrom;
     }
     if ('profit' in db) delete db.profit;
     db.version = 1;
@@ -141,20 +162,34 @@
     const marginCost = paid * pct;
     const net = paid - marginCost;
     const rate = (+tx.rate || 0) || (settings ? (+settings.baseRate || 0) : 0);
-    const dollars = rate > 0 ? net / rate : 0;
+    /* v2.7.0 (carry forward) — carriedIn = আগের ক্যাম্পেইন থেকে আনা
+       ডলার (কোনো মার্জিন/রেট নয় — প্রথম পাওয়ার সময়ই কাটা হয়েছে);
+       dollars-এ যোগ হয়, paid/rate-এর হিসাব (marginCost/net)
+       ছোঁয়া হয় না। */
+    const carriedIn = +tx.carriedIn || 0;
+    const dollars = (rate > 0 ? net / rate : 0) + carriedIn;
     const used = +tx.used || 0;
     const complete = tx.status === 'Completed';
+    /* v2.7.0 (carry forward) — ৫ম স্ট্যাটাস 'Carry Forward': ক্যাম্পেইন
+       DONE (Completed-এর মতো) — বাকি টাকা কাস্টমারের নামে HOLD হয়,
+       Additional Profit হয় না। carriedOut = এই ক্যাম্পেইন থেকে
+       বাইরে যাওয়া ডলার; বাকি অংশ (leftover − carriedOut) — আংশিক
+       carry হলে — Completed-এর মতোই Additional Profit। Used =
+       আসল Meta খরচ (usedShown = used), Remaining $0। */
+    const isCarryFwd = tx.status === 'Carry Forward';
+    const carriedOut = isCarryFwd ? (+tx.carriedOut || 0) : 0;
     const leftover = dollars - used;
     const isDue = leftover < -EPS;
-    const additionalProfit = (complete && !isDue) ? Math.max(0, leftover) : 0;
-    const remaining = (complete && !isDue) ? 0 : leftover;
+    const additionalProfit = (complete && !isDue) ? Math.max(0, leftover)
+      : (isCarryFwd && !isDue) ? Math.max(0, leftover - carriedOut) : 0;
+    const remaining = (complete && !isDue) ? 0 : isCarryFwd ? 0 : leftover;
     const usedShown = (complete && !isDue) ? dollars : used;
     let status;
     if (isDue) status = 'Due';
     else if (!tx.status || tx.status === 'Running') status = 'Active';
     else status = tx.status;
     const perDollarCommission = dollars > 0 ? marginCost / dollars : 0;
-    return { paid, marginPct, marginCost, net, rate, dollars, used, usedShown, remaining, status, perDollarCommission, complete, additionalProfit };
+    return { paid, marginPct, marginCost, net, rate, dollars, used, usedShown, remaining, status, perDollarCommission, complete, additionalProfit, carriedIn, carriedOut, isCarryFwd };
   }
 
   /* v2.3.0 Phase 1 (Q2): ডলার কেনার লগের ভারিত গড় রেট —
@@ -199,7 +234,10 @@
        কাস্টমার 'Completed'। শুধু বাকি $0 হলেই নয় — অর্ডারগুলো
        আসলেই Completed হতে হবে (Running অর্ডার পুরো খরচ হয়ে
        গেলেও Completed নয়)। */
-    else if (txs.every(t => t.status === 'Completed')) status = 'Completed';
+    /* v2.7.0 — 'Carry Forward' অর্ডারও DONE: সব অর্ডার Completed
+       বা Carry Forward হলে কাস্টমারও done-গ্রুপে — সব Carry
+       Forward হলে স্ট্যাটাস 'Carry Forward', মিশ্র হলে 'Completed'। */
+    else if (txs.every(t => t.status === 'Completed' || t.status === 'Carry Forward')) status = txs.every(t => t.status === 'Carry Forward') ? 'Carry Forward' : 'Completed';
     else if (running) status = 'Active';
     else if (pending) status = 'Pending';
     else status = 'Active';
@@ -221,7 +259,9 @@
   function customerActiveSummary(db, c) {
     const full = customerSummary(db, c);
     let paid = 0, received = 0, used = 0, usedShown = 0, margin = 0, remaining = 0;
-    for (const t of db.tx.filter(t => t.customerId === c.id && t.status !== 'Completed')) {
+    /* v2.7.0 — Carry Forward অর্ডারও Completed-এর মতোই list-এ 0:
+       held/বাইরে যাওয়া ডলার চলমান হিসাব নয়। */
+    for (const t of db.tx.filter(t => t.customerId === c.id && t.status !== 'Completed' && t.status !== 'Carry Forward')) {
       const k = calcTx(t, db.settings);
       paid += k.paid; received += k.dollars; used += k.used; usedShown += k.usedShown; margin += k.marginCost;
       remaining += k.remaining;
@@ -240,7 +280,7 @@
     if (s === 'Due') return 0;
     if (s === 'Pending') return 1;
     if (s === 'Active' || s === 'Running') return 2;
-    return 3; /* Completed */
+    return 3; /* Completed + Carry Forward (done — সবার নিচে) */
   }
   function sortTxByStatus(rows) {
     return [...(rows || [])].sort((a, b) => {
@@ -260,7 +300,7 @@
     if (status === 'Due') return 0;
     if (status === 'Pending') return 1;
     if (status === 'Active' || status === 'New') return 2;
-    return 3; /* Completed */
+    return 3; /* Completed + Carry Forward (done — সবার নিচে) */
   }
   function sortCustRows(rows) {
     return [...(rows || [])].sort((a, b) => {
@@ -270,6 +310,105 @@
       if (code) return code;
       return String(a.c.name || '').localeCompare(String(b.c.name || ''));
     });
+  }
+  /* ---------- v2.7.0 — Carry Forward (pure লজিক, কোনো DOM নয়) ----------
+     Held credit কাস্টমার রেকর্ডেই থাকে: c.carriedForward = [{amount,
+     sourceTxId, sourceName, sourcePage, date}] — Firestore-এ পুরো
+     কাস্টমার রেকর্ড সিঙ্ক হয় আর .itcb-তেও পুরো db যায়, তাই held
+     credit দুই জায়গাতেই এমনিই যায় (আলাদা সিঙ্ক কোড লাগে না)।
+     - applyCarryForward: Running/Pending/Due ক্যাম্পেইনের leftover
+       (পুরো বা আংশিক) HOLD করে — স্ট্যাটাস 'Carry Forward',
+       tx.carriedOut = বাইরে যাওয়া ডলার; বাকি অংশ (leftover −
+       carriedOut) calcTx-এই Additional Profit হয় (আংশিক carry)।
+     - consumeHeldCredit: নতুন ক্যাম্পেইনে held ডলার আনা (FIFO) —
+       sources-এ প্রতিটি উৎসের পরিমাণ + পুরনো ক্যাম্পেইন থাকে, যাতে
+       নতুন ক্যাম্পেইনে "Includes $X carried forward from ..." লেখা যায়।
+     - voidCarryForward: স্ট্যাটাস 'Carry Forward' থেকে ফেরানো/মোছা
+       হলে এখনো-held এন্ট্রি ফেরত — Completed-এর flip-back-এর মতোই
+       হিসাব আগের অবস্থায় ফেরে (ইতিমধ্যে খরচ হওয়া held ডলার
+       ফেরে না — সেটা নতুন ক্যাম্পেইনেরই টাকা)।
+     carried ডলার কখনো Additional Profit নয়, কোনো মার্জিন/রেট
+     আবার কাটা হয় না, ফান্ড ছোঁয়া হয় না (fundSummary শুধু
+     tx.used গোনে) — profitSummary/profitCreditSummary শুধু
+     calcTx.additionalProfit থেকেই আসে, তাই carried অংশ এমনিই
+     বাইরে থাকে। */
+  function heldEntries(customer) {
+    if (!customer || !Array.isArray(customer.carriedForward)) return [];
+    return customer.carriedForward.filter(e => e && (+e.amount || 0) > 0);
+  }
+  function heldCredit(customer) {
+    let total = 0;
+    for (const e of heldEntries(customer)) total += +e.amount || 0;
+    return Math.round(total * 100) / 100;
+  }
+  function carryForwardLeftover(tx, settings) {
+    const k = calcTx(tx, settings);
+    return Math.max(0, Math.round(k.remaining * 100) / 100);
+  }
+  function applyCarryForward(db, tx, amount) {
+    if (!db || !tx) return { ok: false, error: 'no-tx' };
+    if (tx.status !== 'Running' && tx.status !== 'Pending' && tx.status !== 'Due') return { ok: false, error: 'bad-status' };
+    const c = (db.customers || []).find(x => x.id === tx.customerId);
+    if (!c) return { ok: false, error: 'no-customer' };
+    const k = calcTx(tx, db.settings);
+    const leftover = Math.round(Math.max(0, k.dollars - k.used) * 100) / 100;
+    if (!(leftover > 0)) return { ok: false, error: 'no-leftover' };
+    let carried = Math.round((+amount || 0) * 100) / 100;
+    if (!(carried > 0) || carried > leftover + 0.005) return { ok: false, error: 'invalid-amount' };
+    if (carried > leftover) carried = leftover;
+    tx.status = 'Carry Forward';
+    tx.carriedOut = carried;
+    if (!Array.isArray(c.carriedForward)) c.carriedForward = [];
+    const entry = {
+      amount: carried, sourceTxId: tx.id,
+      sourceName: c.name || '', sourcePage: tx.page || c.page || '',
+      date: todayISO()
+    };
+    c.carriedForward.push(entry);
+    return { ok: true, carried, remainderProfit: Math.round(Math.max(0, leftover - carried) * 100) / 100, entry };
+  }
+  function voidCarryForward(db, tx) {
+    /* v2.7.0 — the still-held dollars sourced from this campaign
+       are returned to it (their entries are removed from the
+       customer). Works whether the caller already flipped the
+       status away or not — the txForm/bridge/delete paths call it
+       in both orders. A tx that never carried anything voids $0. */
+    if (!db || !tx) return 0;
+    const c = (db.customers || []).find(x => x.id === tx.customerId);
+    let removed = 0;
+    if (c && Array.isArray(c.carriedForward)) {
+      const keep = [];
+      for (const e of c.carriedForward) {
+        if (e && e.sourceTxId === tx.id) removed += +e.amount || 0;
+        else keep.push(e);
+      }
+      c.carriedForward = keep;
+    }
+    delete tx.carriedOut;
+    return Math.round(removed * 100) / 100;
+  }
+  function consumeHeldCredit(db, customer, amount) {
+    if (!db || !customer) return { ok: false, error: 'no-customer' };
+    const held = heldCredit(customer);
+    let apply = Math.round((+amount || 0) * 100) / 100;
+    if (!(apply > 0) || apply > held + 0.005) return { ok: false, error: 'invalid-amount' };
+    if (apply > held) apply = held;
+    if (!Array.isArray(customer.carriedForward)) customer.carriedForward = [];
+    const sources = [];
+    let left = apply;
+    const keep = [];
+    for (const e of customer.carriedForward) {
+      if (left <= 0) { keep.push(e); continue; }
+      const take = Math.min(+e.amount || 0, left);
+      if (take > 0) {
+        sources.push({ amount: Math.round(take * 100) / 100, sourceTxId: e.sourceTxId, sourceName: e.sourceName || '', sourcePage: e.sourcePage || '', date: e.date || '' });
+        left = Math.round((left - take) * 100) / 100;
+        const rest = Math.round(((+e.amount || 0) - take) * 100) / 100;
+        if (rest > 0) keep.push({ ...e, amount: rest });
+      } else keep.push(e);
+    }
+    customer.carriedForward = keep;
+    return { ok: true, applied: apply, sources, remainingHeld: heldCredit(customer) };
   }
   /* v2.5.5 — Additional Profit, LIVE derived (কোনো স্ন্যাপশট লেজার
      নয়): প্রতিটি Completed (Due নয়) অর্ডারের বাকি টাকা (প্রাপ্ত −
@@ -403,6 +542,7 @@
   return {
     EPS, DEFAULT_TEMPLATES, DEFAULT_INVOICE_TEXT, defaultDb, ensure, uid, todayISO, nextCustId, customerRate, waNumber,
     calcTx, fundSummary, purchaseAvgRate, customerSummary, customerActiveSummary, txStatusRank, sortTxByStatus, custStatusRank, sortCustRows, profitOf, profitSummary, profitCreditSummary,
-    profitLoadSuggestion, profitAppliedAmount, dbFingerprint, messageFor, waLink, campaignDateTime
+    profitLoadSuggestion, profitAppliedAmount, dbFingerprint, messageFor, waLink, campaignDateTime,
+    heldEntries, heldCredit, carryForwardLeftover, applyCarryForward, voidCarryForward, consumeHeldCredit
   };
 });

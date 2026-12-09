@@ -14,7 +14,7 @@
    the Reports monthly list; the .pr-name CSS conflict (nowrap/ellipsis
    vs -webkit-box line-clamp:2) is resolved to one single-line ellipsis
    rule. PC tables unchanged; settlement model, updater, login and fund
-   accounting untouched. Version 2.6.1 / versionCode 34. */
+   accounting untouched. Version 2.7.0 / versionCode 34. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -41,7 +41,7 @@ function check(name, fn) {
    + Spend is gated on active orders (item 17) — the stacked
    name+date / money+badge / buttons structure is unchanged. */
 check('dashboard recent list: stacked .pr-row (name+date / money+badge / two buttons)', () => {
-  const dash = '<div class="pr-row"><div class="pr-top"><div class="pr-name">${esc(custName(tx.customerId))}</div><div class="pr-date">${fdate(tx.date)}</div></div><div class="pr-mid"><div class="pr-money"><b class="amt">${usd(k.remaining)}</b><small class="muted">${esc(t(\'tx.left\'))}</small></div>${settleBadge(tx, k)}</div><div class="pr-actions"><button class="btn sm" data-act="profile" data-id="${tx.customerId}">${ic(\'user\')} ${esc(t(\'common.viewProfile\'))}</button>${tx.status !== \'Completed\' ? `<button class="btn sm" data-act="addUse" data-id="${tx.id}">${esc(t(\'tx.addSpend\'))}</button>` : \'\'}</div></div>';
+  const dash = '<div class="pr-row"><div class="pr-top"><div class="pr-name">${esc(custName(tx.customerId))}</div><div class="pr-date">${fdate(tx.date)}</div></div><div class="pr-mid"><div class="pr-money"><b class="amt">${usd(k.remaining)}</b><small class="muted">${esc(t(\'tx.left\'))}</small></div>${settleBadge(tx, k)}</div><div class="pr-actions"><button class="btn sm" data-act="profile" data-id="${tx.customerId}">${ic(\'user\')} ${esc(t(\'common.viewProfile\'))}</button>${tx.status !== \'Completed\' && tx.status !== \'Carry Forward\' ? `<button class="btn sm" data-act="addUse" data-id="${tx.id}">${esc(t(\'tx.addSpend\'))}</button>` : \'\'}</div></div>';
   assert.ok(appSrc.includes(dash), 'dashboard phone-list uses the stacked .pr-row');
   assert.ok(!appSrc.includes('<div class="pr-row"><div class="pr-main">'), 'no old flat .pr-row with .pr-main left anywhere');
   // The badge sits in the money row (row 2), not inside the name block —
@@ -86,16 +86,16 @@ check('PC dashboard recent table unchanged (tablewrap, same columns + profile bu
   assert.ok(appSrc.includes('<td class="act"><button class="btn sm" data-act="profile" data-id="${tx.customerId}">'), 'PC table keeps the View Profile button');
 });
 
-/* ---------- 5. Version 2.6.1 / versionCode 34 everywhere ---------- */
-check('version 2.6.1 / versionCode 34 stamped everywhere; no Portable', () => {
-  assert.strictEqual(pkg.version, '2.6.1', 'package.json version');
-  assert.strictEqual(DU.APP_VERSION, '2.6.1', 'drive-updater APP_VERSION');
+/* ---------- 5. Version 2.7.0 / versionCode 34 everywhere ---------- */
+check('version 2.7.0 / versionCode 34 stamped everywhere; no Portable', () => {
+  assert.strictEqual(pkg.version, '2.7.0', 'package.json version');
+  assert.strictEqual(DU.APP_VERSION, '2.7.0', 'drive-updater APP_VERSION');
   assert.strictEqual(DU.APP_VERSION_CODE, 34, 'drive-updater APP_VERSION_CODE');
   assert.ok(/versionCode 34\b/.test(gradle), 'build.gradle versionCode 34');
-  assert.ok(/versionName "2\.6\.1"/.test(gradle), 'build.gradle versionName 2.6.1');
-  assert.ok(htmlSrc.includes('Version 2.6.1'), 'index.html verTxt 2.5.6');
-  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.6.1'"), 'app.js fallback version 2.5.6');
-  assert.ok(mainJava.includes('?v=2.6.1'), 'MainActivity error.html ?v=2.6.1');
+  assert.ok(/versionName "2\.7\.0"/.test(gradle), 'build.gradle versionName 2.7.0');
+  assert.ok(htmlSrc.includes('Version 2.7.0'), 'index.html verTxt 2.5.6');
+  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.0'"), 'app.js fallback version 2.5.6');
+  assert.ok(mainJava.includes('?v=2.7.0'), 'MainActivity error.html ?v=2.7.0');
   assert.ok(!/portable/i.test(JSON.stringify(pkg.scripts || {})), 'no Portable in package scripts');
 });
 

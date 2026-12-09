@@ -1,5 +1,5 @@
 'use strict';
-/* CM Software v2.6.1 — অ্যালার্ম সিস্টেম (pure লজিক, src/alarm.js)।
+/* CM Software v2.7.0 — অ্যালার্ম সিস্টেম (pure লজিক, src/alarm.js)।
    - দুই সেট পদ্ধতি (তারিখ+সময় / এত দিন-ঘণ্টা-মিনিট পরে) সঠিক
      absolute timestamp দেয়; অতীত/খালি/ভুল ইনপুটে এরর।
    - প্রি-লোডেড ৮ নোট (ক্রমসহ) + কাস্টম নোটের নিয়ম।
@@ -90,7 +90,7 @@ ok('normalizeAlarm: old tx without alarm -> null; bad alarm -> null', () => {
   const a = Alarm.normalizeAlarm({ enabled: true, fireAt: 123, note: 'x', mode: 'relative', setAt: 1 });
   eq(a.enabled, true); eq(a.fireAt, 123); eq(a.note, 'x'); eq(a.mode, 'relative');
 });
-ok('isMissed: enabled + past fireAt (v2.6.1: isDue export removed — app never used it)', () => {
+ok('isMissed: enabled + past fireAt (v2.7.0: isDue export removed — app never used it)', () => {
   const al = { enabled: true, fireAt: NOW - 1000, note: '', mode: 'date' };
   eq(Alarm.isDue, undefined);
   eq(Alarm.isMissed(al, NOW), false); /* 1s ago — not missed yet */
@@ -117,8 +117,8 @@ ok('core.ensure: old tx without alarm stays alarm-free; bad alarm is dropped', (
   eq(db.tx[2].alarm.enabled, true);
 });
 
-/* ---------- v2.6.1 (D5–D8 + custom-note flows) ---------- */
-ok('v2.6.1 D6: relative hours/minutes clamp at 23/59 (90h/90m -> 23h59m)', () => {
+/* ---------- v2.7.0 (D5–D8 + custom-note flows) ---------- */
+ok('v2.7.0 D6: relative hours/minutes clamp at 23/59 (90h/90m -> 23h59m)', () => {
   const r = Alarm.computeFireTime('relative', { days: 0, hours: 90, minutes: 90 }, NOW);
   eq(r.error, undefined);
   eq(r.fireAt, NOW + (23 * 60 + 59) * 60000);
@@ -128,14 +128,14 @@ ok('v2.6.1 D6: relative hours/minutes clamp at 23/59 (90h/90m -> 23h59m)', () =>
   eq(Alarm.computeFireTime('relative', { days: 0, hours: 0, minutes: 0 }, NOW).error, 'empty');
   eq(Alarm.computeFireTime('relative', { days: 366, hours: 0, minutes: 0 }, NOW).error, 'invalid');
 });
-ok('v2.6.1 custom note: payload carries the custom note (not a chip)', () => {
+ok('v2.7.0 custom note: payload carries the custom note (not a chip)', () => {
   const note = 'আমার নিজের নোট — কাল সকালে ফোন দিতে হবে';
   const tx = { id: 'tx-1', alarm: { enabled: true, fireAt: new Date(2026, 11, 10, 15, 0, 0).getTime(), note: note, mode: 'date' } };
   const p = Alarm.payload(tx, 'Abul Bashar');
   eq(p.body, note + '\n10 Dec 2026, 15:00');
   eq(p.extra.note, note);
 });
-ok('v2.6.1 custom note: normalizeAlarm + Core.ensure slice the note to 200 chars', () => {
+ok('v2.7.0 custom note: normalizeAlarm + Core.ensure slice the note to 200 chars', () => {
   const long = 'ক'.repeat(250);
   eq(Alarm.normalizeAlarm({ enabled: true, fireAt: 123, note: long, mode: 'date' }).note.length, 200);
   const db = Core.ensure({ version: 1, settings: {}, customers: [], tx: [
@@ -145,7 +145,7 @@ ok('v2.6.1 custom note: normalizeAlarm + Core.ensure slice the note to 200 chars
   /* 200-এর মধ্যে নোট অপরিবর্তিত থাকে */
   eq(Alarm.normalizeAlarm({ enabled: true, fireAt: 123, note: 'ছোট নোট', mode: 'date' }).note, 'ছোট নোট');
 });
-ok('v2.6.1 D7: settled -> Completed migration disables the alarm (flag only)', () => {
+ok('v2.7.0 D7: settled -> Completed migration disables the alarm (flag only)', () => {
   const db = Core.ensure({ version: 1, settings: {}, customers: [], tx: [
     { id: 's1', status: 'Running', settled: true, settledProfit: 5, settledAt: 1, alarm: { enabled: true, fireAt: 999, note: 'x', mode: 'date' } },
     { id: 's2', status: 'Running', settled: true, alarm: { enabled: false, fireAt: 999, note: '', mode: 'date' } }

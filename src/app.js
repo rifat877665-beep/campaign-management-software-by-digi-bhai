@@ -89,7 +89,7 @@ const N = (n, d = 2) => Number(n || 0).toLocaleString('en-IN', { minimumFraction
 const bdt = n => '৳' + N(n, 2);
 const usd = n => (n < 0 ? '-$' : '$') + Math.abs(Number(n || 0)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fdate = d => (d ? d.split('-').reverse().join('/') : '');
-const badge = s => `<span class="badge b-${esc(s)}">${esc(t('status.' + s))}</span>`;
+const badge = s => `<span class="badge b-${esc(String(s).replace(/\s+/g, ''))}">${esc(t('status.' + s))}</span>`;
 const negCls = n => (n < -C.EPS ? 'neg' : '');
 const custById = id => db.customers.find(c => c.id === id);
 const custName = id => (custById(id) || { name: t('cust.deletedName') }).name;
@@ -127,6 +127,11 @@ const ICONS = {
 };
 const ic = n => `<svg class="ic-svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 const isElectron = () => !!(window.api && window.api.load);
+/* v2.7.0 — এটা আগে এখানে ছিল না (শুধু sync-firebase.js-এর
+   ভেতরে ছিল): downloadPdfDoc ফোনে ReferenceError খেয়ে
+   savePdfOnPhone-এ পৌঁছানোর আগেই মরত — ট্যাপে কিছুই হতো না,
+   কোনো টোস্টও না। এটাই ছিল আসল বাগ। */
+const isCapacitorEnv = () => typeof window !== 'undefined' && !!window.Capacitor;
 const Proofs = window.Proofs;
 const Audit = window.Audit;
 const Alarm = window.Alarm; /* v2.6.0 — অ্যালার্ম সিস্টেম (src/alarm.js) */
@@ -1039,8 +1044,12 @@ async function ensureDriveToken(opts) {
       markGoogleLogin(true);
       markDriveTokenFlag();
       // F6: F1 দিয়ে টোকেন পাওয়ার পরপরই একবার bridge চক্র — ২ ঘণ্টা
-      // অপেক্ষা নয় (বুটের টাইমার আগেই বসে থাকলে এটা no-op)।
-      scheduleFirstBridgeCycle(5000);
+      // অপেক্ষা নয়। v2.7.0 — পুরনো expired অবস্থা তৎক্ষণাৎ মোছা
+      // হয় (clearStaleDriveError) আর চক্রটি জোর করে (force) ৫
+      // সেকেন্ডে চালানো হয় — বুটের টাইমার আগেই বসে থাকলে বা চক্র
+      // একবার চলে গেলেও এটা আর no-op নয়।
+      clearStaleDriveError();
+      scheduleFirstBridgeCycle(5000, true);
       return true;
     }
     return false;
@@ -1073,6 +1082,25 @@ async function trySilentDriveReauth() {
     }
   } catch (e) { /* নীরব ব্যর্থতা — interactive পথে যাওয়া হবে */ }
   return null;
+}
+/* v2.7.0 — টোকেন শুধু নেই (মেয়াদ শেষের 401 নয় — যেমন অ্যাপ
+   রিস্টার্টে মেমরির টোকেন হারিয়েছে): স্বয়ংক্রিয় চক্রেও নীরব
+   refresh চেষ্টা করা হয় — ফোনে নেটিভ refresh, PC-তে prompt:'none'
+   re-auth। কোনো পপ-আপ/consent UI খোলে না (নীরব পথ দুটোই আগে
+   থেকে আছে — tryRecoverDriveAuth শুধু 401-এর পরে ডাকত)।
+   সফল হলে টোকেন প্রোডাকশন পথেই মেমরিতে বসে (refreshDriveToken /
+   trySilentGoogleReauth ভেতরে capture করে); টেস্ট-হুকের টোকেন
+   smoke-এ setDriveTokenForTest দিয়ে বসানো হয়। */
+async function trySilentDriveRefresh() {
+  try {
+    if (FirebaseSync && typeof FirebaseSync.refreshDriveToken === 'function') {
+      const tok = await FirebaseSync.refreshDriveToken();
+      if (tok) { markGoogleLogin(true); markDriveTokenFlag(); return true; }
+    }
+  } catch (e) { /* নিচে নীরব re-auth */ }
+  const stok = await trySilentDriveReauth();
+  if (stok) { markGoogleLogin(true); markDriveTokenFlag(); return true; }
+  return false;
 }
 /* v2.4.2 (F2 partial + F3) — Drive auth ব্যর্থতার পর একবার
    পুনরুদ্ধারের চেষ্টা, তারপর কলার আবার Drive কল চালায়:
@@ -1129,6 +1157,18 @@ async function tryRecoverDriveAuth(e, interactive) {
 }
 /* bridge এররের আসল কোড+সময় একসঙ্গে রাখা — bridgeStatusText() সেটা
    দেখায়, এমনকি টোকেন না থাকলেও (F5)। */
+/* v2.7.0 — তাজা Drive টোকেন পাওয়া গেল (যে পথেই): পুরনো
+   "মেয়াদোত্তীর্ণ" অবস্থা তৎক্ষণাৎ মোছা হয় — নইলে আবার সাইন-ইন
+   করেও একই লাল নোটিফিকেশন/ব্যানার থেকে যেত (ব্যবহারকারীর
+   রিপোর্ট, 10 Dec 2026: সাইন-ইনের পরেও একই expired নোটিফিকেশন)।
+   ব্যানার setBridgeError(null)-এর ভেতরেই লুকানো হয়
+   (renderBridgeBanner)। কলার তারপর জোর করে একবার আসল Drive চক্র
+   চালায় — নতুন টোকেন আসলেই খারাপ হলে সেই চক্রই আবার এরর
+   দেখাবে, তাই ভুল করে লুকানো হয় না। */
+function clearStaleDriveError() {
+  driveState.lastReauthError = null;
+  setBridgeError(null);
+}
 function setBridgeError(e) {
   bridgeState.lastError = e || null;
   bridgeState.lastErrorAt = e ? new Date().toISOString() : null;
@@ -1581,7 +1621,9 @@ async function refreshBridgeStateFile(opts) {
   const silent = !!(opts && opts.silent);
   if (!DriveUpdater || !BridgeCmd) return false;
   if (!driveToken()) {
-    await ensureDriveToken({ interactive: !!(opts && opts.interactive) });
+    /* v2.7.0 — টোকেন শুধু নেই: প্রথমে নীরব refresh চেষ্টা (পপ-আপ
+       নয়); তারপরও না থাকলে কলারের interactive পথ। */
+    if (!(await trySilentDriveRefresh())) await ensureDriveToken({ interactive: !!(opts && opts.interactive) });
     if (!driveToken()) { if (view === 'settings') refreshBridgeLines(); return false; }
   }
   /* v2.4.2 (F2/F3): auth ব্যর্থতায় একবার পুনরুদ্ধার করে আবার চেষ্টা। */
@@ -1612,9 +1654,13 @@ async function refreshBridgeStateFile(opts) {
    টিকের অপেক্ষায় নয়। টোকেন তখনো না থাকলে চক্রটি not-linked হয়ে
    স্ট্যাটাস লাইনে দেখায়; পরের চক্র ইন্টারভালেই চলবে। এক বুটে
    একবারই চলে; delayMs দিলে (টেস্ট/F1) সেই দেরিতে চলে। */
-function scheduleFirstBridgeCycle(delayMs) {
+function scheduleFirstBridgeCycle(delayMs, force) {
   try {
-    if (firstBridgeCycleDone || firstBridgeCycleTimer) return;
+    /* v2.7.0 — force=true হলে আগের টাইমার/চলা-চক্র আর no-op নয়:
+       তাজা টোকেন পাওয়ার পর যাচাই-চক্র জোর করে আবার বসানো হয়। */
+    if (!force && (firstBridgeCycleDone || firstBridgeCycleTimer)) return;
+    if (firstBridgeCycleTimer) { clearTimeout(firstBridgeCycleTimer); firstBridgeCycleTimer = null; }
+    if (force) firstBridgeCycleDone = false;
     const delay = (typeof delayMs === 'number') ? delayMs : (testFirstBridgeDelayMs != null ? testFirstBridgeDelayMs : BRIDGE_FIRST_CYCLE_MS);
     firstBridgeCycleTimer = setTimeout(async () => {
       firstBridgeCycleTimer = null;
@@ -1706,7 +1752,9 @@ async function processBridgeCommandFile(client, folderId, file) {
        (হাতে মোছার অ্যাকশনগুলো আগের মতোই নিজে markDeleted ডাকে।) */
     for (const tb of (out.tombstones || [])) Sync.markDeleted(db, tb.type, tb.id);
     /* v2.6.0 (alarm) — bridge-এ status Completed হলে অ্যালার্ম
-       অটো-বাতিল; মুছে ফেলা transaction-এর OS শিডিউলও বাতিল। */
+       অটো-বাতিল; মুছে ফেলা transaction-এর OS শিডিউলও বাতিল।
+       v2.7.0 — Carry Forward-ও শেষ স্ট্যাটাস: অ্যালার্ম একইভাবে
+       বাতিল (bridge-এর executor নিজেই held credit সাজায়)। */
     if (Alarm) {
       for (const ch of (out.outbox || [])) {
         if (ch.type !== 'tx') continue;
@@ -1714,6 +1762,10 @@ async function processBridgeCommandFile(client, folderId, file) {
         if (btx && btx.status === 'Completed' && Alarm.applyCompleted(btx)) {
           Alarm.cancel(btx.id).catch(() => {});
           audit('alarm.cancel', custName(btx.customerId) + ' — Completed (bridge)');
+        } else if (btx && btx.status === 'Carry Forward' && btx.alarm && btx.alarm.enabled === true) {
+          btx.alarm.enabled = false;
+          Alarm.cancel(btx.id).catch(() => {});
+          audit('alarm.cancel', custName(btx.customerId) + ' — Carry Forward (bridge)');
         }
       }
       for (const tb of (out.tombstones || [])) {
@@ -1765,7 +1817,9 @@ async function runBridgeCycle(opts) {
      (manual নয়) interactive:false, তাই পপ-আপ কখনো খোলে না — শুধু
      not-linked ফেরে। */
   if (!driveToken()) {
-    await ensureDriveToken({ interactive: !!(opts && opts.manual) });
+    /* v2.7.0 — টোকেন শুধু নেই: প্রথমে নীরব refresh চেষ্টা (পপ-আপ
+       নয়); তারপরও না থাকলে কলারের interactive পথ (manual হলে)। */
+    if (!(await trySilentDriveRefresh())) await ensureDriveToken({ interactive: !!(opts && opts.manual) });
   }
   if (!driveToken()) {
     const re = driveState.lastReauthError;
@@ -2073,7 +2127,7 @@ function viewDashboard(v, top) {
      max(0, received − loaded) শুধু ০.০০ দেখাত, বাড়তি লুকিয়ে যেত। */
   const fundDiff = f.loaded - all.dollars;
   const fundState = Math.abs(fundDiff) < 0.01 ? 'balanced' : (fundDiff > 0 ? 'extra' : 'needed');
-  const st = { Running: 0, Completed: 0, Pending: 0, Due: 0 };
+  const st = { Running: 0, Completed: 0, Pending: 0, Due: 0, 'Carry Forward': 0 };
   db.tx.forEach(tx => { const k = K(tx); if (k.status === 'Due') st.Due++; else if (tx.status in st) st[tx.status]++; else st.Running++; });
   const dues = sums.filter(x => x.s.remaining < -C.EPS).sort((a, b) => a.s.remaining - b.s.remaining);
   const recent = [...db.tx].sort((a, b) => (b.date || '').localeCompare(a.date || '')).slice(0, 6);
@@ -2101,7 +2155,7 @@ function viewDashboard(v, top) {
   const completedPct = totalTx ? Math.round(st.Completed / totalTx * 100) : 0;
   const activeCusts = sums.filter(x => ['Due', 'Pending', 'Active'].includes(x.s.status)).length;
   const statusCard = `<div class="card dash-status dash-donut" style="margin-bottom:14px"><h3>${esc(t('dash.statusTitle'))}</h3>
-    <div class="status-flex"><div class="status-donut">${donut([{ l: t('dash.statusRunning'), v: st.Running, c: '#12a150' }, { l: t('dash.statusCompleted'), v: st.Completed, c: '#6d63ff' }, { l: t('dash.statusPending'), v: st.Pending, c: '#d98a00' }, { l: t('dash.statusDue'), v: st.Due, c: '#d92d20' }])}</div>
+    <div class="status-flex"><div class="status-donut">${donut([{ l: t('dash.statusRunning'), v: st.Running, c: '#12a150' }, { l: t('dash.statusCompleted'), v: st.Completed, c: '#6d63ff' }, { l: t('dash.statusPending'), v: st.Pending, c: '#d98a00' }, { l: t('dash.statusDue'), v: st.Due, c: '#d92d20' }, { l: t('dash.statusCarryForward'), v: st['Carry Forward'], c: '#0f766e' }])}</div>
     <div class="status-side"><div class="status-overall"><div class="row" style="justify-content:space-between"><span>${esc(t('dash.statusCompleted'))} ${st.Completed} / ${totalTx}</span><b>${completedPct}%</b></div><div class="pbar-wrap"><div class="pbar b"><i style="width:${completedPct}%"></i></div></div></div>
     <div class="status-metrics"><div class="status-metric"><small>${esc(t('rep.txCol'))}</small><b>${totalTx}</b></div><div class="status-metric"><small>${esc(t('dash.activeCustomers'))}</small><b>${activeCusts}</b></div><div class="status-metric"><small>${esc(t('status.Due'))}</small><b class="neg">${usd(dueUsd)}</b></div><div class="status-metric"><small>${esc(t('dash.statusDue'))} ${esc(t('rep.txCol'))}</small><b>${st.Due}</b></div></div>
     </div></div></div>`;
@@ -2129,7 +2183,7 @@ function viewDashboard(v, top) {
       ${f.low ? `<button class="btn sm" data-go="fund" style="margin-top:10px">${esc(t('dash.fundLow'))}</button>` : ''}</div>
   </div>
   <div class="card"><h3>${esc(t('dash.recentTx'))}</h3>${recent.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.date'))}</th><th>${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>${recent.map(tx => { const k = K(tx); return `<tr><td>${fdate(tx.date)}</td><td>${esc(custName(tx.customerId))}</td><td>${esc(tx.page)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${usd(k.dollars)}</td><td>${settleBadge(tx, k)}</td><td class="act"><button class="btn sm" data-act="profile" data-id="${tx.customerId}">${ic('user')} ${esc(t('common.viewProfile'))}</button></td></tr>`; }).join('')}</tbody></table></div>
-  <div class="phone-list recent-scroll">${recent.map(tx => { const k = K(tx); return `<div class="pr-row"><div class="pr-top"><div class="pr-name">${esc(custName(tx.customerId))}</div><div class="pr-date">${fdate(tx.date)}</div></div><div class="pr-mid"><div class="pr-money"><b class="amt">${usd(k.remaining)}</b><small class="muted">${esc(t('tx.left'))}</small></div>${settleBadge(tx, k)}</div><div class="pr-actions"><button class="btn sm" data-act="profile" data-id="${tx.customerId}">${ic('user')} ${esc(t('common.viewProfile'))}</button>${tx.status !== 'Completed' ? `<button class="btn sm" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button>` : ''}</div></div>`; }).join('')}</div>
+  <div class="phone-list recent-scroll">${recent.map(tx => { const k = K(tx); return `<div class="pr-row"><div class="pr-top"><div class="pr-name">${esc(custName(tx.customerId))}</div><div class="pr-date">${fdate(tx.date)}</div></div><div class="pr-mid"><div class="pr-money"><b class="amt">${usd(k.remaining)}</b><small class="muted">${esc(t('tx.left'))}</small></div>${settleBadge(tx, k)}</div><div class="pr-actions"><button class="btn sm" data-act="profile" data-id="${tx.customerId}">${ic('user')} ${esc(t('common.viewProfile'))}</button>${tx.status !== 'Completed' && tx.status !== 'Carry Forward' ? `<button class="btn sm" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button>` : ''}</div></div>`; }).join('')}</div>
   <div style="margin-top:12px"><button class="linklike" data-go="tx">${esc(t('dash.viewAllTx'))}</button></div>` : '<div class="muted">' + esc(t('dash.noTx')) + '</div>'}</div>`;
 }
 
@@ -2148,7 +2202,7 @@ function custTable() {
   if (!rows.length) return `<div class="empty">${db.customers.length ? esc(t('cust.emptySearch')) : esc(t('cust.emptyNone'))}${ui.cust.q ? `<div style="margin-top:12px"><button class="btn" data-act="clearCustSearch">${esc(t('cust.clearSearch'))}</button></div>` : ''}</div>`;
   return `<table><thead><tr><th>${esc(t('cust.id'))}</th><th class="name-col">${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th>${esc(t('common.phone'))}</th><th class="r">${esc(t('cust.txCount'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('cust.received'))}</th><th class="r">${esc(t('cust.used'))}</th><th class="r">${esc(t('cust.remaining'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>
   ${rows.map(({ c, s }) => `<tr><td>${esc(c.code)}</td><td class="name-col"><b>${esc(c.name)}</b></td><td>${esc(c.page)}</td><td>${esc(c.phone)}</td><td class="r">${s.count}</td><td class="r">${bdt(s.paid)}</td><td class="r">${usd(s.received)}</td><td class="r">${usd(s.usedShown)} ${usedPctHtml(s.usedShown, s.received, undefined, s.status === 'Completed')}</td><td class="r ${negCls(s.remaining)}">${usd(s.remaining)}</td><td>${badge(s.status)}</td>
-  <td class="act">${(() => { const lt = latestTx(c.id); return (lt && lt.status !== 'Completed') ? `<button class="btn sm" data-act="addUse" data-id="${lt.id}">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="setTotalSpend" data-id="${lt.id}">${esc(t('tx.setTotalSpend'))}</button>` : ''; })()}${c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${c.id}" title="${esc(t('msg.waTitle'))}">${ic('chat')}</button>` : ''}<button class="btn sm" data-act="profile" data-id="${c.id}">${esc(t('common.view'))}</button></td></tr>`).join('')}</tbody></table>`;
+  <td class="act">${(() => { const lt = latestTx(c.id); return (lt && lt.status !== 'Completed' && lt.status !== 'Carry Forward') ? `<button class="btn sm" data-act="addUse" data-id="${lt.id}">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="setTotalSpend" data-id="${lt.id}">${esc(t('tx.setTotalSpend'))}</button>` : ''; })()}${c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${c.id}" title="${esc(t('msg.waTitle'))}">${ic('chat')}</button>` : ''}<button class="btn sm" data-act="profile" data-id="${c.id}">${esc(t('common.view'))}</button></td></tr>`).join('')}</tbody></table>`;
 }
 /* ফোনের কাস্টমার কার্ড (প্ল্যান §2.2): নাম + স্ট্যাটাস, পেইজ/ফোন,
    বড় বাকি $, প্রোগ্রেস বার + %, অ্যাকশন সর্বোচ্চ ৩টি/সারি।
@@ -2176,7 +2230,7 @@ function custCards() {
     ${c.phone ? `<div class="pc-row2">${esc(c.phone)}</div>` : ''}
     <div class="pc-money"><div><small class="muted">${esc(t('cust.remaining'))}</small><br><b class="amt ${negCls(s.remaining)}">${usd(s.remaining)}</b></div><div class="pc-sub"><span>${esc(t('cust.received'))} ${usd(s.received)}</span><span>${esc(t('cust.used'))} ${usd(s.usedShown)}${s.received > 0 ? ' · ' + q.text : ''}</span></div></div>
     <div class="pbar-wrap"><div class="pbar ${q.cls || 'g'}"><i style="width:${pct.toFixed(0)}%"></i></div><small>${pct.toFixed(0)}% ${esc(t('tx.spentCol'))}</small></div>
-    <div class="pc-actions">${(lt && lt.status !== 'Completed') ? `<button class="btn pri" data-act="setTotalSpend" data-id="${lt.id}">${esc(t('tx.setTotalSpend'))}</button><button class="btn" data-act="addUse" data-id="${lt.id}">${esc(t('tx.addSpend'))}</button>` : (!lt ? `<button class="btn pri" data-act="newTx">+ ${esc(t('tx.new'))}</button>` : '')}${c.phone ? `<button class="btn wa" data-act="wa" data-id="${c.id}">${ic('chat')} WhatsApp</button>` : ''}</div>
+    <div class="pc-actions">${(lt && lt.status !== 'Completed' && lt.status !== 'Carry Forward') ? `<button class="btn pri" data-act="setTotalSpend" data-id="${lt.id}">${esc(t('tx.setTotalSpend'))}</button><button class="btn" data-act="addUse" data-id="${lt.id}">${esc(t('tx.addSpend'))}</button>` : (!lt ? `<button class="btn pri" data-act="newTx">+ ${esc(t('tx.new'))}</button>` : '')}${c.phone ? `<button class="btn wa" data-act="wa" data-id="${c.id}">${ic('chat')} WhatsApp</button>` : ''}</div>
     <div class="pc-actions"><button class="btn" data-act="profile" data-id="${c.id}">${ic('eye')} ${esc(t('common.view'))}</button></div>
     <div class="pc-proof"><button class="btn sm" data-act="viewCustProofs" data-id="${c.id}" style="display:none">${ic('clip')} <span data-proof-for-cust="${c.id}"></span> ${esc(t('profile.proofs'))}</button></div>
   </article>`;
@@ -2193,7 +2247,7 @@ function viewCustomers(v, top) {
   <div class="toolbar"><button class="icon-btn search-toggle" data-act="toggleCustSearch" aria-label="${esc(searchOpenCust ? t('common.close') : t('cust.searchPh'))}">${searchOpenCust ? '✕' : ic('search')}</button><input class="search${searchOpenCust ? '' : ' search-collapsed'}" id="fq" placeholder="${esc(t('cust.searchPh'))}" value="${esc(ui.cust.q)}">
   <button class="btn sm filter-toggle" data-act="toggleCustFilters">${esc(t('tx.filterToggle'))}</button><span class="muted" id="fc"></span></div>
   <p class="hint" style="margin:-4px 0 10px">${esc(t('cust.activeNote'))}</p>
-  <div class="cust-filters ${filtersCollapsed ? 'collapsed' : ''}" id="custFilters"><select id="fs"><option value="">${esc(t('cust.allStatus'))}</option>${['Active', 'Due', 'Pending', 'Completed', 'New'].map(s => `<option value="${s}" ${ui.cust.status === s ? 'selected' : ''}>${esc(t('status.' + s))}</option>`).join('')}</select></div>
+  <div class="cust-filters ${filtersCollapsed ? 'collapsed' : ''}" id="custFilters"><select id="fs"><option value="">${esc(t('cust.allStatus'))}</option>${['Active', 'Due', 'Pending', 'Completed', 'Carry Forward', 'New'].map(s => `<option value="${s}" ${ui.cust.status === s ? 'selected' : ''}>${esc(t('status.' + s))}</option>`).join('')}</select></div>
   <div class="tablewrap" id="tbl">${custTable()}</div>
   <div class="phone-cards" id="ccards">${custCards()}</div>`;
   const upd = () => { $('#tbl').innerHTML = custTable(); $('#ccards').innerHTML = custCards(); $('#fc').textContent = custCountText(custRows().length); refreshProofBadges(); };
@@ -2258,10 +2312,11 @@ function profile(id) {
     <div class="row" style="justify-content:space-between;margin-bottom:12px"><div><div class="muted">${esc(c.code)} · ${esc(c.page || t('profile.noPage'))} · ${esc(c.phone || t('profile.noPhone'))}${c.pageUrl ? ` · <a href="${esc(c.pageUrl)}" target="_blank" rel="noopener">${esc(t('profile.pageLink'))}</a>` : ''}</div></div><div class="row no-print profile-wa">
       ${c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="update">${esc(t('profile.updateMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="due">${esc(t('profile.dueMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="paused">${esc(t('profile.pausedMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="started" data-tx="${txs.length ? txs[0].id : ''}">${esc(t('profile.startedMsg'))}</button>` : ''}
       <button class="btn sm print-btn" data-act="invoice" data-id="${id}">${esc(t('profile.print'))}</button><div class="more-wrap phone-only"><button class="btn sm more-btn" data-act="moreMenu" aria-label="${esc(t('common.more'))}">⋯</button><div class="more-menu"><button class="btn sm" data-act="invoice" data-id="${id}">${esc(t('profile.print'))}</button></div></div></div></div>
-    <div class="row" style="margin-bottom:12px"><button class="btn sm" data-act="viewCustProofs" data-id="${id}" style="display:none">${ic('clip')} <span data-proof-for-cust="${id}"></span> ${esc(t('profile.proofs'))}</button><button class="btn sm" data-act="editCust" data-id="${id}">${ic('edit')} ${esc(t('common.edit'))}</button>${(txs.length && txs[0].status !== 'Completed') ? `<button class="btn sm" data-act="addUse" data-id="${txs[0].id}">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="setTotalSpend" data-id="${txs[0].id}">${esc(t('tx.setTotalSpend'))}</button>` : ''}</div>
+    <div class="row" style="margin-bottom:12px"><button class="btn sm" data-act="viewCustProofs" data-id="${id}" style="display:none">${ic('clip')} <span data-proof-for-cust="${id}"></span> ${esc(t('profile.proofs'))}</button><button class="btn sm" data-act="editCust" data-id="${id}">${ic('edit')} ${esc(t('common.edit'))}</button>${(txs.length && txs[0].status !== 'Completed' && txs[0].status !== 'Carry Forward') ? `<button class="btn sm" data-act="addUse" data-id="${txs[0].id}">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="setTotalSpend" data-id="${txs[0].id}">${esc(t('tx.setTotalSpend'))}</button>` : ''}</div>
     <div class="grid profile-kpis">
       <div class="card kpi"><small>${esc(t('profile.totalPaid'))}</small><b class="amt">${bdt(s.paid)}</b></div><div class="card kpi"><small>${esc(t('profile.received'))}</small><b class="amt">${usd(s.received)}</b></div>
       <div class="card kpi"><small>${esc(t('profile.used'))}</small><b class="amt">${usd(s.usedShown)}</b><div class="sub">${usedPctHtml(s.usedShown, s.received, '', s.status === 'Completed')}</div></div><div class="card kpi ${s.remaining < -C.EPS ? 'bad' : 'ok'}"><small>${esc(t('profile.remaining'))} (${esc(t('status.' + s.status))})</small><b class="amt">${usd(s.remaining)}</b>${s.dueBdt ? `<div class="sub">${esc(t('profile.dueBdt'))} ${bdt(s.dueBdt)}</div>` : ''}</div></div>
+    ${(() => { const entries = C.heldEntries(c); if (!entries.length) return ''; return `<div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 6px">${esc(t('cf.heldTitle'))}</h3><div class="list"><div class="it"><span>${esc(t('cf.heldTotal'))}</span><b>${usd(C.heldCredit(c))}</b></div>${entries.map(e => `<div class="it"><span>${esc(t('cf.heldFrom').replace('{name}', (e.sourceName || '') + (e.sourcePage ? ' · ' + e.sourcePage : '')))} <small class="muted">${fdate(e.date)}</small></span><b>${usd(e.amount)}</b></div>`).join('')}</div></div>`; })()}
     ${txs.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.date'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.rateCol'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>${txs.map(tx => { const k = K(tx); return `<tr><td>${fdate(tx.date)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${N(k.rate)}</td><td class="r">${usd(k.dollars)}</td><td class="r">${usd(k.usedShown)}</td><td class="r ${negCls(k.remaining)}">${usd(k.remaining)}</td><td>${settleBadge(tx, k)}</td><td class="act"><button class="btn sm" data-act="viewTx" data-id="${tx.id}" title="${esc(t('tx.viewTitle'))}">${ic('eye')}</button> <button class="btn sm" data-act="receipt" data-id="${tx.id}" title="${esc(t('profile.receipt'))}">${ic('receipt')}</button> <button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">${ic('clip')}</button> <button class="btn sm" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}">${ic('note')}</button></td></tr>`; }).join('')}</tbody></table></div>
     <div class="phone-list">${txs.map(tx => { const k = K(tx); return `<div class="pr-row"><div class="pr-top"><div class="pr-name">${bdt(k.paid)} → ${usd(k.dollars)}</div><div class="pr-date">${fdate(tx.date)}</div></div><div class="pr-mid"><div class="pr-money"><b class="amt ${negCls(k.remaining)}">${usd(k.remaining)}</b><small class="muted">${esc(t('tx.left'))}</small></div>${settleBadge(tx, k)}</div><div class="pr-actions"><button class="btn sm" data-act="viewTx" data-id="${tx.id}">${ic('eye')} ${esc(t('common.view'))}</button><button class="btn sm icon-only" data-act="receipt" data-id="${tx.id}" title="${esc(t('profile.receipt'))}" aria-label="${esc(t('profile.receipt'))}">${ic('receipt')}</button><button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">${ic('clip')}</button><button class="btn sm icon-only" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}" aria-label="${esc(t('tx.viewNote'))}">${ic('note')}</button></div></div>`; }).join('')}</div>` : '<div class="empty">' + esc(t('profile.noTx')) + '</div>'}`
   });
@@ -2314,7 +2369,7 @@ function txUsedPctHtml(k) { return usedPctHtml(k.usedShown, k.dollars, undefined
    ক্যাম্পেইনে অ্যালার্ম থাকে না (অটো-বাতিল), তাই বাটনও নেই —
    spend বাটনের মতোই নিয়ম (item 17)। */
 function alarmBtnHtml(tx) {
-  if (!tx || tx.status === 'Completed') return '';
+  if (!tx || tx.status === 'Completed' || tx.status === 'Carry Forward') return '';
   const a = (Alarm && Alarm.normalizeAlarm) ? Alarm.normalizeAlarm(tx.alarm) : null;
   const on = !!(a && a.enabled);
   return `<button class="btn sm icon-only alarm-btn${on ? ' on' : ''}" data-act="alarm" data-id="${tx.id}" title="${esc(t('alarm.title'))}${on ? ' · ' + esc(Alarm.formatFireTime(a.fireAt)) : ''}" aria-label="${esc(t('alarm.title'))}">${ic('alarm')}</button>`;
@@ -2345,7 +2400,7 @@ function txTable() {
   const marginCell = k => marginVisible ? `${bdt(k.marginCost)} <small class="muted">(${N(k.marginPct || 0)}%)</small>` : '•••';
   return `<table><thead><tr><th>${esc(t('common.date'))}</th><th class="name-col">${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.marginCol'))}</th><th class="r">${esc(t('tx.rateCol'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th><th class="spent-col">${esc(t('tx.spentCol'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>
   ${rows.map(tx => { const k = K(tx); return `<tr class="${k.complete ? 'tx-completed' : ''}"><td>${fdate(tx.date)}</td><td class="name-col"><b>${esc(custName(tx.customerId))}</b></td><td>${esc(tx.page)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${marginCell(k)}</td><td class="r">${N(k.rate)}</td><td class="r">${usd(k.dollars)}</td><td class="r">${usd(k.usedShown)} ${txUsedPctHtml(k)}</td><td class="r ${negCls(k.remaining)}">${usd(k.remaining)}</td><td class="spent-col"><div class="pbar-wrap"><div class="pbar ${barCls(k)}"><i style="width:${pct(k).toFixed(0)}%"></i></div><small>${pct(k).toFixed(0)}%</small></div></td><td>${settleBadge(tx, k)}</td>
-  <td class="act"><button class="btn sm" data-act="viewTx" data-id="${tx.id}" title="${esc(t('tx.viewTitle'))}">${ic('eye')} ${esc(t('common.view'))}</button>${tx.status !== 'Completed' ? `<button class="btn sm" data-act="addUse" data-id="${tx.id}" title="${esc(t('tx.addSpendTitle'))}">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="setTotalSpend" data-id="${tx.id}" title="${esc(t('tx.setTotalSpendTitle'))}">${esc(t('tx.setTotalSpend'))}</button>` : ''}<button class="btn sm icon-only" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" title="${esc(t('proof.view'))}" style="display:none">${ic('clip')}</button><button class="btn sm icon-only" data-act="profile" data-id="${tx.customerId}" title="${esc(t('common.viewProfile'))}" aria-label="${esc(t('common.viewProfile'))}">${ic('user')}</button>${alarmBtnHtml(tx)}</td></tr>`; }).join('')}
+  <td class="act"><button class="btn sm" data-act="viewTx" data-id="${tx.id}" title="${esc(t('tx.viewTitle'))}">${ic('eye')} ${esc(t('common.view'))}</button>${tx.status !== 'Completed' && tx.status !== 'Carry Forward' ? `<button class="btn sm" data-act="addUse" data-id="${tx.id}" title="${esc(t('tx.addSpendTitle'))}">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="setTotalSpend" data-id="${tx.id}" title="${esc(t('tx.setTotalSpendTitle'))}">${esc(t('tx.setTotalSpend'))}</button>` : ''}${k.remaining > C.EPS && (tx.status === 'Running' || tx.status === 'Pending' || tx.status === 'Due') ? `<button class="btn sm" data-act="carryFwd" data-id="${tx.id}">${esc(t('cf.button'))}</button>` : ''}<button class="btn sm icon-only" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" title="${esc(t('proof.view'))}" style="display:none">${ic('clip')}</button><button class="btn sm icon-only" data-act="profile" data-id="${tx.customerId}" title="${esc(t('common.viewProfile'))}" aria-label="${esc(t('common.viewProfile'))}">${ic('user')}</button>${alarmBtnHtml(tx)}</td></tr>`; }).join('')}
   <tr style="font-weight:800;background:rgba(79,70,229,.06)"><td colspan="3">${esc(t('tx.totalRow'))} (${rows.length})</td><td class="r">${bdt(tot.p)}</td><td class="r">${marginVisible ? bdt(tot.m) : '•••'}</td><td></td><td class="r">${usd(tot.d)}</td><td class="r">${usd(tot.u)} ${usedPctHtml(tot.u, tot.d)}</td><td class="r">${usd(tot.d - tot.u)}</td><td class="spent-col"></td><td colspan="2"></td></tr></tbody></table>`;
 }
 /* ফোনের লেনদেন কার্ড (প্ল্যান §2.3): নাম + তারিখ, টাকার লাইন
@@ -2373,7 +2428,7 @@ function txCards() {
     <div class="pc-money"><div class="pc-amounts"><span>${bdt(k.paid)} → ${usd(k.dollars)}</span><span class="muted">${esc(t('tx.usedCol'))} ${usd(k.usedShown)}</span></div><div class="pc-remaining"><small class="muted">${esc(t('tx.leftCol'))}</small><br><b class="amt ${negCls(k.remaining)}">${usd(k.remaining)}</b></div></div>
     <div class="pbar-wrap"><div class="pbar ${spentBarClsOf(k)}"><i style="width:${pct.toFixed(0)}%"></i></div><small>${k.complete ? `<span class="used-pct b">${pct.toFixed(0)}%</span>` : pct.toFixed(0) + '%'} · ${settleBadge(tx, k)}</small></div>
     <!-- v2.5.7 (items 17+25) — ONE action row: View first; spend buttons only for active orders (Completed-এ আর খরচ নেই); Edit/Delete শুধু View-এর ভেতরে। -->
-    <div class="pc-actions"><button class="btn" data-act="viewTx" data-id="${tx.id}">${ic('eye')} ${esc(t('common.view'))}</button>${tx.status !== 'Completed' ? `<button class="btn" data-act="setTotalSpend" data-id="${tx.id}">${esc(t('tx.setTotalSpend'))}</button><button class="btn" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button>` : ''}<button class="btn sm icon-only" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}" aria-label="${esc(t('tx.viewNote'))}">${ic('note')}</button><button class="btn sm icon-only" data-act="profile" data-id="${tx.customerId}" title="${esc(t('common.viewProfile'))}" aria-label="${esc(t('common.viewProfile'))}">${ic('user')}</button>${alarmBtnHtml(tx)}<button class="btn" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">${ic('clip')}</button></div>
+    <div class="pc-actions"><button class="btn" data-act="viewTx" data-id="${tx.id}">${ic('eye')} ${esc(t('common.view'))}</button>${tx.status !== 'Completed' && tx.status !== 'Carry Forward' ? `<button class="btn" data-act="setTotalSpend" data-id="${tx.id}">${esc(t('tx.setTotalSpend'))}</button><button class="btn" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button>` : ''}${k.remaining > C.EPS && (tx.status === 'Running' || tx.status === 'Pending' || tx.status === 'Due') ? `<button class="btn" data-act="carryFwd" data-id="${tx.id}">${esc(t('cf.button'))}</button>` : ''}<button class="btn sm icon-only" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}" aria-label="${esc(t('tx.viewNote'))}">${ic('note')}</button><button class="btn sm icon-only" data-act="profile" data-id="${tx.customerId}" title="${esc(t('common.viewProfile'))}" aria-label="${esc(t('common.viewProfile'))}">${ic('user')}</button>${alarmBtnHtml(tx)}<button class="btn" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">${ic('clip')}</button></div>
   </article>`;
   }).join('');
 }
@@ -2391,7 +2446,7 @@ function viewTx(v, top) {
   <div class="tx-total-strip" id="txStrip">${txStripHtml(txRows())}</div>
   <div class="toolbar"><button class="icon-btn search-toggle" data-act="toggleTxSearch" aria-label="${esc(searchOpenTx ? t('common.close') : t('tx.searchPh'))}">${searchOpenTx ? '✕' : ic('search')}</button><input class="search${searchOpenTx ? '' : ' search-collapsed'}" id="tq" placeholder="${esc(t('tx.searchPh'))}" value="${esc(f.q)}"><button class="btn sm filter-toggle" id="filterToggle" data-act="toggleFilters">${esc(t('tx.filterToggle'))}</button></div>
   <div class="toolbar tx-filters ${filtersCollapsed ? 'collapsed' : ''}" id="txFilters"><select id="tc"><option value="">${esc(t('tx.allCust'))}</option>${db.customers.map(c => `<option value="${c.id}" ${f.cust === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
-  <select id="ts"><option value="">${esc(t('tx.allStatus'))}</option>${['Active', 'Completed', 'Pending', 'Due'].map(s => `<option value="${s}" ${f.status === s ? 'selected' : ''}>${esc(t('status.' + s))}</option>`).join('')}</select>
+  <select id="ts"><option value="">${esc(t('tx.allStatus'))}</option>${['Active', 'Completed', 'Pending', 'Due', 'Carry Forward'].map(s => `<option value="${s}" ${f.status === s ? 'selected' : ''}>${esc(t('status.' + s))}</option>`).join('')}</select>
   <label class="muted">${esc(t('common.from'))} <input type="date" id="tf" value="${f.from}"></label><label class="muted">${esc(t('common.to'))} <input type="date" id="tt" value="${f.to}"></label>
   <button class="eye-btn icon-only" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}" aria-label="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? ic('eyeOff') : ic('eye')}</button></div>
   <div class="tablewrap" id="tbl">${txTable()}</div>
@@ -2418,23 +2473,54 @@ function txForm(tx) {
     extraFooter: tx ? `<button class="btn sm danger icon-only" data-act="delTxForm" data-id="${tx.id}" title="${esc(t('tx.deleteTx'))}" aria-label="${esc(t('tx.deleteTx'))}">🗑</button>` : '',
     body: `<div class="form"><label>${esc(t('tx.dateLabel'))}<input type="date" name="date" value="${v.date}"></label>
       <label>${esc(t('tx.custLabel'))}<select name="customerId">${db.customers.map(c => `<option value="${c.id}" ${c.id === v.customerId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+      ${tx ? '' : '<div class="full" id="depositBox"></div>'}
       <label>${esc(t('tx.pageLabel'))}<input name="page" value="${esc(v.page)}"></label>
       <label>${esc(t('tx.paidLabel'))}<input type="number" step="any" name="paid" value="${v.paid}"></label>
       <label>${esc(t('tx.rateLabel'))}<input type="number" step="any" name="rate" value="${v.rate}"></label>
       <label>${esc(t('tx.marginLabel'))}<input type="number" step="any" name="marginPct" value="${v.marginPct}"></label>
       <label>${esc(t('tx.usedLabel'))}<input type="number" step="any" name="used" value="${v.used}"></label>
-      <label>${esc(t('tx.statusLabel'))}<select name="status">${['Running', 'Completed', 'Pending', 'Due'].map(x => `<option value="${x}" ${x === v.status ? 'selected' : ''}>${esc(t('status.' + x))}</option>`).join('')}</select></label>
+      <label>${esc(t('tx.statusLabel'))}<select name="status">${['Running', 'Completed', 'Pending', 'Due', 'Carry Forward'].map(x => `<option value="${x}" ${x === v.status ? 'selected' : ''}>${esc(t('status.' + x))}</option>`).join('')}</select></label>
       <label class="full">${esc(t('tx.noteLabel'))}<input name="note" value="${esc(v.note)}"></label>
       <div class="full"><div class="row"><button type="button" class="btn sm" data-act="attachProof" data-id="${formTxId}">${esc(t('proof.attach'))}</button><span class="muted" id="proofCountLbl"></span></div><input type="file" id="proofInput" accept="image/*" capture="environment" style="display:none"><div class="hint">${esc(t('proof.localOnly'))}</div></div>
       <div class="full preview" id="pv"></div></div>`,
     onOpen: ov => {
       const g = n => ov.querySelector(`[name=${n}]`);
       const pv = () => {
+        const depSel = ov.querySelector('[name=depositType]');
+        if (depSel && depSel.value === 'carry') {
+          const amt = +ov.querySelector('[name=carryAmount]').value || 0;
+          ov.querySelector('#pv').innerHTML = `<div><small>${esc(t('cf.depositCarry'))}</small><b>${usd(amt)}</b></div><div><small>${esc(t('tx.previewDollars'))}</small><b>${usd(amt)}</b></div><div><small>${esc(t('tx.previewMargin'))}</small><b>৳0</b></div><div><small>${esc(t('tx.previewNet'))}</small><b>—</b></div>`;
+          return;
+        }
         const k = K({ paid: g('paid').value, rate: g('rate').value, marginPct: g('marginPct').value, used: g('used').value });
         ov.querySelector('#pv').innerHTML = `<div><small>${esc(t('tx.previewMargin'))}</small><b>${bdt(k.marginCost)}</b></div><div><small>${esc(t('tx.previewNet'))}</small><b>${bdt(k.net)}</b></div><div><small>${esc(t('tx.previewDollars'))}</small><b>${usd(k.dollars)}</b></div><div><small>${esc(t('tx.previewPerDollar'))}</small><b>${bdt(k.perDollarCommission)}</b></div>`;
       };
+      /* v2.7.0 — Carry Forward: a new campaign for a customer with
+         held carried-forward dollars offers the deposit choice
+         (regular ৳ deposit / carried dollars, no margin, no rate).
+         No held credit → the box stays empty and the form is
+         unchanged. */
+      const renderDeposit = () => {
+        const box = ov.querySelector('#depositBox');
+        if (!box) return;
+        const c = custById(g('customerId').value);
+        const held = c ? C.heldCredit(c) : 0;
+        if (!(held > 0)) { box.innerHTML = ''; pv(); return; }
+        box.innerHTML = `<div class="card" style="margin:0;padding:10px 12px"><label style="display:block;margin-bottom:6px">${esc(t('cf.depositTitle'))}<select name="depositType" style="margin-top:4px"><option value="regular">${esc(t('cf.depositRegular'))}</option><option value="carry">${esc(t('cf.depositCarry'))}</option></select></label><div class="hint">${esc(t('cf.heldAvailable').replace('{amount}', usd(held)))}</div><label id="carryAmtLbl" style="display:none;margin-top:6px">${esc(t('cf.carryAmountLabel'))}<input type="number" step="any" name="carryAmount" value="${held.toFixed(2)}" inputmode="decimal" style="margin-top:4px"></label><div class="hint" id="carryHint" style="display:none">${esc(t('cf.depositCarryHint'))}</div></div>`;
+        const dep = box.querySelector('[name=depositType]');
+        const syncDep = () => {
+          const isCarry = dep.value === 'carry';
+          box.querySelector('#carryAmtLbl').style.display = isCarry ? '' : 'none';
+          box.querySelector('#carryHint').style.display = isCarry ? '' : 'none';
+          ['paid', 'rate', 'marginPct'].forEach(n => { g(n).disabled = isCarry; });
+          pv();
+        };
+        dep.addEventListener('change', syncDep);
+        box.querySelector('[name=carryAmount]').addEventListener('input', pv);
+      };
+      renderDeposit();
       ov.oninput = pv; pv();
-      g('customerId').onchange = e => { const c = custById(e.target.value); if (c) g('page').value = c.page || ''; };
+      g('customerId').onchange = e => { const c = custById(e.target.value); if (c) g('page').value = c.page || ''; renderDeposit(); };
       const lbl = ov.querySelector('#proofCountLbl');
       const updLbl = async () => { if (lbl) { const n = await proofCount(formTxId); lbl.textContent = n > 0 ? '📎' + n : ''; } };
       updLbl();
@@ -2448,26 +2534,63 @@ function txForm(tx) {
       });
     },
     onSave: async d => {
-      if (!(+d.paid > 0)) { toast(t('tx.invalidPaid'), true); return false; }
-      if (!(+d.rate > 0)) { toast(t('tx.invalidRate'), true); return false; }
       if (!d.date) { toast(t('tx.invalidDate'), true); return false; }
+      /* v2.7.0 — Carry Forward: a NEW campaign funded from the
+         customer's held carried-forward dollars skips the ৳ deposit
+         checks entirely (no margin, no rate). */
+      const isCarryNew = !tx && d.depositType === 'carry';
+      if (!isCarryNew) {
+        if (!(+d.paid > 0)) { toast(t('tx.invalidPaid'), true); return false; }
+        if (!(+d.rate > 0)) { toast(t('tx.invalidRate'), true); return false; }
+      }
       const rec = { date: d.date, customerId: d.customerId, page: d.page.trim(), paid: +d.paid, rate: +d.rate, marginPct: +d.marginPct || 0, used: +d.used || 0, status: d.status, note: d.note.trim() };
       if (tx) {
         const oldUsed = +tx.used || 0, oldPaid = +tx.paid || 0, oldStatus = tx.status;
+        /* v2.7.0 — flipping AWAY from Carry Forward voids the held
+           credit first, so the dollars do not stay held forever. */
+        const wasCarryFwd = oldStatus === 'Carry Forward';
+        if (wasCarryFwd && rec.status !== 'Carry Forward') C.voidCarryForward(db, tx);
+        /* v2.7.0 — status set to Carry Forward from this form
+           carries the FULL leftover (same as the dialog). */
+        let cfCarried = false;
+        if (rec.status === 'Carry Forward' && oldStatus !== 'Carry Forward') {
+          const lf = C.carryForwardLeftover(tx, db.settings);
+          if (lf > 0) cfCarried = C.applyCarryForward(db, tx, lf).ok;
+        }
         Object.assign(tx, rec);
         /* v2.6.0 (alarm) — Completed হলে অ্যালার্ম অটো-বাতিল (OS
-           শিডিউলও বাতিল); ব্যবহারকারীকে জানানো হয়। */
+           শিডিউলও বাতিল); ব্যবহারকারীকে জানানো হয়। v2.7.0 —
+           Carry Forward-ও শেষ স্ট্যাটাস: অ্যালার্ম একইভাবে বাতিল। */
         let alarmCancelled = false;
         if (rec.status === 'Completed' && Alarm && Alarm.applyCompleted(tx)) {
           alarmCancelled = true;
           Alarm.cancel(tx.id).catch(() => {});
           audit('alarm.cancel', custName(tx.customerId) + ' — Completed');
+        } else if (rec.status === 'Carry Forward' && tx.alarm && tx.alarm.enabled === true) {
+          tx.alarm.enabled = false;
+          alarmCancelled = true;
+          if (Alarm && Alarm.cancel) Alarm.cancel(tx.id).catch(() => {});
+          audit('alarm.cancel', custName(tx.customerId) + ' — Carry Forward');
         }
-        await commit(alarmCancelled ? t('alarm.autoCancelled') : t('tx.updated'), [{ type: 'tx', id: tx.id }]);
+        const custChanged = (wasCarryFwd && rec.status !== 'Carry Forward') || cfCarried;
+        await commit(alarmCancelled && rec.status === 'Completed' ? t('alarm.autoCancelled') : t('tx.updated'), [{ type: 'tx', id: tx.id }].concat(custChanged ? [{ type: 'customers', id: tx.customerId }] : []));
         const nm = custName(tx.customerId);
         audit('tx.edit', oldUsed !== rec.used ? nm + ': Used $' + oldUsed.toFixed(2) + ' → $' + rec.used.toFixed(2)
           : oldPaid !== rec.paid ? nm + ': Paid ৳' + N(oldPaid) + ' → ৳' + N(rec.paid)
           : oldStatus !== rec.status ? nm + ': ' + oldStatus + ' → ' + rec.status : nm);
+      }
+      else if (isCarryNew) {
+        const c = custById(d.customerId);
+        const held = c ? C.heldCredit(c) : 0;
+        let amt = +d.carryAmount;
+        if (!c || !(amt > 0) || amt > held + 0.005) { toast(t('cf.invalidAmount'), true); return false; }
+        amt = Math.min(amt, held);
+        const use = C.consumeHeldCredit(db, c, amt);
+        if (!use.ok) { toast(t('cf.invalidAmount'), true); return false; }
+        const nt = { id: formTxId, createdAt: new Date().toISOString(), date: d.date, customerId: d.customerId, page: d.page.trim(), paid: 0, rate: 0, marginPct: 0, used: +d.used || 0, status: d.status, note: d.note.trim(), carriedIn: use.applied, carriedFrom: use.sources };
+        db.tx.push(nt);
+        await commit(t('tx.added'), [{ type: 'tx', id: nt.id }, { type: 'customers', id: nt.customerId }]);
+        audit('tx.add', custName(nt.customerId) + ': ' + t('cf.carryFrom').replace('{name}', use.sources.map(s => s.sourceName).join(', ')) + ' ' + usd(use.applied));
       }
       else {
         const nt = { id: formTxId, createdAt: new Date().toISOString(), ...rec }; db.tx.push(nt); await commit(t('tx.added'), [{ type: 'tx', id: nt.id }]); audit('tx.add', custName(nt.customerId) + ': ৳' + N(nt.paid) + ' → $' + K(nt).dollars.toFixed(2));
@@ -2520,6 +2643,41 @@ function setTotalSpend(id) {
     }
   });
 }
+/* v2.7.0 — Carry Forward: an open campaign's leftover can be
+   carried forward — the amount is HELD under that customer for
+   their next campaign (status → Carry Forward, a done status).
+   Carrying LESS than the leftover sends the rest to Additional
+   Profit, exactly as if that part had been Completed. */
+function carryForwardTx(id) {
+  const tx = db.tx.find(x => x.id === id); if (!tx) return;
+  const k = K(tx);
+  const c = custById(tx.customerId);
+  if (!c) return;
+  const leftover = Math.max(0, Math.round(k.remaining * 100) / 100);
+  if (!(leftover > 0) || (tx.status !== 'Running' && tx.status !== 'Pending' && tx.status !== 'Due')) { toast(t('cf.noLeftover'), true); return; }
+  modal({
+    title: t('cf.title') + ' — ' + c.name, saveLabel: t('cf.button'), sheet: true,
+    body: `<p class="muted" style="margin-top:0">${esc(c.name)} — ${esc(tx.page || '')}</p>
+      <div class="list"><div class="it"><span>${esc(t('cf.leftover'))}</span><b>${usd(leftover)}</b></div><div class="it"><span>${esc(t('tx.usedCol'))}</span><b>${usd(k.usedShown)}</b></div></div>
+      <div class="form"><label class="full">${esc(t('cf.amountLabel'))}<input type="number" step="any" name="amount" value="${leftover.toFixed(2)}" inputmode="decimal"></label></div>
+      <p class="hint">${esc(t('cf.note').replace('{name}', c.name))}</p>`,
+    onSave: async d => {
+      const amt = +d.amount;
+      if (!(amt > 0) || amt > leftover + 0.005) { toast(t('cf.invalidAmount'), true); return false; }
+      const r = C.applyCarryForward(db, tx, Math.min(amt, leftover));
+      if (!r.ok) { toast(t('cf.invalidAmount'), true); return false; }
+      /* Done campaign: its alarm (if any) is cancelled, like
+         Completed. */
+      if (tx.alarm && tx.alarm.enabled === true) {
+        tx.alarm.enabled = false;
+        if (Alarm && Alarm.cancel) Alarm.cancel(tx.id).catch(() => {});
+        audit('alarm.cancel', custName(tx.customerId) + ' — Carry Forward');
+      }
+      await commit(t('cf.done').replace('{amount}', usd(r.carried)).replace('{name}', c.name), [{ type: 'tx', id: tx.id }, { type: 'customers', id: tx.customerId }]);
+      audit('tx.carryForward', c.name + ': ' + usd(r.carried) + (r.remainderProfit > 0 ? ' (+' + usd(r.remainderProfit) + ' profit)' : ''));
+    }
+  });
+}
 /* v2.1.5: নোট আইকন — নোট থাকলে মডালে দেখায়, না থাকলে জানায়। */
 function viewNote(id) {
   const tx = db.tx.find(x => x.id === id); if (!tx) return;
@@ -2549,9 +2707,11 @@ function viewTxDetail(id) {
       <div class="it"><span>${esc(t('tx.dollarsCol'))}</span><b>${usd(k.dollars)}</b></div>
       <div class="it"><span>${esc(t('tx.usedCol'))}</span><b>${usd(k.usedShown)} ${txUsedPctHtml(k)}</b></div>
       <div class="it"><span>${esc(t('tx.leftCol'))}</span><b class="${negCls(k.remaining)}">${usd(k.remaining)}</b></div>
+      ${k.carriedIn > 0 && tx.carriedFrom ? `<div class="it"><span>${esc(t('cf.depositCarry'))}</span><b>${esc(t('cf.includesLine').replace('{amount}', usd(k.carriedIn)).replace('{name}', tx.carriedFrom.map(s => (s.sourceName || '') + (s.sourcePage ? ' · ' + s.sourcePage : '')).join(', ')))}</b></div>` : ''}
+      ${tx.status === 'Carry Forward' ? `<div class="it"><span>${esc(t('cf.heldTitle'))}</span><b>${esc(t('cf.carriedLine').replace('{amount}', usd(k.carriedOut)))}</b></div>` : ''}
       ${tx.note ? `<div class="it"><span>${esc(t('tx.noteLabel'))}</span><b>${esc(tx.note)}</b></div>` : ''}
     </div>
-    <div class="row no-print" style="margin-top:14px">${tx.status !== 'Completed' ? `<button class="btn pri" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button><button class="btn" data-act="setTotalSpend" data-id="${tx.id}">${esc(t('tx.setTotalSpend'))}</button>` : ''}<button class="btn" data-act="viewNote" data-id="${tx.id}">${ic('note')} ${esc(t('tx.viewNote'))}</button><button class="btn" data-act="receipt" data-id="${tx.id}">${ic('receipt')} ${esc(t('profile.receipt'))}</button><button class="btn" data-act="editTx" data-id="${tx.id}">${ic('edit')} ${esc(t('common.edit'))}</button><button class="btn danger" data-act="delTx" data-id="${tx.id}" title="${esc(t('common.delete'))}">${ic('trash')} ${esc(t('common.delete'))}</button></div>`
+    <div class="row no-print" style="margin-top:14px">${tx.status !== 'Completed' && tx.status !== 'Carry Forward' ? `<button class="btn pri" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button><button class="btn" data-act="setTotalSpend" data-id="${tx.id}">${esc(t('tx.setTotalSpend'))}</button>` : ''}${k.remaining > C.EPS && (tx.status === 'Running' || tx.status === 'Pending' || tx.status === 'Due') ? `<button class="btn" data-act="carryFwd" data-id="${tx.id}">${esc(t('cf.button'))}</button>` : ''}<button class="btn" data-act="viewNote" data-id="${tx.id}">${ic('note')} ${esc(t('tx.viewNote'))}</button><button class="btn" data-act="receipt" data-id="${tx.id}">${ic('receipt')} ${esc(t('profile.receipt'))}</button><button class="btn" data-act="editTx" data-id="${tx.id}">${ic('edit')} ${esc(t('common.edit'))}</button><button class="btn danger" data-act="delTx" data-id="${tx.id}" title="${esc(t('common.delete'))}">${ic('trash')} ${esc(t('common.delete'))}</button></div>`
   });
 }
 /* v2.5.7 (item 25) — ফান্ড এন্ট্রির বিস্তারিত ভিউ: Edit/Delete এখানেই। */
@@ -2770,7 +2930,7 @@ function viewReports(v, top) {
   const msk = val => marginVisible ? val : '•••';
   /* Dashboard-এর স্ট্যাটাস ডোনাট ফোনে এখানে ওপরে আসে (প্ল্যান §2.5);
      PC-তে Dashboard-এই থাকে (CSS: .rep-donut ডেস্কটপে লুকানো)। */
-  const st = { Running: 0, Completed: 0, Pending: 0, Due: 0 };
+  const st = { Running: 0, Completed: 0, Pending: 0, Due: 0, 'Carry Forward': 0 };
   db.tx.forEach(tx => { const k = K(tx); if (k.status === 'Due') st.Due++; else if (tx.status in st) st[tx.status]++; else st.Running++; });
   v.innerHTML = `
   ${generatedReport ? `<div class="card" style="margin-bottom:14px"><div class="kpi-head"><h3 style="margin:0">${esc(t('rep.generatedTitle'))}</h3><span class="muted">${esc(new Date(generatedReport.at).toLocaleString())}</span></div>
@@ -2783,7 +2943,7 @@ function viewReports(v, top) {
   <div class="row" style="margin-bottom:12px"><button class="btn pri sm" data-act="genDailyReport">${esc(t('rep.generateNow'))}</button><button class="btn sm" data-act="copyDailyReport">${esc(t('rep.copyAll'))}</button>${dailyReportAt ? `<span class="muted">${esc(t('rep.generatedAt'))}: ${esc(new Date(dailyReportAt).toLocaleString())}</span>` : ''}${lastBalanceCheckAt ? `<span class="muted">${esc(t('rep.lastChecked'))}: ${esc(new Date(lastBalanceCheckAt).toLocaleString())}</span>` : ''}</div>
   ${balRows.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.name'))}</th><th class="r">${esc(t('cust.received'))}</th><th class="r">${esc(t('cust.used'))}</th><th class="r">${esc(t('cust.remaining'))}</th>${showDaysLeft ? `<th class="r">${esc(t('rep.daysLeft'))}</th>` : ''}<th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>${balRows.map(r => `<tr class="${balRowCls(r)}"><td><b>${esc(r.c.name)}</b></td><td class="r">${usd(r.received)}</td><td class="r">${usd(r.used)}</td><td class="r ${negCls(r.remaining)}">${usd(r.remaining)}</td>${showDaysLeft ? `<td class="r">${r.daysLeft == null ? '—' : r.daysLeft}</td>` : ''}<td>${balFlag(r)}</td><td class="act">${r.c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${r.c.id}" data-kind="${Report.waKindForRow(r)}">WhatsApp</button>` : ''}<button class="btn sm" data-act="invoice" data-id="${r.c.id}" title="${esc(t('rep.receiptBtn'))}">${ic('receipt')} ${esc(t('rep.receiptBtn'))}</button></td></tr>`).join('')}</tbody></table></div>
   <div class="phone-cards">${balRows.map(r => `<article class="pcard ${balRowCls(r)}"><div class="pc-row1"><b class="pc-name">${esc(r.c.name)}</b>${balFlag(r)}</div><div class="pc-money"><div class="pc-amounts"><span>${esc(t('cust.received'))} ${usd(r.received)}</span><span class="muted">${esc(t('cust.used'))} ${usd(r.used)}${showDaysLeft ? ` · ${esc(t('rep.daysLeft'))} ${r.daysLeft == null ? '—' : r.daysLeft}` : ''}</span></div><div class="pc-remaining"><small class="muted">${esc(t('cust.remaining'))}</small><br><b class="amt ${negCls(r.remaining)}">${usd(r.remaining)}</b></div></div><div class="pc-actions"><button class="btn" data-act="invoice" data-id="${r.c.id}">${ic('receipt')} ${esc(t('rep.receiptBtn'))}</button>${r.c.phone ? `<button class="btn wa" data-act="wa" data-id="${r.c.id}" data-kind="${Report.waKindForRow(r)}">💬 WhatsApp</button>` : ''}</div></article>`).join('')}</div>` : '<div class="empty">' + esc(t('rep.noClients')) + '</div>'}</div>
-  <div class="card rep-donut" style="margin-bottom:14px"><h3>${esc(t('dash.statusTitle'))}</h3>${donut([{ l: t('dash.statusRunning'), v: st.Running, c: '#12a150' }, { l: t('dash.statusCompleted'), v: st.Completed, c: '#6d63ff' }, { l: t('dash.statusPending'), v: st.Pending, c: '#d98a00' }, { l: t('dash.statusDue'), v: st.Due, c: '#d92d20' }])}</div>
+  <div class="card rep-donut" style="margin-bottom:14px"><h3>${esc(t('dash.statusTitle'))}</h3>${donut([{ l: t('dash.statusRunning'), v: st.Running, c: '#12a150' }, { l: t('dash.statusCompleted'), v: st.Completed, c: '#6d63ff' }, { l: t('dash.statusPending'), v: st.Pending, c: '#d98a00' }, { l: t('dash.statusDue'), v: st.Due, c: '#d92d20' }, { l: t('dash.statusCarryForward'), v: st['Carry Forward'], c: '#0f766e' }])}</div>
   <div class="toolbar"><select id="rp"><option value="month">${esc(t('rep.presetMonth'))}</option><option value="last">${esc(t('rep.presetLast'))}</option><option value="30">${esc(t('rep.preset30'))}</option><option value="all">${esc(t('rep.presetAll'))}</option><option value="custom">${esc(t('rep.presetCustom'))}</option></select>
   <button class="eye-btn icon-only" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}" aria-label="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? ic('eyeOff') : ic('eye')}</button>
   <span id="rc" class="row ${ui.rep.preset === 'custom' ? '' : 'hidden'}"><input type="date" id="rf" value="${ui.rep.from}"> — <input type="date" id="rt" value="${ui.rep.to}"></span></div>
@@ -2818,11 +2978,11 @@ async function viewSettings(v, top) {
      ইমপোর্ট → WhatsApp টেমপ্লেট → Diagnostics (ভাঁজ করা) → Delete
      (একদম নিচে)। কিছুই মোছা হয়নি — শুধু সাজানো হয়েছে। */
   v.innerHTML = `<div class="set-stack">
-  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.6.1')}</span></div>
+  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.0')}</span></div>
     <div class="about-logo"><img src="assets/logo-full.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))}</p>
     <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
-    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.6.1')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint" style="margin-top:6px">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
+    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.0')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint" style="margin-top:6px">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
     ${updaterState.downloading ? `<div class="row" style="margin-top:8px;align-items:center;gap:8px"><progress id="updProgress" max="100" value="0" style="flex:1;height:14px"></progress><span id="updProgressTxt" class="muted">${esc(t('upd.downloading'))}</span></div>` : ''}
     <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
     ${updaterState.downloadedPath && String(updaterState.downloadedPath).startsWith('browser:') ? `<p class="hint">${esc(t('upd.browserDownloading'))}</p>` : (updaterState.downloadedPath ? `<p class="hint">${esc(t('upd.manualFile'))}: ${esc(updaterState.downloadedPath)}<br>${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : (updaterState.status === 'available' ? `<p class="hint">${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : ''))}
@@ -3312,31 +3472,49 @@ function bytesToBase64(bytes) {
 }
 async function savePdfOnPhone(doc) {
   toast(t('rc.pdfMaking'));
-  let bytes;
+  let bytes, viaText = false;
   try {
     if (!window.MobilePdf) throw new Error('mobile-pdf-missing');
     bytes = await window.MobilePdf.htmlToPdfBytes(doc.html);
     if (!bytes || !bytes.length) throw new Error('empty-pdf');
   } catch (e) {
-    toast(t('rc.pdfFailed') + (e && e.message ? ': ' + e.message : ''), true);
-    return;
+    /* v2.7.0 — html2canvas ফোনে ব্যর্থ হতে পারে (WebView
+       ক্যানভাস/ফন্ট সীমা): তখন টেক্সট-শুধু PDF ফলব্যাক —
+       সংখ্যা/তারিখ/রসিদ নম্বর আসল থাকে (বাংলা লেবেল jsPDF-এর
+       বিল্ট-ইন ফন্টে আঁকা যায় না বলে ইংরেজিতে)। কিছু না পাওয়ার
+       চেয়ে এটাই ভালো। ফলব্যাকও ব্যর্থ হলে কারণসহ জানানো হয়। */
+    try {
+      if (!window.MobilePdf || !window.MobilePdf.textPdfBytes) throw e;
+      bytes = await window.MobilePdf.textPdfBytes(doc);
+      viaText = true;
+      if (!bytes || !bytes.length) throw new Error('empty-pdf');
+    } catch (e2) {
+      toast(t('rc.pdfFailed') + (e2 && e2.message ? ': ' + e2.message : ''), true);
+      return { ok: false, error: String((e2 && e2.message) || e2) };
+    }
   }
   const filename = doc.filename || 'Receipt.pdf';
   const plugins = getPhonePdfPlugins();
-  let savedUri = '';
+  let savedUri = '', writeError = null;
   if (plugins && plugins.fs) {
     try {
       const r = await plugins.fs.writeFile({ path: filename, data: bytesToBase64(bytes), directory: 'EXTERNAL' });
       savedUri = (r && r.uri) || '';
-    } catch (e) { /* শেয়ার / Web Share এখনো চেষ্টা করা যায় */ }
+    } catch (e) { writeError = e; /* নিচে আসল কারণ জানানো হয় */ }
   }
   /* ১) নেটিভ Share — ফাইল ফোনে + সিস্টেম শেয়ার শিট। */
   if (plugins && plugins.share && savedUri) {
     try {
       await plugins.share.share({ title: filename, url: savedUri, dialogTitle: t('rc.pdfShareTitle') });
-    } catch (e) { /* বাতিল হলেও ফাইলটা ফোনে লেখা আছে */ }
+    } catch (e) {
+      /* Share বাতিল হলে ফাইলটা ফোনে লেখা আছে — সেটাই জানানো হয়;
+         আসল ত্রুটি হলে কারণসহ জানানো হয়। */
+      if (e && /cancel/i.test(String(e.message || e))) { toast(t('rc.pdfSavedPhone').replace('{path}', filename)); return { ok: true, method: 'saved', viaText }; }
+      toast(t('rc.pdfFailed') + (e && e.message ? ': ' + e.message : ''), true);
+      return { ok: false, error: String((e && e.message) || e) };
+    }
     toast(t('rc.pdfSavedPhone').replace('{path}', filename));
-    return;
+    return { ok: true, method: 'share', viaText };
   }
   /* ২) Web Share API (নেটিভ প্লাগইন না থাকলে)। */
   if (typeof navigator !== 'undefined' && navigator.share && navigator.canShare) {
@@ -3345,21 +3523,17 @@ async function savePdfOnPhone(doc) {
       if (navigator.canShare({ files: [file] })) {
         await navigator.share({ files: [file], title: filename });
         toast(t('rc.pdfSavedPhone').replace('{path}', filename));
-        return;
+        return { ok: true, method: 'webshare', viaText };
       }
     } catch (e) { /* নিচে পড়ে */ }
   }
-  /* ৩) শেষ উপায়: ফাইল লেখা থাকলে তার নাম জানানো হয়; না থাকলে
-     PDF ব্রাউজারে খুলে সেখান থেকে সংরক্ষণের পথ দেখানো হয়। */
-  if (savedUri) { toast(t('rc.pdfSavedPhone').replace('{path}', filename)); return; }
-  try {
-    const blob = new Blob([bytes], { type: 'application/pdf' });
-    const url = URL.createObjectURL(blob);
-    window.open(url, '_blank');
-    toast(t('rc.pdfOpenBrowser'));
-  } catch (e) {
-    toast(t('rc.pdfFailed'), true);
-  }
+  /* ৩) ফাইল লেখা থাকলে তার নাম জানানো হয়; না থাকলে আসল কারণসহ
+     ব্যর্থতা জানানো হয় — কখনো নীরবে কিছু হয় না। (আগের
+     window.open পথটা ফোনের WebView-এ কিছুই খুলত না, তবু
+     "খোলা হয়েছে" টোস্ট দিত — তুলে দেওয়া হয়েছে।) */
+  if (savedUri) { toast(t('rc.pdfSavedPhone').replace('{path}', filename)); return { ok: true, method: 'saved', viaText }; }
+  toast(t('rc.pdfFailed') + (writeError ? ': ' + (writeError.message || writeError) : ''), true);
+  return { ok: false, error: String((writeError && writeError.message) || 'no-save-path') };
 }
 
 /* v2.5.8, item 42 — রসিদ/ইনভয়েসের পেশাদার ফরম্যাট: উপরে লোগো +
@@ -3903,7 +4077,7 @@ const actions = {
       catch (e2) { toast(t('rep.copyFailed'), true); }
     }
   },
-  newTx: () => txForm(null), editTx: d => txForm(db.tx.find(tx => tx.id === d.id)), addUse: d => addUse(d.id), setTotalSpend: d => setTotalSpend(d.id), viewNote: d => viewNote(d.id),
+  newTx: () => txForm(null), editTx: d => txForm(db.tx.find(tx => tx.id === d.id)), addUse: d => addUse(d.id), setTotalSpend: d => setTotalSpend(d.id), carryFwd: d => carryForwardTx(d.id), viewNote: d => viewNote(d.id),
   toggleFilters: () => { ui.tx.filtersOpen = !ui.tx.filtersOpen; const f = $('#txFilters'); if (f) f.classList.toggle('collapsed', !ui.tx.filtersOpen); },
   toggleCustFilters: () => { ui.cust.filtersOpen = !ui.cust.filtersOpen; const f = $('#custFilters'); if (f) f.classList.toggle('collapsed', !ui.cust.filtersOpen); },
   /* v2.5.2 — সার্চ আইকন (ফোন): 🔍 চাপলে পুরো-চওড়া ফিল্ড খোলে,
@@ -3963,7 +4137,7 @@ const actions = {
       refreshProofBadges();
     } else toast(t('proof.invalid'), true);
   },
-  delTxForm: async d => { const tx = db.tx.find(x => x.id === d.id); if (await confirmBox(esc(t('tx.delConfirm')))) { if (Alarm) Alarm.cancel(d.id).catch(() => {}); db.tx = db.tx.filter(tx => tx.id !== d.id); Sync.markDeleted(db, 'tx', d.id); closeModal(); commit(t('tx.deleted')); if (tx) audit('tx.delete', custName(tx.customerId) + ' — ' + fdate(tx.date) + ' · ৳' + N(tx.paid)); } },
+  delTxForm: async d => { const tx = db.tx.find(x => x.id === d.id); if (await confirmBox(esc(t('tx.delConfirm')))) { if (Alarm) Alarm.cancel(d.id).catch(() => {}); const wasCf = tx && tx.status === 'Carry Forward'; if (wasCf) C.voidCarryForward(db, tx); db.tx = db.tx.filter(tx => tx.id !== d.id); Sync.markDeleted(db, 'tx', d.id); closeModal(); commit(t('tx.deleted'), wasCf ? [{ type: 'customers', id: tx.customerId }] : undefined); if (tx) audit('tx.delete', custName(tx.customerId) + ' — ' + fdate(tx.date) + ' · ৳' + N(tx.paid)); } },
   delCustForm: async d => {
     const c = custById(d.id); if (!c) return;
     const n = db.tx.filter(tx => tx.customerId === d.id).length;
@@ -3977,7 +4151,7 @@ const actions = {
     }
   },
   delFundForm: async d => { const f = db.fund.find(x => x.id === d.id); if (await confirmBox(esc(t('fund.delConfirm')))) { db.fund = db.fund.filter(f => f.id !== d.id); Sync.markDeleted(db, 'fund', d.id); closeModal(); commit(t('fund.deleted')); if (f) audit('fund.delete', (f.source || '—') + ': $' + f.usd + ' @ ' + f.rate); } },
-  delTx: async d => { const tx = db.tx.find(x => x.id === d.id); if (await confirmBox(esc(t('tx.delConfirm')))) { if (Alarm) Alarm.cancel(d.id).catch(() => {}); closeModal(); db.tx = db.tx.filter(tx => tx.id !== d.id); Sync.markDeleted(db, 'tx', d.id); commit(t('tx.deleted')); if (tx) audit('tx.delete', custName(tx.customerId) + ' — ' + fdate(tx.date) + ' · ৳' + N(tx.paid)); } },
+  delTx: async d => { const tx = db.tx.find(x => x.id === d.id); if (await confirmBox(esc(t('tx.delConfirm')))) { if (Alarm) Alarm.cancel(d.id).catch(() => {}); const wasCf = tx && tx.status === 'Carry Forward'; if (wasCf) C.voidCarryForward(db, tx); closeModal(); db.tx = db.tx.filter(tx => tx.id !== d.id); Sync.markDeleted(db, 'tx', d.id); commit(t('tx.deleted'), wasCf ? [{ type: 'customers', id: tx.customerId }] : undefined); if (tx) audit('tx.delete', custName(tx.customerId) + ' — ' + fdate(tx.date) + ' · ৳' + N(tx.paid)); } },
   /* v2.5.5 — NO settleTx / unsettleTx actions any more: there is no
      Settled state to settle into or reopen from. Marking a transaction
      'Completed' (status dropdown / txForm) makes its leftover
@@ -4154,7 +4328,10 @@ const actions = {
       FirebaseSync.writeLocalAuthFlag(u);
       markGoogleLogin(true); // Google অ্যাকাউন্ট যুক্ত হলো (Drive টোকেন আলাদা — markDriveTokenFlag দেখুন)
       markDriveTokenFlag();
-      scheduleFirstBridgeCycle(); /* v2.4.1 (F6): Google লগইন হলো — প্রথম bridge চক্র ~৬০ সেকেন্ডে */
+      /* v2.7.0 — তাজা সাইন-ইনের পর পুরনো expired অবস্থা মোছা হয়
+         আর যাচাই-চক্র জোর করে ৫ সেকেন্ডে চালানো হয়। */
+      clearStaleDriveError();
+      scheduleFirstBridgeCycle(5000, true); /* v2.4.1 (F6): Google লগইন হলো — প্রথম bridge চক্র ~৬০ সেকেন্ডে */
       if (line) line.textContent = t('auth.loggedIn');
       toast(t('auth.loggedIn'));
       if (gateShown) openGate(); else render();
@@ -4195,7 +4372,10 @@ const actions = {
       if (u && u.pendingRedirect) { toast(t('auth.googleRedirecting')); return; }
       markGoogleLogin(true); // Google অ্যাকাউন্ট যুক্ত হলো (Drive টোকেন আলাদা — markDriveTokenFlag দেখুন)
       markDriveTokenFlag();
-      scheduleFirstBridgeCycle(); /* v2.4.1 (F6): Google লিংক হলো — প্রথম bridge চক্র ~৬০ সেকেন্ডে */
+      /* v2.7.0 — তাজা লিঙ্কের পর পুরনো expired অবস্থা মোছা হয়
+         আর যাচাই-চক্র জোর করে ৫ সেকেন্ডে চালানো হয়। */
+      clearStaleDriveError();
+      scheduleFirstBridgeCycle(5000, true); /* v2.4.1 (F6): Google লিংক হলো — প্রথম bridge চক্র ~৬০ সেকেন্ডে */
       if (line) line.textContent = t('auth.linked');
       toast(t('auth.linked'));
       render();
@@ -4465,8 +4645,11 @@ window.__CMSDB_TEST__ = {
   setForcePhoneForTest: (on) => { testForcePhone = !!on; },
   /* v2.5.9 (item 48) — ফোনে PDF সংরক্ষণ/শেয়ার পথের smoke হুক:
      Electron-এ downloadPdfDoc প্রথমে printPdf নেয়, তাই ফোনের
-     savePdfOnPhone পথটি সরাসরি ডাকা হয় (মক Capacitor দিয়ে)। */
+     savePdfOnPhone পথটি সরাসরি ডাকা হয় (মক Capacitor দিয়ে)।
+     v2.7.0 — downloadPdfDoc-ও হুক করা হলো: আসল ডিসপ্যাচ পথ
+     (isCapacitorEnv চেক) smoke-এ পরীক্ষা করা যায়। */
   savePdfOnPhone: (doc) => savePdfOnPhone(doc),
+  downloadPdfDoc: (doc) => downloadPdfDoc(doc),
   /* v2.6.0 (alarm) — smoke হুক: ডায়ালগ খোলা, সরাসরি অ্যালার্ম
      বসানো (অতীতের due-অ্যালার্ম বানাতে — ডায়ালগ অতীত সময় নেয়
      না), due-চেক, reconcile, ব্যানারের অবস্থা, নোটিফিকেশন
@@ -4548,7 +4731,7 @@ window.addEventListener('offline', () => updateSyncPill());
       if (ru && ru.error) { // redirect-এ account-exists — credential ধরে রাখা হলো, ইমেইল+পাসওয়ার্ডে লগইন করলে লিঙ্ক হবে
         pendingGoogleCredential = ru.error.credential || null;
         pendingGoogleEmail = ru.error.email || '';
-      } else if (ru) { fbUser = ru; markGoogleLogin(true); markDriveTokenFlag(); /* redirect-এ Google দিয়েই ফেরা হয়েছে */ }
+      } else if (ru) { fbUser = ru; markGoogleLogin(true); markDriveTokenFlag(); /* redirect-এ Google দিয়েই ফেরা হয়েছে */ clearStaleDriveError(); scheduleFirstBridgeCycle(5000, true); /* v2.7.0 — redirect-সাইন-ইনের পর পুরনো expired অবস্থা মোছা + যাচাই-চক্র */ }
     } catch (e) { /* redirect নেই / SDK লোড হয়নি — নিচে waitForAuthUser দেখবে */ }
     if (!fbUser) {
       try {
