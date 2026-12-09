@@ -1,3 +1,40 @@
+# CHANGELOG_FIXES.md — v2.7.1 (Carry Forward প্রবাহের সংশোধন — বোতাম সরানো + পুরনো ক্যাম্পেইনের সংখ্যা অপরিবর্তিত + শুধু ব্যবহার করলেই finalization + অ্যালার্ম "Will ring at" কনট্রাস্ট ঠিক)
+
+> **শাখা:** `dev/v2.7.1` (ভিত্তি v2.7.0 master `0887eda`)। **কোড কমিট:** `66bd742` (২৮টি ফাইল, +902/−426)। **সংস্করণ সর্বত্র:** 2.7.1 / Android versionCode 35। **GitHub-এ push করা হয়নি, Release বানানো হয়নি** — ব্যবহারকারীর অনুমতি ছাড়া হবে না।
+>
+> **ব্যবহারকারীর রিপোর্ট (10 Dec 2026, নিজের ডিভাইস থেকে — ground truth, ~04:21; সংশোধন ~04:28; উদাহরণ ~04:31):** v2.7.0-এর Carry Forward ভুল ছিল তিনভাবে — (১) Total Spend-এর পাশে Carry Forward বোতাম থাকা যাবে না; (২) Carry Forward-এর পর পুরনো ক্যাম্পেইনের সংখ্যা বদলাবে না (Received $28.21, Used $16.12, Remaining $12.09, Paid ৳5,000 — ইসরাতের ক্যাম্পেইন); (৩) পুরনো ক্যাম্পেইন Completed হবে শুধু তখনই, যখন নতুন ক্যাম্পেইন আসলেই জমা টাকা ব্যবহার করবে — Regular জমায় জমা টাকা ছোঁয়া যাবে না; একাধিক জমা থাকলে কোনটা ব্যবহার করবেন তা বেছে নিতে হবে। আর (৪) অ্যালার্মের "Will ring at" লেখা সাদা-সাদা, পড়া যায় না।
+>
+> **আর্থিক নিয়ম (অপরিবর্তনীয়):** Complete-এর Additional Profit আচরণ একদম বদলায়নি — Complete মানে done, বাকি নিজে থেকে Additional Profit (live হিসাব, snapshot নয়), শুধু Dashboard-এর আলাদা masked সেকশনে; Main Profit/margin অপরিবর্তিত। carried ডলার কখনো Additional Profit নয়; ফান্ড ছোঁয়া হয় না; profit credit-এ বাদ যায়।
+
+## পরীক্ষার সারাংশ
+
+- **`npm test`:** **৩৬০ PASS, ০ FAIL**, exit 0 (ভিত্তি v2.7.0: ৩৫৩ PASS; নতুন: `test/carry-forward.test.js` নতুন করে লেখা ২০টি চেক, `test/review-fixes-271.test.js` ৫টি চেক; প্রতি রিলিজে আপডেট হওয়া ভার্সন-পিন টেস্টগুলো 2.7.1 / code 35-এ আনা হয়েছে)।
+- **Headless Electron smoke:** PENDING — BUILD-REPORT-271.md দেখুন (src রান + packaged asar রান, PC 1280px + ফোন 360px/320px)।
+- **যা যাচাই হয়নি (স্পষ্ট করে):** আসল Android ফোনে অ্যাপ-বন্ধ অবস্থায় অ্যালার্ম বাজা, রিস্টার্টের পর অ্যালার্ম থাকা, লাইভ PC ↔ ফোন অ্যালার্ম সিঙ্ক; আসল ফোনে PDF সেভ/শেয়ার; লাইভ Google-এ PC নীরব re-auth; লাইভ Firestore-এ আসল PC ↔ আসল ফোন দুই ডিভাইসে Carry Forward সিঙ্ক (কোডে whole-customer doc-এর অংশ — লাইভ বাকি)।
+
+## স্ক্রিনশট যাচাই (PENDING — BUILD-REPORT-271.md দেখুন)
+
+## কী বানানো/ঠিক হয়েছে
+
+### ১. Carry Forward প্রবাহের সংশোধন (ব্যবহারকারীর রিপোর্ট, spec-এ `## CORRECTION` সেকশন যোগ)
+
+- **বোতাম সরানো:** `carryForwardTx(id)` ডায়ালগ + `carryFwd` dispatch মুছে দেওয়া হয়েছে — কার্ড/টেবিল/detail-এ আর Carry Forward বোতাম নেই। শুধু View → Edit → স্ট্যাটাস dropdown-এ "Carry Forward" বেছে নেওয়া যায়।
+- **HOLDING স্ট্যাটাস:** Carry Forward-এর পর পুরনো ক্যাম্পেইনের সংখ্যা হুবহু আগের মতো (Received/Used/Remaining/Paid অপরিবর্তিত); বাকি ডলার ওই কাস্টমারের নামে HELD থাকে, কোথাও যায় না। `calcTx`-এ CF-র `remaining = leftover` (আগে 0 ছিল), `additionalProfit = 0`, `carriedOut = 0`। আংশিক carry নেই — `applyCarryForward(db, tx)`-এ আর amount প্যারামিটার নেই, সবসময় পুরো বাকিটাই held হয়। $0 বাকি carry করা যায় না (UI + bridge — দুই জায়গাতেই `cf.noLeftover` দিয়ে save ব্লক)।
+- **Finalization শুধু ব্যবহার করলেই:** নতুন ক্যাম্পেইন deposit type "Carry forward" দিয়ে বানালে তবেই পুরনো ক্যাম্পেইন AUTOMATICALLY Completed হয় — Received = Used (100%), Paid = ব্যবহৃত ডলারের টাকা; নতুন ক্যাম্পেইন শুরু হয় carried ডলার + তার টাকা নিয়ে, Used $0, Remaining = carried ডলার, "Includes $X carried forward from [পুরনো ক্যাম্পেইন]" লাইনসহ। আসল ৳5,000 ভাগ হয় (ইসরাতের উদাহরণ: ৳2,858 + ৳2,143 = ৳5,001 — rounding-এর মধ্যে)। সূত্র: BDT = dollars × rate / (1 − margin), সোর্স লেনদেনের নিজের rate/margin দিয়ে। নতুন হেলপার: `bdtForDollars`, `carryForwardSplit` (read-only ভাগ — প্রতি সোর্সের BDT, ডলার-ভারিত গড় rate/marginPct), `finalizeCarriedSources`।
+- **Regular জমায় ছোঁয়া হয় না (সংশোধন ~04:28):** deposit-type পছন্দ ডিফল্ট Regular, স্পষ্টভাবে বেছে নিতে হয় — held credit কখনো auto-consume হয় না। জমা টাকা ওই কাস্টমারের যেকোনো পরের ক্যাম্পেইনে ব্যবহার করা যায় (একসঙ্গে দুটি ক্যাম্পেইন চললেও — একটিতে নতুন টাকা, আরেকটিতে জমা টাকা — কোনো গোলমাল নেই)।
+- **একাধিক জমা:** একই কাস্টমারের একাধিক ক্যাম্পেইন থেকে জমা থাকলে সেগুলো কাস্টমার রেকর্ডে LIST হিসেবে থাকে; নতুন ক্যাম্পেইন বানানোর সময় কোনটা ব্যবহার করবেন তা সোর্স পিকার দিয়ে বেছে নিতে হয় (সোর্স ক্যাম্পেইন + পরিমাণ দেখিয়ে); একটা ব্যবহার করলে শুধু ওর সোর্সটাই finalize হয়। একটাই জমা থাকলে সরাসরি ব্যবহার হয়। খরচ হয় সোর্স দিয়ে (`consumeHeldEntry(db, customer, sourceTxId)` — পুরো এন্ট্রি, আংশিক নয়); পুরনো amount-ভিত্তিক `consumeHeldCredit` FIFO সর্বত্র তুলে দেওয়া হয়েছে।
+- **Bridge:** `update_transaction` status 'Carry Forward' নেয় (নতুন মান থেকে leftover যাচাই করে, পুরনো held void করে, বর্তমান leftover আবার hold করে — তাই CF ক্যাম্পেইনের paid/rate বদলালেও held পরিমাণ ঠিক হয়); ফলাফলে `carriedForwardUsd` এখন ওই ক্যাম্পেইনের জন্য HELD ডলার (আগের `carriedOut` নয়)। `add_transaction`-এ নতুন ঐচ্ছিক `depositType: 'carry'` + ঐচ্ছিক `sourceTxId` (একটাই জমা থাকলে সরাসরি; একাধিক আর `sourceTxId` না দিলে reject; `carry` + paid/rate দিলে reject)। `get_data` পুরো কাস্টমার রেকর্ড দেয় (`carriedForward`-সহ), তাই bridge থেকে জমার তালিকা দেখে বেছে নেওয়া যায়।
+- **i18n:** মুছে দেওয়া কী (EN+BN): `cf.button`, `cf.title`, `cf.leftover`, `cf.amountLabel`, `cf.note`, `cf.done`, `cf.carryAmountLabel`, `cf.depositRegularHint`, `cf.heldEmpty`। বদলানো: `cf.depositCarryHint` (টাকার মান সোর্সের নিজের rate/margin থেকে; নতুন margin/rate কাটা হয় না), `cf.invalidAmount`, `cf.heldTotal`, `cf.carriedLine`। নতুন: `cf.carrySourceLabel`।
+- **টেস্ট:** `test/carry-forward.test.js` নতুন করে লেখা (২০টি চেক — ইসরাতের ফিক্সচার, BDT ভাগ, সংশোধন a/c/d, recursion A/B, profit-credit বাদ, ফান্ড অপরিবর্তিত, কাস্টমার সামারি, গার্ড, void, backward compat, আগের maths pinned, UI + bridge wiring, i18n parity); `test/review-fixes-271.test.js` (৫টি চেক — বোতাম নেই, bridge-এ Israt-এর সংখ্যা অপরিবর্তিত, bridge-এ regular বনাম carry + একাধিক জমায় সোর্স বাছাই, অ্যালার্ম কনট্রাস্ট CSS, core wiring + spec CORRECTION)।
+
+### ২. অ্যালার্ম "Will ring at" কনট্রাস্ট ঠিক
+
+- **মূল কারণ:** `.alarm-preview`-এর `background: var(--card2, #f7f8fc)` — কিন্তু `--card2` কোথাও define করা নেই, তাই পটভূমি সবসময় প্রায়-সাদা `#f7f8fc` হতো; অক্ষরের রঙ `var(--ink)` — অন্ধকার থিমে প্রায়-সাদা `#e8ecf8` (সাদা-সাদা, পড়া যায় না)। হালকা থিমে পড়া যেত, তাই ধরা পড়েনি।
+- **ঠিক (ব্যবহারকারীর পরামর্শ অনুযায়ী):** `.alarm-preview`-এ এখন Save বোতামের গ্রেডিয়েন্ট — `background: var(--grad); color: #fff` (`.btn.pri`-এর মতোই), দুই থিমেই পড়া যায়। কাস্টম-নোট input যাচাই করা হয়েছে — `var(--card)`/`var(--ink)` থিম-সচেতন, ঠিক আছে, কিছু বদলানো হয়নি।
+- **ফাইল:** `src/styles.css` (`.alarm-preview` নিয়মটিই)।
+
+---
+
 # CHANGELOG_FIXES.md — v2.7.0 (নতুন ফিচার: Carry Forward — বাকি ডলার পরের ক্যাম্পেইনে + অ্যালার্ম কাস্টম-নোট ঠিক + ফোনে PDF ঠিক + Drive টোকেন মেয়াদোত্তীর্ণ ঠিক)
 
 > **শাখা:** `dev/v2.7.0` (ভিত্তি v2.6.0 master `829f35d`)। **কোড কমিট:** `4cf4c05` (৩৫টি ফাইল, +1341/−210)। **সংস্করণ সর্বত্র:** 2.7.0 / Android versionCode 34। **GitHub-এ push করা হয়নি, Release বানানো হয়নি** — ব্যবহারকারীর অনুমতি ছাড়া হবে না।
