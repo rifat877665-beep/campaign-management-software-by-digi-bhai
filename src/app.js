@@ -120,12 +120,16 @@ const ICONS = {
   chevR: '<polyline points="9 18 15 12 9 6"/>',
   /* v2.5.8, item 32 — Settings গিয়ার (Feather): হেডারের গিয়ার
      এখন এই আইকনই ব্যবহার করে, যাতে সব আইকন একই সেটের হয়। */
-  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>'
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  /* v2.6.0 (alarm) — ঘণ্টা/অ্যালার্ম (Feather bell): ক্যাম্পেইন
+     কার্ডের অ্যালার্ম বাটন। চালু থাকলে .alarm-on (অ্যাম্বার)। */
+  alarm: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>'
 };
 const ic = n => `<svg class="ic-svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 const isElectron = () => !!(window.api && window.api.load);
 const Proofs = window.Proofs;
 const Audit = window.Audit;
+const Alarm = window.Alarm; /* v2.6.0 — অ্যালার্ম সিস্টেম (src/alarm.js) */
 const Report = window.Report; /* v2.3.0 Phase 2 — দৈনিক ব্যালেন্স রিপোর্ট + সকালের সারাংশ (pure লজিক, src/report.js) */
 
 /* ---------- পেমেন্ট প্রুফ 📎 (LOCAL-ONLY v1, v2.2.0 Phase B) ----------
@@ -403,6 +407,10 @@ async function doSync(manual, opts) {
          state.json-এ যাবে, যাতে Mumax দেখতে পায়। */
       scheduleBridgeStateRefresh();
       render();
+      /* v2.6.0 (alarm) — অন্য ডিভাইস থেকে আসা (pull) অ্যালার্মও
+         এই ডিভাইসে শিডিউল করতে হবে (PC-তে সেট করা অ্যালার্ম
+         ফোনে বাজবে, উল্টোটাও)। */
+      reconcileAlarms().catch(() => {});
       return { ok: true, pushed: pendingBefore, pulled: !!r.pulled };
     }
     if (manual && !quiet) toast(r.reason === 'cloud-off' ? t('sync.noCloud') : t('sync.failed'), true);
@@ -1697,6 +1705,21 @@ async function processBridgeCommandFile(client, folderId, file) {
        সিঙ্কে তোলা হয় — নইলে মোছা রেকর্ড অন্য ডিভাইসে থেকে যেত।
        (হাতে মোছার অ্যাকশনগুলো আগের মতোই নিজে markDeleted ডাকে।) */
     for (const tb of (out.tombstones || [])) Sync.markDeleted(db, tb.type, tb.id);
+    /* v2.6.0 (alarm) — bridge-এ status Completed হলে অ্যালার্ম
+       অটো-বাতিল; মুছে ফেলা transaction-এর OS শিডিউলও বাতিল। */
+    if (Alarm) {
+      for (const ch of (out.outbox || [])) {
+        if (ch.type !== 'tx') continue;
+        const btx = db.tx.find(x => x.id === ch.id);
+        if (btx && btx.status === 'Completed' && Alarm.applyCompleted(btx)) {
+          Alarm.cancel(btx.id).catch(() => {});
+          audit('alarm.cancel', custName(btx.customerId) + ' — Completed (bridge)');
+        }
+      }
+      for (const tb of (out.tombstones || [])) {
+        if (tb.type === 'tx') Alarm.cancel(tb.id).catch(() => {});
+      }
+    }
     if (db.settings) db.settings._updatedAt = new Date().toISOString();
     await Store.save(db).catch(() => {});
     scheduleSync();
@@ -2286,6 +2309,16 @@ function spentPctOf(k) { return k.dollars > 0 ? Math.max(0, Math.min(100, k.used
 function spentBarClsOf(k) { if (k.complete) return 'b'; const q = usedPct(k.usedShown, k.dollars); return q.cls || 'g'; }
 function txUsedPctHtml(k) { return usedPctHtml(k.usedShown, k.dollars, undefined, k.complete); }
 
+/* v2.6.0 (alarm) — ক্যাম্পেইন কার্ড/সারির অ্যালার্ম বাটন (ঘণ্টা
+   আইকন)। চালু থাকলে অ্যাম্বার + টাইটেলে বাজার সময়। Completed
+   ক্যাম্পেইনে অ্যালার্ম থাকে না (অটো-বাতিল), তাই বাটনও নেই —
+   spend বাটনের মতোই নিয়ম (item 17)। */
+function alarmBtnHtml(tx) {
+  if (!tx || tx.status === 'Completed') return '';
+  const a = (Alarm && Alarm.normalizeAlarm) ? Alarm.normalizeAlarm(tx.alarm) : null;
+  const on = !!(a && a.enabled);
+  return `<button class="btn sm icon-only alarm-btn${on ? ' on' : ''}" data-act="alarm" data-id="${tx.id}" title="${esc(t('alarm.title'))}${on ? ' · ' + esc(Alarm.formatFireTime(a.fireAt)) : ''}" aria-label="${esc(t('alarm.title'))}">${ic('alarm')}</button>`;
+}
 function txTable() {
   const rows = txRows();
   if (!rows.length) return `<div class="empty">${db.tx.length ? esc(t('tx.emptySearch')) : esc(t('tx.emptyNone'))}${ui.tx.q ? `<div style="margin-top:12px"><button class="btn" data-act="clearTxSearch">${esc(t('tx.clearSearch'))}</button></div>` : ''}</div>`;
@@ -2312,7 +2345,7 @@ function txTable() {
   const marginCell = k => marginVisible ? `${bdt(k.marginCost)} <small class="muted">(${N(k.marginPct || 0)}%)</small>` : '•••';
   return `<table><thead><tr><th>${esc(t('common.date'))}</th><th class="name-col">${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.marginCol'))}</th><th class="r">${esc(t('tx.rateCol'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th><th class="spent-col">${esc(t('tx.spentCol'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>
   ${rows.map(tx => { const k = K(tx); return `<tr class="${k.complete ? 'tx-completed' : ''}"><td>${fdate(tx.date)}</td><td class="name-col"><b>${esc(custName(tx.customerId))}</b></td><td>${esc(tx.page)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${marginCell(k)}</td><td class="r">${N(k.rate)}</td><td class="r">${usd(k.dollars)}</td><td class="r">${usd(k.usedShown)} ${txUsedPctHtml(k)}</td><td class="r ${negCls(k.remaining)}">${usd(k.remaining)}</td><td class="spent-col"><div class="pbar-wrap"><div class="pbar ${barCls(k)}"><i style="width:${pct(k).toFixed(0)}%"></i></div><small>${pct(k).toFixed(0)}%</small></div></td><td>${settleBadge(tx, k)}</td>
-  <td class="act"><button class="btn sm" data-act="viewTx" data-id="${tx.id}" title="${esc(t('tx.viewTitle'))}">${ic('eye')} ${esc(t('common.view'))}</button>${tx.status !== 'Completed' ? `<button class="btn sm" data-act="addUse" data-id="${tx.id}" title="${esc(t('tx.addSpendTitle'))}">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="setTotalSpend" data-id="${tx.id}" title="${esc(t('tx.setTotalSpendTitle'))}">${esc(t('tx.setTotalSpend'))}</button>` : ''}<button class="btn sm icon-only" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" title="${esc(t('proof.view'))}" style="display:none">${ic('clip')}</button><button class="btn sm icon-only" data-act="profile" data-id="${tx.customerId}" title="${esc(t('common.viewProfile'))}" aria-label="${esc(t('common.viewProfile'))}">${ic('user')}</button></td></tr>`; }).join('')}
+  <td class="act"><button class="btn sm" data-act="viewTx" data-id="${tx.id}" title="${esc(t('tx.viewTitle'))}">${ic('eye')} ${esc(t('common.view'))}</button>${tx.status !== 'Completed' ? `<button class="btn sm" data-act="addUse" data-id="${tx.id}" title="${esc(t('tx.addSpendTitle'))}">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="setTotalSpend" data-id="${tx.id}" title="${esc(t('tx.setTotalSpendTitle'))}">${esc(t('tx.setTotalSpend'))}</button>` : ''}<button class="btn sm icon-only" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" title="${esc(t('proof.view'))}" style="display:none">${ic('clip')}</button><button class="btn sm icon-only" data-act="profile" data-id="${tx.customerId}" title="${esc(t('common.viewProfile'))}" aria-label="${esc(t('common.viewProfile'))}">${ic('user')}</button>${alarmBtnHtml(tx)}</td></tr>`; }).join('')}
   <tr style="font-weight:800;background:rgba(79,70,229,.06)"><td colspan="3">${esc(t('tx.totalRow'))} (${rows.length})</td><td class="r">${bdt(tot.p)}</td><td class="r">${marginVisible ? bdt(tot.m) : '•••'}</td><td></td><td class="r">${usd(tot.d)}</td><td class="r">${usd(tot.u)} ${usedPctHtml(tot.u, tot.d)}</td><td class="r">${usd(tot.d - tot.u)}</td><td class="spent-col"></td><td colspan="2"></td></tr></tbody></table>`;
 }
 /* ফোনের লেনদেন কার্ড (প্ল্যান §2.3): নাম + তারিখ, টাকার লাইন
@@ -2340,7 +2373,7 @@ function txCards() {
     <div class="pc-money"><div class="pc-amounts"><span>${bdt(k.paid)} → ${usd(k.dollars)}</span><span class="muted">${esc(t('tx.usedCol'))} ${usd(k.usedShown)}</span></div><div class="pc-remaining"><small class="muted">${esc(t('tx.leftCol'))}</small><br><b class="amt ${negCls(k.remaining)}">${usd(k.remaining)}</b></div></div>
     <div class="pbar-wrap"><div class="pbar ${spentBarClsOf(k)}"><i style="width:${pct.toFixed(0)}%"></i></div><small>${k.complete ? `<span class="used-pct b">${pct.toFixed(0)}%</span>` : pct.toFixed(0) + '%'} · ${settleBadge(tx, k)}</small></div>
     <!-- v2.5.7 (items 17+25) — ONE action row: View first; spend buttons only for active orders (Completed-এ আর খরচ নেই); Edit/Delete শুধু View-এর ভেতরে। -->
-    <div class="pc-actions"><button class="btn" data-act="viewTx" data-id="${tx.id}">${ic('eye')} ${esc(t('common.view'))}</button>${tx.status !== 'Completed' ? `<button class="btn" data-act="setTotalSpend" data-id="${tx.id}">${esc(t('tx.setTotalSpend'))}</button><button class="btn" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button>` : ''}<button class="btn sm icon-only" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}" aria-label="${esc(t('tx.viewNote'))}">${ic('note')}</button><button class="btn sm icon-only" data-act="profile" data-id="${tx.customerId}" title="${esc(t('common.viewProfile'))}" aria-label="${esc(t('common.viewProfile'))}">${ic('user')}</button><button class="btn" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">${ic('clip')}</button></div>
+    <div class="pc-actions"><button class="btn" data-act="viewTx" data-id="${tx.id}">${ic('eye')} ${esc(t('common.view'))}</button>${tx.status !== 'Completed' ? `<button class="btn" data-act="setTotalSpend" data-id="${tx.id}">${esc(t('tx.setTotalSpend'))}</button><button class="btn" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button>` : ''}<button class="btn sm icon-only" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}" aria-label="${esc(t('tx.viewNote'))}">${ic('note')}</button><button class="btn sm icon-only" data-act="profile" data-id="${tx.customerId}" title="${esc(t('common.viewProfile'))}" aria-label="${esc(t('common.viewProfile'))}">${ic('user')}</button>${alarmBtnHtml(tx)}<button class="btn" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">${ic('clip')}</button></div>
   </article>`;
   }).join('');
 }
@@ -2421,7 +2454,16 @@ function txForm(tx) {
       const rec = { date: d.date, customerId: d.customerId, page: d.page.trim(), paid: +d.paid, rate: +d.rate, marginPct: +d.marginPct || 0, used: +d.used || 0, status: d.status, note: d.note.trim() };
       if (tx) {
         const oldUsed = +tx.used || 0, oldPaid = +tx.paid || 0, oldStatus = tx.status;
-        Object.assign(tx, rec); await commit(t('tx.updated'), [{ type: 'tx', id: tx.id }]);
+        Object.assign(tx, rec);
+        /* v2.6.0 (alarm) — Completed হলে অ্যালার্ম অটো-বাতিল (OS
+           শিডিউলও বাতিল); ব্যবহারকারীকে জানানো হয়। */
+        let alarmCancelled = false;
+        if (rec.status === 'Completed' && Alarm && Alarm.applyCompleted(tx)) {
+          alarmCancelled = true;
+          Alarm.cancel(tx.id).catch(() => {});
+          audit('alarm.cancel', custName(tx.customerId) + ' — Completed');
+        }
+        await commit(alarmCancelled ? t('alarm.autoCancelled') : t('tx.updated'), [{ type: 'tx', id: tx.id }]);
         const nm = custName(tx.customerId);
         audit('tx.edit', oldUsed !== rec.used ? nm + ': Used $' + oldUsed.toFixed(2) + ' → $' + rec.used.toFixed(2)
           : oldPaid !== rec.paid ? nm + ': Paid ৳' + N(oldPaid) + ' → ৳' + N(rec.paid)
@@ -2776,11 +2818,11 @@ async function viewSettings(v, top) {
      ইমপোর্ট → WhatsApp টেমপ্লেট → Diagnostics (ভাঁজ করা) → Delete
      (একদম নিচে)। কিছুই মোছা হয়নি — শুধু সাজানো হয়েছে। */
   v.innerHTML = `<div class="set-stack">
-  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.9')}</span></div>
+  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.6.0')}</span></div>
     <div class="about-logo"><img src="assets/logo-full.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))}</p>
     <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
-    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.9')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint" style="margin-top:6px">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
+    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.6.0')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint" style="margin-top:6px">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
     ${updaterState.downloading ? `<div class="row" style="margin-top:8px;align-items:center;gap:8px"><progress id="updProgress" max="100" value="0" style="flex:1;height:14px"></progress><span id="updProgressTxt" class="muted">${esc(t('upd.downloading'))}</span></div>` : ''}
     <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
     ${updaterState.downloadedPath && String(updaterState.downloadedPath).startsWith('browser:') ? `<p class="hint">${esc(t('upd.browserDownloading'))}</p>` : (updaterState.downloadedPath ? `<p class="hint">${esc(t('upd.manualFile'))}: ${esc(updaterState.downloadedPath)}<br>${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : (updaterState.status === 'available' ? `<p class="hint">${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : ''))}
@@ -3384,6 +3426,269 @@ function showInvoice(custId) {
     </div>`
   });
 }
+/* ---------- অ্যালার্ম সিস্টেম (v2.6.0) ----------
+   প্রতি ক্যাম্পেইনে একটা অ্যালার্ম (ঘণ্টা আইকন): অন/অফ + টাইম সেট
+   (তারিখ দিয়ে / এত দিন-ঘণ্টা-মিনিট পরে), ছোট নোট (প্রি-লোডেড ৮ চিপ
+   + কাস্টম লেখা; কাস্টম লিখলে কাস্টমটাই চলে)।
+   ফোনে OS-লেভেলে শিডিউল (Alarm.schedule → LocalNotifications) —
+   অ্যাপ বন্ধ থাকলেও বাজে (MANDATORY)। PC-তে সফটওয়্যার খোলা থাকলে
+   ইন-অ্যাপ ব্যানার + শব্দ; বন্ধ থাকলে কিছুই নয়। বাজার সময় দেখানোর
+   ক্রম: নাম → নোট → অ্যালার্ম। Dismiss / Snooze ১/২/৩ ঘণ্টা /
+   ক্যাম্পেইনে যান। Completed হলে অ্যালার্ম অটো-বাতিল।
+   v1: একবারের অ্যালার্মই (repeat নয়)। */
+const alarmBannerShownIds = new Set();
+let alarmCheckTimer = null;
+function alarmLabels() {
+  return { dismiss: t('alarm.dismiss'), snooze1: t('alarm.snooze1'), snooze2: t('alarm.snooze2'), snooze3: t('alarm.snooze3') };
+}
+async function scheduleAlarmForTx(tx) {
+  if (!Alarm || !tx) return { ok: false, reason: 'no-alarm-module' };
+  return Alarm.schedule(tx, custName(tx.customerId), alarmLabels());
+}
+function p2(n) { return String(n).padStart(2, '0'); }
+function updateAlarmPreview(ov) {
+  const p = ov.querySelector('#alarmPreview'); if (!p || !Alarm) return;
+  const on = ov.querySelector('[name="alarmOn"]');
+  if (on && !on.checked) { p.textContent = t('alarm.off'); return; }
+  const modeEl = ov.querySelector('[name="alarmMode"]:checked');
+  const mode = modeEl ? modeEl.value : 'date';
+  let r;
+  if (mode === 'relative') {
+    r = Alarm.computeFireTime('relative', {
+      days: ov.querySelector('[name="alarmDays"]').value,
+      hours: ov.querySelector('[name="alarmHours"]').value,
+      minutes: ov.querySelector('[name="alarmMinutes"]').value
+    });
+  } else {
+    r = Alarm.computeFireTime('date', {
+      date: ov.querySelector('[name="alarmDate"]').value,
+      time: ov.querySelector('[name="alarmTime"]').value
+    });
+  }
+  p.textContent = r.error ? t(r.error === 'empty' ? 'alarm.invalidEmpty' : 'alarm.invalidPast')
+    : t('alarm.willRing') + ': ' + Alarm.formatFireTime(r.fireAt);
+}
+function openAlarmDialog(txId) {
+  const tx = db.tx.find(x => x.id === txId); if (!tx || !Alarm) return;
+  if (tx.status === 'Completed') { toast(t('alarm.completedNoAlarm'), true); return; }
+  const a = Alarm.normalizeAlarm(tx.alarm);
+  const now = new Date();
+  let dateVal, timeVal, relD = 0, relH = 0, relM = 0;
+  if (a) {
+    const d = new Date(a.fireAt);
+    dateVal = d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+    timeVal = p2(d.getHours()) + ':' + p2(d.getMinutes());
+    const diffMin = Math.max(0, Math.round((a.fireAt - Date.now()) / 60000));
+    relD = Math.floor(diffMin / 1440); relH = Math.floor((diffMin % 1440) / 60); relM = diffMin % 60;
+  } else {
+    const d1 = new Date(now.getTime() + 3600000);
+    dateVal = d1.getFullYear() + '-' + p2(d1.getMonth() + 1) + '-' + p2(d1.getDate());
+    timeVal = p2(d1.getHours()) + ':' + p2(d1.getMinutes());
+  }
+  const mode = (a && a.mode) || 'date';
+  const note = (a && a.note) || '';
+  const chips = Alarm.PRESET_NOTES.map(n =>
+    `<button type="button" class="note-chip${n === note ? ' on' : ''}" data-act="alarmChip" data-note="${esc(n)}">${esc(n)}</button>`).join('');
+  modal({
+    title: t('alarm.setTitle') + ' — ' + custName(tx.customerId),
+    body: `<div class="form alarm-form">
+      <label class="full alarm-toggle-row"><span>${esc(t('alarm.on'))}</span><input type="checkbox" name="alarmOn" class="alarm-toggle" ${!a || a.enabled ? 'checked' : ''}></label>
+      <div class="alarm-modes">
+        <label><input type="radio" name="alarmMode" value="date" ${mode === 'date' ? 'checked' : ''}> ${esc(t('alarm.modeDate'))}</label>
+        <label><input type="radio" name="alarmMode" value="relative" ${mode === 'relative' ? 'checked' : ''}> ${esc(t('alarm.modeRelative'))}</label>
+      </div>
+      <div id="alarmDateFields" class="${mode === 'date' ? '' : 'hidden'}">
+        <label>${esc(t('alarm.date'))} <input type="date" name="alarmDate" value="${dateVal}"></label>
+        <label>${esc(t('alarm.time'))} <input type="time" name="alarmTime" value="${timeVal}"></label>
+      </div>
+      <div id="alarmRelFields" class="${mode === 'relative' ? '' : 'hidden'}">
+        <label>${esc(t('alarm.days'))} <input type="number" name="alarmDays" min="0" max="365" value="${relD}"></label>
+        <label>${esc(t('alarm.hours'))} <input type="number" name="alarmHours" min="0" max="23" value="${relH}"></label>
+        <label>${esc(t('alarm.minutes'))} <input type="number" name="alarmMinutes" min="0" max="59" value="${relM}"></label>
+      </div>
+      <div class="alarm-preview" id="alarmPreview"></div>
+      <div class="alarm-notes"><label>${esc(t('alarm.note'))}</label>
+        <div class="note-chips">${chips}</div>
+        <input name="alarmNote" placeholder="${esc(t('alarm.notePh'))}" value="${esc(note)}" autocomplete="off">
+      </div>
+      <div id="alarmExactWarn" class="alarm-warn hidden"></div>
+    </div>`,
+    onOpen: ov => {
+      const syncMode = () => {
+        const mEl = ov.querySelector('[name="alarmMode"]:checked');
+        const m = mEl ? mEl.value : 'date';
+        const df = ov.querySelector('#alarmDateFields'), rf = ov.querySelector('#alarmRelFields');
+        if (df) df.classList.toggle('hidden', m !== 'date');
+        if (rf) rf.classList.toggle('hidden', m !== 'relative');
+        updateAlarmPreview(ov);
+      };
+      ov.oninput = () => syncMode();
+      ov.onchange = () => syncMode();
+      syncMode();
+      /* Android 12+ exact-alarm: না দিলে অ্যালার্ম দেরিতে বাজতে
+         পারে — ডায়ালগেই জানানো হয় + সেটিংস খোলার বোতাম। */
+      (async () => {
+        try {
+          const r = await Alarm.checkExactAlarm();
+          if (r && r.supported && r.status === 'denied') {
+            const w = ov.querySelector('#alarmExactWarn');
+            if (w) {
+              w.classList.remove('hidden');
+              w.innerHTML = `<span>${esc(t('alarm.exactDenied'))}</span> <button type="button" class="btn sm" data-act="alarmOpenSettings">${esc(t('alarm.openExactSettings'))}</button>`;
+            }
+          }
+        } catch (e) { /* সতর্কতা না দেখালে অ্যালার্ম তবু চলবে */ }
+      })();
+    },
+    onSave: async () => {
+      /* modal-এর data সংগ্রহ checkbox/radio-র জন্য ভরসাযোগ্য নয়
+         (value সবসময় থাকে, checked নয়) — overlay থেকেই পড়া হয়। */
+      const ov = document.querySelector('#overlay');
+      const on = ov.querySelector('[name="alarmOn"]');
+      if (!on || !on.checked) {
+        if (tx.alarm && tx.alarm.enabled) {
+          tx.alarm.enabled = false;
+          if (Alarm) Alarm.cancel(tx.id).catch(() => {});
+          audit('alarm.cancel', custName(tx.customerId));
+          await commit(t('alarm.cancelled'), [{ type: 'tx', id: tx.id }]);
+        }
+        return true;
+      }
+      const modeEl = ov.querySelector('[name="alarmMode"]:checked');
+      const m = modeEl ? modeEl.value : 'date';
+      let r;
+      if (m === 'relative') {
+        r = Alarm.computeFireTime('relative', {
+          days: ov.querySelector('[name="alarmDays"]').value,
+          hours: ov.querySelector('[name="alarmHours"]').value,
+          minutes: ov.querySelector('[name="alarmMinutes"]').value
+        });
+      } else {
+        r = Alarm.computeFireTime('date', {
+          date: ov.querySelector('[name="alarmDate"]').value,
+          time: ov.querySelector('[name="alarmTime"]').value
+        });
+      }
+      if (r.error) { toast(t(r.error === 'empty' ? 'alarm.invalidEmpty' : 'alarm.invalidPast'), true); return false; }
+      const noteVal = (ov.querySelector('[name="alarmNote"]').value || '').trim();
+      tx.alarm = { enabled: true, fireAt: r.fireAt, note: noteVal, mode: m, setAt: Date.now() };
+      await commit(t('alarm.saved'), [{ type: 'tx', id: tx.id }]);
+      audit('alarm.set', custName(tx.customerId) + ' — ' + Alarm.formatFireTime(r.fireAt) + (noteVal ? ' · ' + noteVal : ''));
+      const sr = await scheduleAlarmForTx(tx);
+      if (sr && sr.reason === 'permission-denied') toast(t('alarm.permissionDenied'), true, 8000);
+      return true;
+    }
+  });
+}
+/* বাজার সময়ের ব্যানার (নাম → নোট → অ্যালার্ম): #bridgeBanner-এর
+   মতোই #view-এর বাইরে, তাই নিজের delegated handler লাগে। একটি
+   অ্যালার্মের জবাব না দেওয়া পর্যন্ত ব্যানার থাকে; পরের due
+   অ্যালার্ম জবাবের পর checkDueAlarms()-এ দেখাবে। */
+function showAlarmBanner(tx, missed) {
+  const el = $('#alarmBanner'); if (!el || !tx || !Alarm) return;
+  const a = Alarm.normalizeAlarm(tx.alarm); if (!a) return;
+  const name = custName(tx.customerId);
+  const note = a.note ? a.note : t('alarm.noNote');
+  el.innerHTML = `<div class="ab-body"><div class="ab-name">${esc(name)}</div><div class="ab-note">${esc(note)}</div><div class="ab-time muted">${esc((missed ? t('alarm.missed') + ' · ' : '') + Alarm.formatFireTime(a.fireAt))}</div></div><div class="ab-actions"><button class="btn sm" data-act="alarmDismiss" data-id="${tx.id}">${esc(t('alarm.dismiss'))}</button><button class="btn sm" data-act="alarmSnooze" data-id="${tx.id}" data-hours="1">${esc(t('alarm.snooze1'))}</button><button class="btn sm" data-act="alarmSnooze" data-id="${tx.id}" data-hours="2">${esc(t('alarm.snooze2'))}</button><button class="btn sm" data-act="alarmSnooze" data-id="${tx.id}" data-hours="3">${esc(t('alarm.snooze3'))}</button><button class="btn sm pri" data-act="alarmGo" data-id="${tx.id}">${esc(t('alarm.goToCampaign'))}</button></div>`;
+  el.classList.remove('hidden');
+  alarmBannerShownIds.add(tx.id);
+  if (isElectron()) playAlarmSound();
+  else if (typeof navigator !== 'undefined' && navigator.vibrate) { try { navigator.vibrate(200); } catch (e) { /* ignore */ } }
+}
+function hideAlarmBanner(txId) {
+  const el = $('#alarmBanner'); if (!el) return;
+  el.classList.add('hidden'); el.innerHTML = '';
+  if (txId) alarmBannerShownIds.delete(txId);
+}
+function playAlarmSound() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const ctx = new AC();
+    const now = ctx.currentTime;
+    [0, 0.35, 0.7].forEach(off => {
+      const o = ctx.createOscillator(); const g = ctx.createGain();
+      o.frequency.value = 880; o.type = 'sine';
+      g.gain.setValueAtTime(0.0001, now + off);
+      g.gain.exponentialRampToValueAtTime(0.25, now + off + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + off + 0.3);
+      o.connect(g); g.connect(ctx.destination);
+      o.start(now + off); o.stop(now + off + 0.32);
+    });
+  } catch (e) { /* শব্দ না বাজলে ব্যানারই যথেষ্ট */ }
+}
+/* ৩০ সেকেন্ডের due-চেক (PC-তে প্রাথমিক পথ; ফোনে missed-অ্যালার্মের
+   safety net): ফোনে OS নোটিফিকেশন বাজার ৫ মিনিটের মধ্যে অ্যাপ খোলা
+   থাকলে ব্যানার দেখানো হয় না (দ্বৈত অ্যালার্ম নয়); ৫ মিনিট পরেও
+   enabled থাকলে (সোয়াইপ করে সরানো হয়েছে) missed ব্যানার দেখাবে। */
+function checkDueAlarms() {
+  if (!Alarm || !db || gateShown) return;
+  const now = Date.now();
+  const due = db.tx.filter(tx => {
+    const a = Alarm.normalizeAlarm(tx.alarm);
+    return a && a.enabled && tx.status !== 'Completed' && a.fireAt <= now && !alarmBannerShownIds.has(tx.id);
+  }).sort((x, y) => x.alarm.fireAt - y.alarm.fireAt);
+  if (!due.length) return;
+  const tx = due[0];
+  if (Alarm.isNativeAlarmAvailable() && tx.alarm.fireAt > now - Alarm.MISSED_AFTER_MS) return;
+  showAlarmBanner(tx, Alarm.isMissed(tx.alarm, now));
+}
+/* বুটে + সফল সিঙ্কের পর: অন্য ডিভাইসে সেট করা / রিস্টার্টের পরের
+   অ্যালার্ম আবার OS-এ শিডিউল করা। Completed-এর অ্যালার্ম বাতিল
+   হলে ফ্ল্যাগ নামিয়ে commit করা হয় (সিঙ্কেও যায়)। */
+async function reconcileAlarms() {
+  if (!Alarm || !db) return { scheduled: 0, cancelled: 0, skipped: 0, changedTxIds: [] };
+  const out = await Alarm.reconcile(db, tx => custName(tx.customerId));
+  if (out.changedTxIds.length) {
+    for (const id of out.changedTxIds) Sync.markChanged(db, 'tx', id);
+    await Store.save(db).catch(() => {});
+    if (out.cancelled) audit('alarm.cancel', out.cancelled + ' alarm(s) auto-cancelled (campaign completed)');
+    render();
+  }
+  return out;
+}
+/* OS নোটিফিকেশনে চাপ (ফোন): actionId ছাড়া = body ট্যাপ →
+   ক্যাম্পেইনে যান + অ্যালার্ম স্বীকৃত (একবারের অ্যালার্ম)।
+   গেট খোলা থাকলে (লগইন হয়নি) নেভিগেশন নয় — শুধু অ্যালার্মের
+   অবস্থা বদলায়; লগইনের পর missed ব্যানার দেখাবে। */
+async function handleAlarmAction(ev) {
+  if (!ev || !ev.notification || !ev.notification.extra) return;
+  const tx = db.tx.find(x => x.id === ev.notification.extra.txId);
+  if (!tx) return;
+  const actionId = ev.actionId || '';
+  hideAlarmBanner(tx.id);
+  if (actionId === 'dismiss') { await dismissAlarm(tx); return; }
+  const sm = /^snooze-(\d)$/.exec(actionId);
+  if (sm) { await snoozeAlarm(tx, +sm[1]); return; }
+  await acknowledgeAlarm(tx);
+  if (!gateShown) viewTxDetail(tx.id);
+}
+async function dismissAlarm(tx) {
+  if (tx.alarm) tx.alarm.enabled = false;
+  if (Alarm && Alarm.cancel) Alarm.cancel(tx.id).catch(() => {});
+  hideAlarmBanner(tx.id);
+  await commit(t('alarm.cancelled'), [{ type: 'tx', id: tx.id }]);
+  audit('alarm.dismiss', custName(tx.customerId));
+}
+async function snoozeAlarm(tx, hours) {
+  if (!tx.alarm) return;
+  tx.alarm.fireAt = Date.now() + (hours || 1) * 3600 * 1000;
+  tx.alarm.enabled = true;
+  hideAlarmBanner(tx.id);
+  await commit(t('alarm.saved') + ' — ' + Alarm.formatFireTime(tx.alarm.fireAt), [{ type: 'tx', id: tx.id }]);
+  const r = await scheduleAlarmForTx(tx);
+  if (r && r.reason === 'permission-denied') toast(t('alarm.permissionDenied'), true, 8000);
+  audit('alarm.snooze', custName(tx.customerId) + ' — +' + (hours || 1) + 'h');
+  checkDueAlarms();
+}
+async function acknowledgeAlarm(tx) {
+  if (tx.alarm) tx.alarm.enabled = false;
+  if (Alarm && Alarm.cancel) Alarm.cancel(tx.id).catch(() => {});
+  hideAlarmBanner(tx.id);
+  await commit(undefined, [{ type: 'tx', id: tx.id }]);
+  audit('alarm.ack', custName(tx.customerId));
+}
+
 /* v2.5.7 (item 22) — Drive এররকে সরল বাংলায়: "Drive API 403:
    insufficientPermissions: ..." নয় — কী করতে হবে, সেটাই বলে।
    আসল এরর স্ট্রিং অডিট লগে থাকে (runBridgeCycle-এ)। */
@@ -3503,6 +3808,18 @@ const actions = {
     audit('settings.change', 'baseRate ' + old + ' → ' + b + ' (dashboard)');
   },
   viewTx: d => viewTxDetail(d.id),
+  /* v2.6.0 (alarm) — ডায়ালগ, চিপ, ব্যানার অ্যাকশন। */
+  alarm: d => openAlarmDialog(d.id),
+  alarmChip: (d, el) => {
+    const inp = document.querySelector('#overlay [name="alarmNote"]');
+    if (inp) { inp.value = d.note || ''; inp.dispatchEvent(new Event('input', { bubbles: true })); }
+    const ov = document.querySelector('#overlay');
+    if (ov) ov.querySelectorAll('.note-chip').forEach(c => c.classList.toggle('on', c === el));
+  },
+  alarmDismiss: async d => { const tx = db.tx.find(x => x.id === d.id); if (tx) await dismissAlarm(tx); checkDueAlarms(); },
+  alarmSnooze: async d => { const tx = db.tx.find(x => x.id === d.id); if (tx) await snoozeAlarm(tx, +d.hours || 1); },
+  alarmGo: async d => { const tx = db.tx.find(x => x.id === d.id); if (!tx) return; await acknowledgeAlarm(tx); if (!gateShown) viewTxDetail(tx.id); checkDueAlarms(); },
+  alarmOpenSettings: async () => { if (Alarm) await Alarm.openExactAlarmSettings(); },
   viewFund: d => viewFundDetail(d.id),
   custHistory: d => custHistory(d.id),
   receiptPdf: async d => { await ensureDefaultLogoDataUrl(); downloadPdfDoc(receiptDocHtml(d.id)); },
@@ -3646,7 +3963,7 @@ const actions = {
       refreshProofBadges();
     } else toast(t('proof.invalid'), true);
   },
-  delTxForm: async d => { const tx = db.tx.find(x => x.id === d.id); if (await confirmBox(esc(t('tx.delConfirm')))) { db.tx = db.tx.filter(tx => tx.id !== d.id); Sync.markDeleted(db, 'tx', d.id); closeModal(); commit(t('tx.deleted')); if (tx) audit('tx.delete', custName(tx.customerId) + ' — ' + fdate(tx.date) + ' · ৳' + N(tx.paid)); } },
+  delTxForm: async d => { const tx = db.tx.find(x => x.id === d.id); if (await confirmBox(esc(t('tx.delConfirm')))) { if (Alarm) Alarm.cancel(d.id).catch(() => {}); db.tx = db.tx.filter(tx => tx.id !== d.id); Sync.markDeleted(db, 'tx', d.id); closeModal(); commit(t('tx.deleted')); if (tx) audit('tx.delete', custName(tx.customerId) + ' — ' + fdate(tx.date) + ' · ৳' + N(tx.paid)); } },
   delCustForm: async d => {
     const c = custById(d.id); if (!c) return;
     const n = db.tx.filter(tx => tx.customerId === d.id).length;
@@ -3660,7 +3977,7 @@ const actions = {
     }
   },
   delFundForm: async d => { const f = db.fund.find(x => x.id === d.id); if (await confirmBox(esc(t('fund.delConfirm')))) { db.fund = db.fund.filter(f => f.id !== d.id); Sync.markDeleted(db, 'fund', d.id); closeModal(); commit(t('fund.deleted')); if (f) audit('fund.delete', (f.source || '—') + ': $' + f.usd + ' @ ' + f.rate); } },
-  delTx: async d => { const tx = db.tx.find(x => x.id === d.id); if (await confirmBox(esc(t('tx.delConfirm')))) { closeModal(); db.tx = db.tx.filter(tx => tx.id !== d.id); Sync.markDeleted(db, 'tx', d.id); commit(t('tx.deleted')); if (tx) audit('tx.delete', custName(tx.customerId) + ' — ' + fdate(tx.date) + ' · ৳' + N(tx.paid)); } },
+  delTx: async d => { const tx = db.tx.find(x => x.id === d.id); if (await confirmBox(esc(t('tx.delConfirm')))) { if (Alarm) Alarm.cancel(d.id).catch(() => {}); closeModal(); db.tx = db.tx.filter(tx => tx.id !== d.id); Sync.markDeleted(db, 'tx', d.id); commit(t('tx.deleted')); if (tx) audit('tx.delete', custName(tx.customerId) + ' — ' + fdate(tx.date) + ' · ৳' + N(tx.paid)); } },
   /* v2.5.5 — NO settleTx / unsettleTx actions any more: there is no
      Settled state to settle into or reopen from. Marking a transaction
      'Completed' (status dropdown / txForm) makes its leftover
@@ -4070,6 +4387,9 @@ $('#topActions').addEventListener('click', e => { const a = e.target.closest('[d
    বাইরে, তাই তার নিজের delegated handler লাগে — নইলে "আবার
    সাইন-ইন করুন" চাপলে কিছুই হতো না (smoke-এ ধরা পড়েছে)। */
 $('#bridgeBanner').addEventListener('click', e => { const a = e.target.closest('[data-act]'); if (a && actions[a.dataset.act]) actions[a.dataset.act](a.dataset, a); });
+/* v2.6.0 (alarm) — ব্যানারের বোতাম: #alarmBanner #view-এর বাইরে,
+   তাই তার নিজের delegated handler লাগে (bridgeBanner-এর মতো)। */
+$('#alarmBanner').addEventListener('click', e => { const a = e.target.closest('[data-act]'); if (a && actions[a.dataset.act]) actions[a.dataset.act](a.dataset, a); });
 /* v2.3.2 (G-05): সিঙ্ক-ডটে ট্যাপ করলে সিঙ্কের লেখা + শেষ সিঙ্কের সময়
    টোস্টে দেখায় (টাচে title/hover কখনো দেখা যায় না)। সিঙ্ক চালাতে
    Settings → "এখনই সিঙ্ক করুন" বোতাম। */
@@ -4147,6 +4467,18 @@ window.__CMSDB_TEST__ = {
      Electron-এ downloadPdfDoc প্রথমে printPdf নেয়, তাই ফোনের
      savePdfOnPhone পথটি সরাসরি ডাকা হয় (মক Capacitor দিয়ে)। */
   savePdfOnPhone: (doc) => savePdfOnPhone(doc),
+  /* v2.6.0 (alarm) — smoke হুক: ডায়ালগ খোলা, সরাসরি অ্যালার্ম
+     বসানো (অতীতের due-অ্যালার্ম বানাতে — ডায়ালগ অতীত সময় নেয়
+     না), due-চেক, reconcile, ব্যানারের অবস্থা, নোটিফিকেশন
+     অ্যাকশন অনুকরণ। */
+  alarmOpen: (txId) => openAlarmDialog(txId),
+  alarmSetForTest: async (txId, alarm) => { const tx = db.tx.find(x => x.id === txId); if (!tx) return false; tx.alarm = alarm; await commit(undefined, [{ type: 'tx', id: txId }]); return true; },
+  alarmGet: (txId) => { const tx = db.tx.find(x => x.id === txId); return tx ? (tx.alarm || null) : null; },
+  alarmCheckDue: () => checkDueAlarms(),
+  alarmReconcile: () => reconcileAlarms(),
+  alarmBannerState: () => { const el = $('#alarmBanner'); return { hidden: !el || el.classList.contains('hidden'), html: el ? el.innerHTML : '' }; },
+  alarmHandleAction: (ev) => handleAlarmAction(ev),
+  alarmScheduleForTest: (txId) => { const tx = db.tx.find(x => x.id === txId); return tx ? scheduleAlarmForTx(tx) : { ok: false, reason: 'no-tx' }; },
   receiptDocHtml: (id) => receiptDocHtml(id),
   invoiceDocHtml: (id) => invoiceDocHtml(id),
   ensureDefaultLogoDataUrl: () => ensureDefaultLogoDataUrl(),
@@ -4268,6 +4600,15 @@ window.addEventListener('offline', () => updateSyncPill());
   scheduleIntervalCheck(); /* v2.3.1 (H1): প্রতি ইন্টারভালে লোকাল ব্যালেন্স চেক + $৫ সতর্কতা — শুধু অ্যাপ খোলা থাকলে */
   scheduleFirstBridgeCycle(); /* v2.4.1 (F6): বুটের ~৬০ সেকেন্ড পর প্রথম bridge চক্র (টোকেন থাকলে) — ২ ঘণ্টার প্রথম টিকের অপেক্ষায় নয় */
   scheduleAutoUpdateCheck(); /* v2.5.7 (items 1+24): লঞ্চের ~৩০ সেকেন্ড পর একবার আপডেট চেক — চাপ দিতে হয় না */
+  /* v2.6.0 (alarm) — বুটে অ্যালার্ম পুনঃশিডিউল (ফোন রিস্টার্ট /
+     অ্যাপ আপডেট / অন্য ডিভাইসে সেট করা অ্যালার্ম), OS
+     নোটিফিকেশন অ্যাকশন (ট্যাপ/Snooze/Dismiss) লিসেনার, আর
+     ৩০ সেকেন্ডের due-চেক (PC-তে ব্যানার, ফোনে missed-অ্যালার্মের
+     safety net)। */
+  try { if (Alarm && Alarm.onActionPerformed) Alarm.onActionPerformed(handleAlarmAction); } catch (e) { /* লিসেনার না বসলে ইন-অ্যাপ চেক তবু চলবে */ }
+  reconcileAlarms().catch(() => {});
+  alarmCheckTimer = setInterval(() => { try { checkDueAlarms(); } catch (e) { /* উপেক্ষা */ } }, 30000);
+  checkDueAlarms();
   // "Follow system" থিম: সিস্টেমের থিম বদলালে অ্যাপও বদলাবে (শুধু
   // theme==='system' হলে; v2.2.0 Phase B)।
   try {

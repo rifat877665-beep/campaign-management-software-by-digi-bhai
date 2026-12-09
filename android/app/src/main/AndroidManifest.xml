@@ -36,6 +36,16 @@
     </application>
 
     <!-- Permissions -->
-
+    <!-- v2.6.0 (alarm) — LocalNotifications needs these: POST_NOTIFICATIONS
+         (Android 13+ runtime), SCHEDULE_EXACT_ALARM (Android 12+, exact
+         fire time — without it alarms can be 10–30 min late),
+         RECEIVE_BOOT_COMPLETED (re-schedule alarms after a reboot),
+         WAKE_LOCK (wake the device to post the alarm). The plugin's own
+         manifest declares the first three except SCHEDULE_EXACT_ALARM,
+         which the app itself must declare (plugin docs). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 </manifest>

@@ -638,3 +638,36 @@ body.gated .app{display:none}
    লেখা নয়, চোখে পড়ার মতো বাক্স — নইলে সেকশনটা "ফাঁকা/ভাঙা" দেখায়। */
 .audit-empty{border:1px dashed var(--line,#d7dbe7);border-radius:10px;padding:14px 16px;line-height:1.7;background:var(--card2,#f7f8fc)}
 .audit-empty b{font-size:14px}
+
+/* v2.6.0 — অ্যালার্ম সিস্টেম */
+.alarm-btn.on{color:#b45309;border-color:#f59e0b;background:#fff7e6}
+[data-theme=dark] .alarm-btn.on{color:#fbbf24;border-color:#b45309;background:#3a2a08}
+.alarm-toggle{width:24px;height:24px;accent-color:#4f46e5;cursor:pointer;flex-shrink:0}
+.alarm-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;font-weight:700}
+.alarm-modes{display:flex;gap:16px;flex-wrap:wrap;margin:4px 0}
+.alarm-modes label{display:flex;align-items:center;gap:6px;font-weight:600;cursor:pointer}
+.alarm-modes input{width:18px;height:18px;accent-color:#4f46e5}
+#alarmDateFields,#alarmRelFields{display:flex;gap:12px;flex-wrap:wrap}
+#alarmDateFields label,#alarmRelFields label{display:flex;flex-direction:column;gap:4px;font-weight:600;font-size:13px}
+#alarmDateFields input,#alarmRelFields input{padding:9px 10px;border:1px solid var(--line,#d7dbe7);border-radius:10px;font-size:15px;background:var(--card,#fff);color:var(--ink,#0b1f4e)}
+.alarm-preview{border:1px solid var(--line,#d7dbe7);border-radius:10px;padding:10px 12px;font-weight:700;background:var(--card2,#f7f8fc)}
+.alarm-notes label{font-weight:700}
+.note-chips{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}
+.note-chip{border:1px solid var(--line,#d7dbe7);border-radius:99px;padding:7px 12px;font-size:13px;font-weight:600;background:var(--card,#fff);color:var(--ink,#0b1f4e);cursor:pointer}
+.note-chip.on{border-color:#4f46e5;background:#eef2ff;color:#3730a3}
+[data-theme=dark] .note-chip.on{background:#312e81;color:#e0e7ff}
+.alarm-warn{border:1px solid #e8b93b;background:#fff6d6;color:#5b4300;border-radius:10px;padding:10px 12px;line-height:1.6}
+[data-theme=dark] .alarm-warn{background:#3a2f10;border-color:#8a6d1f;color:#ffe9a8}
+.alarm-warn .btn{margin-top:6px}
+.alarm-banner{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:12px 14px;margin:0 0 12px;border:1px solid #f59e0b;border-left-width:6px;background:#fff7e6;color:#7c2d12;border-radius:12px;line-height:1.45}
+.alarm-banner.hidden{display:none}
+[data-theme=dark] .alarm-banner{background:#431407;border-color:#b45309;color:#fed7aa}
+.ab-body{min-width:0}
+.ab-name{font-weight:800;font-size:16px}
+.ab-note{font-size:14px;margin-top:2px}
+.ab-time{font-size:13px;margin-top:2px}
+.ab-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;flex-shrink:0}
+@media (max-width:820px){
+  .alarm-banner{flex-direction:column}
+  .ab-actions{justify-content:flex-start}
+}

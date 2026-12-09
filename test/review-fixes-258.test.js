@@ -9,8 +9,8 @@
    Financial rules (absolute): usedShown (Completed Used = full
    dollars) unchanged; Customer List active-only via a SEPARATE
    aggregation; Dashboard/Reports keep all values; receipt/invoice
-   keep the REAL Meta spend (used), never usedShown. Version 2.5.9 /
-   versionCode 32. */
+   keep the REAL Meta spend (used), never usedShown. Version 2.6.0 /
+   versionCode 33. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -52,17 +52,17 @@ function fnBody(src, sig) {
   return src.slice(i);
 }
 
-/* ---------- Version 2.5.9 / versionCode 32 everywhere ---------- */
-check('version 2.5.9 / versionCode 32 stamped everywhere', () => {
-  assert.strictEqual(pkg.version, '2.5.9', 'package.json version');
-  assert.strictEqual(DU.APP_VERSION, '2.5.9', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 32, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 32\b/.test(gradle), 'build.gradle versionCode 32');
-  assert.ok(/versionName "2\.5\.9"/.test(gradle), 'build.gradle versionName 2.5.8');
-  assert.ok(htmlSrc.includes('Version 2.5.9'), 'index.html verTxt 2.5.9');
-  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.9'"), 'app.js fallback version 2.5.9');
+/* ---------- Version 2.6.0 / versionCode 33 everywhere ---------- */
+check('version 2.6.0 / versionCode 33 stamped everywhere', () => {
+  assert.strictEqual(pkg.version, '2.6.0', 'package.json version');
+  assert.strictEqual(DU.APP_VERSION, '2.6.0', 'drive-updater APP_VERSION');
+  assert.strictEqual(DU.APP_VERSION_CODE, 33, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 33\b/.test(gradle), 'build.gradle versionCode 33');
+  assert.ok(/versionName "2\.6\.0"/.test(gradle), 'build.gradle versionName 2.6.0');
+  assert.ok(htmlSrc.includes('Version 2.6.0'), 'index.html verTxt 2.6.0');
+  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.6.0'"), 'app.js fallback version 2.6.0');
   const mainJava = fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8');
-  assert.ok(mainJava.includes('?v=2.5.9'), 'MainActivity error.html ?v=2.5.9');
+  assert.ok(mainJava.includes('?v=2.6.0'), 'MainActivity error.html ?v=2.6.0');
   assert.strictEqual(pkg.build.win.target.length, 1, 'exactly one win target');
   assert.strictEqual(pkg.build.win.target[0].target, 'nsis', 'the only win target is nsis');
   assert.ok(!pkg.build.portable, 'no portable build config');

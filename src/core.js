@@ -69,6 +69,16 @@
         delete t.settled; delete t.settledProfit; delete t.settledAt;
       }
     }
+    /* v2.6.0 (alarm) — পুরনো transaction-এ alarm ফিল্ড নেই =
+       অ্যালার্ম নেই; ভুল/অসম্পূর্ণ alarm (fireAt ছাড়া) মুছে যায় —
+       অ্যালার্ম কখনো ভুল সময়ে বাজবে না। হিসাব/টাকার কিছু বদলায় না। */
+    for (const t of db.tx) {
+      if (t && t.alarm !== undefined && t.alarm !== null) {
+        const a = t.alarm;
+        if (typeof a !== 'object' || !(+a.fireAt > 0)) delete t.alarm;
+        else { a.enabled = a.enabled === true; a.note = typeof a.note === 'string' ? a.note : ''; a.mode = a.mode === 'relative' ? 'relative' : 'date'; }
+      }
+    }
     if ('profit' in db) delete db.profit;
     db.version = 1;
     return db;

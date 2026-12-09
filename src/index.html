@@ -32,7 +32,7 @@
   <aside class="sidebar">
     <div class="brand"><img class="brand-logo" src="assets/logo.png" alt="CM Software logo"><div class="brand-text"><b>CM Software</b><small>Campaign Management Software by Digi Bhai</small></div></div>
     <nav id="nav"></nav>
-    <div class="side-foot"><div id="saveState">● Saved</div><small id="verTxt">Version 2.5.9</small></div>
+    <div class="side-foot"><div id="saveState">● Saved</div><small id="verTxt">Version 2.6.0</small></div>
   </aside>
   <main>
     <header class="topbar">
@@ -46,6 +46,9 @@
       </div>
     </header>
     <div id="bridgeBanner" class="bridge-banner hidden" role="alert"></div>
+    <!-- v2.6.0 (alarm) — বাজার সময়ের ব্যানার (নাম → নোট → অ্যালার্ম):
+         #bridgeBanner-এর মতোই #view-এর বাইরে, নিজের handler লাগে। -->
+    <div id="alarmBanner" class="alarm-banner hidden" role="alert"></div>
     <section id="view"></section>
   </main>
   <nav id="bottomNav" class="bottom-nav" aria-label="Main navigation"></nav>
@@ -62,6 +65,7 @@
 <script src="spend-import.js"></script>
 <script src="bridge-commands.js"></script>
 <script src="receipt.js"></script>
+<script src="alarm.js"></script>
 <script src="mobile-pdf.js"></script>
 <script src="proofs.js"></script>
 <script src="boot-diag.js"></script>
