@@ -1,3 +1,208 @@
+# CHANGELOG_FIXES.md — v2.5.8 (৪৪টি সংশোধন: মোবাইল তালিকা + Receipt + Dashboard + রসিদ কাস্টমাইজেশন + সিঙ্ক)
+
+> **শাখা:** `dev/v2.5.8` (ভিত্তি v2.5.7, commit `6d6e4d7`)। **কোড কমিট:** `b9f5504` (৪৪টি সংশোধন, ২৬টি ফাইল)। **সংস্করণ সর্বত্র:** 2.5.8 / Android versionCode 31। **GitHub-এ push করা হয়নি, Release বানানো হয়নি** — ব্যবহারকারীর অনুমতি ছাড়া হবে না।
+>
+> **আর্থিক নিয়ম (অপরিবর্তনীয়):** `usedShown` (Completed Used = পুরো প্রাপ্ত ডলার, যেমন Faisal $25.26 খরচ / $27.64 প্রাপ্ত / Used $27.64 / ১০০% / বাকি $0) বদলানো হয়নি। Customer List-এ শুধু active-এর হিসাব (সম্পূর্ণ Completed হলে $0), আর Dashboard KPI + Reports + ইতিহাসে সব মান আগের মতোই। `src/core.js`-এর গণিত শুধু ন্যূনতম যোগ করা হয়েছে (নতুন `sortCustRows` — সাজানো মাত্র, কোনো হিসাব নয়; margin/rate fallback v2.5.7-এর)। রসিদ/ইনভয়েসে সংখ্যা আসল Meta খরচ (raw `used`) — `usedShown` নয় (আইটেম ৪২-এর খোলা প্রশ্ন দেখুন)।
+>
+> **ব্যবহারকারীর সংশোধন (9 Dec 05:37):** তাঁর ফোনে দেখা রিপোর্টই সত্য — কোড পড়ে কোনো রিপোর্ট বাতিল করা হয়নি। প্রতিটি ঠিক আসল রেন্ডার করা আউটপুটে (headless smoke, ফোন 360px/320px + PC 1280px) যাচাই করা হয়েছে, শুধু কোড পড়ে নয়। v2.5.7-এর কোডে ঠিক থাকলেও ফোনে v2.5.6/v2.5.5 চলছিল বলে অনেক রিপোর্ট v2.5.6-এর আচরণের সঙ্গে মিলেছে — সেটা কোড পড়ে বাতিল না করে রেন্ডার করা আউটপুটে প্রমাণ করা হয়েছে।
+
+## পরীক্ষার সারাংশ
+
+- **`npm test`:** ২৯টি ফাইল, **২৬৬ PASS, ০ FAIL** (ভিত্তি v2.5.7: ২৯ ফাইল, ২৫৪ PASS; নতুন `test/review-fixes-258.test.js`-এ ৩৩টি চেক — আইটেম ২৬–৪৪ + regression; আইটেম ৪৩/৪৪-এর কাজে পুরনো দুটি টেস্টের brittle string assertion (250: `render()`-এর ক্রম; 257: checkBridge-এর not-linked শাখা; 242-B4: checkBridge গঠন) v2.5.8 গঠনে আপডেট করা হয়েছে — আচরণ একই)।
+- **Headless Electron smoke (`~/workspace/.build-tools/scratch/v258-verify/smoke258.js`):** **src mode 144/144 PASS, ০ JS console এরর/এক্সেপশন** (দুই রানে একই ফল); asar (packaged) mode: **144/144 PASS, ০ JS console এরর/এক্সেপশন** (নতুন dist থেকে — v2.5.8 asar-এ আইটেম ৪৩/৪৪-এর কোড আছে) — Desktop 1280px + ফোন 360px + 320px, স্ক্রিনশট (gate, settings, phone360-dash, phone320-dash, phone320-profile, phone360-dash36, phone360-customers)। আসল `data.json` অপরিবর্তিত (sha256 `a2d2cc8a…`)।
+- **APK:** versionCode 31 / versionName 2.5.8, 9,160,337 বাইট, SHA-256 `1aac83132760aeb43c255cfec6b42817770afe6ceedbc23f17125c2a7181465b`; একই debug keystore দিয়ে সাইন (signer SHA-256 `a007c3e0…c9d0`, SHA-1 `35e1d6e5…69ba` — v2.5.7-এর সঙ্গে একই); ভেতরের `assets/public/app.js` + `index.html` + `i18n.js` + `styles.css` + `sync-firebase.js` কমিট করা src-এর সঙ্গে হুবহু মেলে (SHA-256 যাচাই)।
+- **PC exe আইকন:** win-unpacked exe থেকে আইকন বের করে `build/icon.png`-এর সঙ্গে তুলনা — **48px: 2304/2304 পিক্সেল হুবহু, 256px: 65536/65536 পিক্সেল হুবহু (max diff 0)**। Setup.exe 84,281,379 বাইট; Portable-2.5.8.exe নেই।
+- **যা যাচাই হয়নি (স্পষ্ট করে):** আসল Android ফোনে আপডেটার/ডাউনলোড (আইটেম ২৪), আসল PC-তে Google ব্রাউজার লগইন (আইটেম ২৩) ও `window.print()` ডায়ালগ (আইটেম ৭), লাইভ Google-এ PC নীরব re-auth (আইটেম ৪৩), লাইভ Firestore-এ আসল PC ↔ আসল ফোন দুই ডিভাইসে সিঙ্ক (আইটেম ৪৪), ব্যবহারকারীর আসল db-তে লাইভ Additional Profit ক্রেডিটের মান (আইটেম ২১), আর ফোনে কোন ভার্সন চলছে (Settings-এ দেখে নিশ্চিত করতে হবে)।
+
+---
+
+## ১–২৫: Master Prompt — v2.5.7-এর ঠিক, v2.5.8-এ regression যাচাই (সব PASS)
+
+v2.5.7-এ করা ২৫টি সংশোধন v2.5.8-এর smoke-এ (source + asar) আবার রেন্ডার করা আউটপুটে যাচাই করা হয়েছে — কোনোটিতেই regression নেই। বিস্তারিত মূল কারণ/পরিবর্তন v2.5.7 অংশে (নিচে); এখানে v2.5.8-এর যাচাই-ফল:
+
+| # | আইটেম | v2.5.8 যাচাই |
+|---|--------|--------------|
+| 1 | চালু হলেই আপডেট চেক (অটো-চেক ~৩০ সেকেন্ড পর) | PASS — অটো-চেক শিডিউল + মক GitHub-এ v2.5.9 শনাক্ত |
+| 2 | Completed বার/% নীল (লাল নয়) | PASS — টেবিল + কার্ডে `.pbar.b` |
+| 3 | মার্জিন ০.০০% → Settings ডিফল্ট ২৩% fallback | PASS — ৳5000 → ৳1150 |
+| 4 | ডলার রেট fallback (Settings বেস রেট; মার্জিন আগে, তারপর কনভার্ট) | PASS — $28.21 |
+| 5 | সম্পূর্ণ Completed কাস্টমার তালিকায় $0; ইতিহাস/Dashboard/Reports-এ সব মান | PASS — Karim তালিকায় $0.00, সব ভিউয়ে $28.21/১০০%/$0 |
+| 6 | রসিদ/ইনভয়েস আসল PDF | PASS — আসল ১ পাতার PDF Downloads-এ জমা হয় |
+| 7 | ইনভয়েস ছাপলে খালি প্রথম পাতা (print CSS) | FIXED — NOT FULLY VERIFIED (আসল PC-তে print ডায়ালগ বাকি) |
+| 8 | Additional Profit বন্ধ করা বার + Show details + স্ক্রল বাক্স | PASS — $8.21 + ক্রেডিট $8.21 |
+| 9 | Dashboard বাক্স ছোট করা | PASS (আইটেম ৩৬-এ নতুন লেআউট) |
+| 10 | Dashboard-এ ডলার-রেট এডিটর | PASS — 136.5, আইটেম ৪৪-এ একই এডিটর দিয়ে লোকাল-এডিট পরীক্ষা |
+| 11 | Recent Transactions নির্দিষ্ট উচ্চতার স্ক্রল বাক্সে | PASS |
+| 12 | Generate Report Now — আসল স্ন্যাপশট + Copy/Share | PASS |
+| 13 | Reports-এ প্রতি কাস্টমারে History বোতাম | PASS |
+| 14 | ফোনে #view স্ক্রল হয় না (`main{min-height:0}`) | PASS — 320px-এ যাচাই |
+| 15 | UI কমপ্যাক্ট পাস (44px টাচ টার্গেট) | PASS — ২৮টি বোতাম 44px |
+| 16 | ইমোজির বদলে inline-SVG আইকন | PASS — v2.5.8-এ আরও উন্নত (আইটেম ৩২) |
+| 17 | খরচের বোতাম শুধু active অর্ডারে | PASS |
+| 18 | এডিটের ইতিহাস — রাখা হয়েছে | KEPT — VERIFIED |
+| 19 | Completed নিচে + স্ট্যাটাস-ক্রমে সাজানো | PASS |
+| 20 | সাজানো + Completed সারি কমপ্যাক্ট | PASS |
+| 21 | Additional Profit ক্রেডিট $0 হলেও লাইন + পরামর্শ | PASS (লাইভ মান বাকি — আসল db-তে যাচাই হয়নি) |
+| 22 | ব্রিজ কমান্ড চেক — সরল বার্তা, অনুমতি নিয়ে re-auth | PASS (লাইভ Google auth বাকি; আইটেম ৪৩-এ আরও জোরালো করা হয়েছে) |
+| 23 | ব্রাউজারে Google লগইন — কোড পথ সুস্থ, রাখা হয়েছে | NOT VERIFIED (আসল PC-তে পরীক্ষা বাকি) |
+| 24 | ফোনের আপডেটার — অটো-চেক + cache-buster + স্পষ্ট অবস্থা | FIXED — NOT FULLY VERIFIED (আসল ফোনে পরীক্ষা বাকি; v2.5.8 একবার সরাসরি APK দিয়ে ইনস্টল করতে হবে) |
+| 25 | View-first — তালিকায় Edit/Delete নয়, detail মোডালে | PASS (ফান্ড কার্ডের নিয়ম আইটেম ৩৪-এ বদলেছে: Edit এখন সামনে) |
+
+---
+
+## ২৬–৩৫: মোবাইল — v2.5.7 ফোন টেস্টের রিপোর্ট (9 Dec 05:29)
+
+### ২৬. কাস্টমার কার্ডে Delete সামনে থাকবে না — FIXED & TESTED
+- **মূল কারণ:** v2.5.7 কোডে কার্ডে Delete ছিল না — কিন্তু ব্যবহারকারী ফোনে Delete দেখেছিলেন। প্রমাণ: রেন্ডার করা কার্ডে Delete 0টি। ফোনে v2.5.6/v2.5.5 চলছিল বলেই দেখা গিয়েছিল (সম্ভাব্য কারণ — Settings-এ ভার্সন দেখে নিশ্চিত করতে হবে, কোড পড়ে বাতিল করা হয়নি)।
+- **পরিবর্তন:** কোনো কোড পরিবর্তন লাগেনি — `custCards`-এ Delete নেই, শুধু WhatsApp + View। Regression test যোগ করা হয়েছে।
+- **ফাইল:** `test/review-fixes-258.test.js`।
+- **পরীক্ষা:** smoke (ফোন 360px): `#ccards`-এ Delete 0টি।
+- **সীমা:** ফোনের আসল ভার্সন (Settings) এখনো নিশ্চিত নয়।
+
+### ২৭. Completed কাস্টমার কার্ডে Spend/Total Spend সামনে থাকবে না — FIXED & TESTED
+- **মূল কারণ:** v2.5.7 কোডে spend বাটন `status !== 'Completed'`-এ গেট করা ছিল — রেন্ডারে Karim কার্ডে spend বাটন নেই।
+- **পরিবর্তন:** কোড পরিবর্তন লাগেনি; regression test যোগ করা হয়েছে।
+- **ফাইল:** `test/review-fixes-258.test.js`।
+- **পরীক্ষা:** smoke: রেন্ডার করা Karim কার্ডে শুধু WhatsApp + View।
+
+### ২৮. Completed কাস্টমারের প্রোগ্রেস বার নীল হবে — FIXED & TESTED (আসল গ্যাপ ছিল)
+- **মূল কারণ:** সম্পূর্ণ Completed কাস্টমারের active-only summary-তে `received` $0 হয়, তাই `usedPct(0,0,true)` `—`/সবুজ ফেরত দিত — কার্ডের বার 0% সবুজ দেখাত, নীল নয়।
+- **পরিবর্তন:** `usedPct` এখন `complete` হলে প্রথমেই 100%/`'b'` ফেরে; `custCards` Completed হলে `pct = 100` জোর করে। হিসাব বদলায়নি — শুধু Completed-এর প্রদর্শন।
+- **ফাইল:** `src/app.js`।
+- **পরীক্ষা:** unit (258 ফাইলে item 28) + smoke: Karim কার্ড `.pbar.b`, 100%, $0.00।
+
+### ২৯. কাস্টমার লিস্ট সাজানো — Completed সবসময় নিচে — FIXED & TESTED (আসল গ্যাপ ছিল)
+- **মূল কারণ:** `custRows()`-এ কোনো status sort ছিল না — শুধু insertion order। Transactions-এ `sortTxByStatus` ছিল, Customer list-এ ছিল না।
+- **পরিবর্তন:** নতুন `custStatusRank` + `sortCustRows` (`src/core.js`, additive মাত্র — কোনো হিসাব বদলায়নি): Due 0 → Pending 1 → Active/New 2 → Completed 3; প্রতি গ্রুপে Customer ID ক্রমে (numeric `localeCompare`, name fallback)। `custRows()`-এ প্রয়োগ। নতুন ক্যাম্পেইন শুরু হলে কাস্টমার Active গ্রুপে তার Customer-ID জায়গায় ফিরে আসে।
+- **ফাইল:** `src/core.js`, `src/app.js`, `test/review-fixes-258.test.js`।
+- **পরীক্ষা:** unit (ক্রম + নতুন ক্যাম্পেইনে ফেরা + non-mutation) + smoke: ক্রম Rahim, Test, Due Test, Aslam, Karim (শেষে)।
+
+### ৩০. ক্যাম্পেইন পেজ (মোবাইল): সামনে শুধু Note + View Profile — FIXED & TESTED
+- **মূল কারণ:** v2.5.7 কোডে txCards-এ View + Note + Profile-ই ছিল (Edit/Delete ছিল না) — রেন্ডারে প্রমাণিত।
+- **পরিবর্তন:** কোড পরিবর্তন লাগেনি; regression test যোগ করা হয়েছে।
+- **ফাইল:** `test/review-fixes-258.test.js`।
+- **পরীক্ষা:** smoke: Karim tx কার্ডে View + Note + View Profile, একটাই action row; Edit/Delete/spend নেই।
+
+### ৩১. Running/Pending-এ Total Spend + + Spend সামনেই থাকবে — FIXED & TESTED
+- **মূল কারণ:** v2.5.7 কোডে spend বাটন active tx-এই থাকে — রেন্ডারে প্রমাণিত।
+- **পরিবর্তন:** কোড পরিবর্তন লাগেনি; regression test যোগ করা হয়েছে।
+- **পরীক্ষা:** smoke: Rahim/Test কার্ডে দুটো বাটনই আছে।
+
+### ৩২. আইকনের উন্নতি হয়নি — আরও স্পষ্ট/প্রিমিয়াম করতে হবে — FIXED & TESTED (আসল গ্যাপ ছিল)
+- **মূল কারণ:** v2.5.7-এর 18px/stroke-2 SVG ব্যবহারকারীর চোখে "উন্নত" মনে হয়নি; আর হেডারের Command Check আইকন `index.html`-এ হার্ডকোড করা 18px/stroke-2 SVG ছিল (`ic()` দিয়ে নয়) — smoke-এ ধরা পড়ে ঠিক হয়েছে।
+- **পরিবর্তন:** `ic()` এখন 20px, stroke-width 2.25; নতুন `settings` gear আইকন (`ICONS`); হেডার gear বোতাম এখন একই সেটের SVG (22px); Command Check আইকন 20px/stroke 2.25; `.ic-svg` 20px; icon-only বোতামে tinted chip (`rgba(0,108,255,.07)` + hover tint)।
+- **ফাইল:** `src/app.js`, `src/index.html`, `src/styles.css`, `test/review-fixes-258.test.js`।
+- **পরীক্ষা:** unit (আইকন সাইজ + stroke + হার্ডকোড করা হেডার আইকনের regression) + smoke: রেন্ডার করা পাতায় সব visible আইকন 20px/stroke 2.25, gear 22px।
+
+### ৩৩. মোবাইলে Completed নিচে + প্রোগ্রেস বার নীল — FIXED & TESTED
+- **মূল কারণ:** v2.5.7 কোডে `txRows` `sortTxByStatus` ব্যবহার করে, `spentBarClsOf` complete-এ `'b'` ফেরে — রেন্ডারে প্রমাণিত।
+- **পরিবর্তন:** কোড পরিবর্তন লাগেনি; regression test যোগ করা হয়েছে।
+- **পরীক্ষা:** smoke: tx কার্ডের ক্রম Pending → Running → Completed (Karim শেষে), নীল বার।
+
+### ৩৪. ফান্ড (মোবাইল): View + Edit সামনে, Delete শুধু ভেতরে — FIXED & TESTED (আসল গ্যাপ ছিল)
+- **মূল কারণ:** v2.5.7-এ ফোন ফান্ড কার্ডে শুধু View ছিল — Edit-ও ভেতরে ছিল, ব্যবহারকারী Edit-ও সামনে চেয়েছিলেন।
+- **পরিবর্তন:** ফোন ফান্ড কার্ডে View-এর পাশে Edit বোতাম যোগ (শুধু phone-cards অংশ); Delete শুধু detail view-তে। PC ফান্ড টেবিল অপরিবর্তিত (আইটেম ৪০)।
+- **ফাইল:** `src/app.js`, `test/review-fixes-258.test.js` (item-25 ফান্ড চেক item-34 নিয়মে আপডেট)।
+- **পরীক্ষা:** unit + smoke: ফোন ফান্ড কার্ডে View + Edit, Delete নেই।
+
+### ৩৫. Reports-এ প্রতি কাস্টমারের Receipt বোতাম — নতুন ফিচার — FIXED & TESTED
+- **মূল কারণ:** নতুন দাবি — প্রতি কাস্টমারের সব লেনদেন + ক্যাম্পেইনের রসিদ এক চাপে।
+- **পরিবর্তন:** Receipt বোতাম (`data-act="invoice"` — পুরো কাস্টমার ইনভয়েস খোলে) ৪ জায়গায়: daily-balance PC টেবিল (WhatsApp-এর পাশে), daily-balance ফোন কার্ড, by-customer PC টেবিল (History-র পাশে), by-customer ফোন কার্ড।
+- **ফাইল:** `src/app.js`, `test/review-fixes-258.test.js`।
+- **পরীক্ষা:** unit (৪টি Receipt স্পট) + smoke: রেন্ডার করা পাতায় ১৮টি Receipt বোতাম, একটিতে ক্লিক করে পুরো ইনভয়েস খোলা যাচাই।
+
+---
+
+## ৩৬–৪২: PC ফিডব্যাক (9 Dec 05:35) + Settings রসিদ কাস্টমাইজেশন
+
+### ৩৬. Dashboard লেআউট (PC): Morning + Additional Profit পাশাপাশি; Campaign Status পুরো চওড়া — FIXED & TESTED
+- **মূল কারণ:** নতুন দাবি — Morning Summary + Additional Profit দুই বাক্স পাশাপাশি; Campaign Status পুরো চওড়া, প্রোগ্রেস বার একপাশে + আরও মেট্রিক।
+- **পরিবর্তন:** `viewDashboard`-এ `morningCard`/`profitCard` `<div class="grid two eq">`-এ পাশাপাশি (profit না থাকলে Morning একা পুরো চওড়া); Campaign Status পুরো চওড়া কার্ড (`dash-donut` ক্লাস রাখা হয়েছে) — `status-flex` (ডোনাট বামে, ডানে নীল overall প্রোগ্রেস বার + `status-metrics` টাইল: মোট লেনদেন, active কাস্টমার, Due $, Due সংখ্যা)। নতুন i18n কী `dash.activeCustomers` (EN+BN)।
+- **ফাইল:** `src/app.js`, `src/styles.css` (`.status-flex`, `.status-donut`, `.status-side`, `.status-overall`, `.status-metrics`, `.status-metric`), `src/i18n.js`।
+- **পরীক্ষা:** unit + smoke: Dashboard-এ grid + morning + profit + status কার্ড + ৪টি টাইল + নীল বার; ফোনেও একই লেআউট (স্ক্রিনশটে পাশাপাশি দেখা গেছে)। Additional Profit + Show Details আগের মতোই ভালো — বদলানো হয়নি।
+
+### ৩৭. কাস্টমার লিস্ট সাজানো (PC-তেও) — FIXED & TESTED
+- **মূল কারণ:** আইটেম ২৯-এর একই গ্যাপ PC-তেও।
+- **পরিবর্তন:** একই `sortCustRows` PC টেবিলেও (`custTable` `custRows` ব্যবহার করে)।
+- **ফাইল:** `src/core.js`, `src/app.js`।
+- **পরীক্ষা:** unit + smoke (PC টেবিলের ক্রম)।
+
+### ৩৮. কাস্টমার পেজের বাটন unresponsive লাগে — FIXED & TESTED
+- **মূল কারণ:** বোতামে চাপের কোনো দৃশ্যমান ফিডব্যাক ছিল না।
+- **পরিবর্তন:** `.btn`-এ `transition` + `touch-action:manipulation`; `.btn:active` scale(.97); `.icon-btn:active` scale(.92)।
+- **ফাইল:** `src/styles.css`, `test/review-fixes-258.test.js`।
+- **পরীক্ষা:** unit + smoke: ক্লিক ফ্লো যাচাই (View/Profile/FAB সব খোলে)।
+
+### ৩৯. ক্যাম্পেইন পেজ (PC): Profile বাটন শুধু আইকন — FIXED & TESTED
+- **মূল কারণ:** Profile বোতামে লেখা ছিল, জায়গা নিচ্ছিল।
+- **পরিবর্তন:** txTable-এর Profile এখন `icon-only` + title/aria-label (Note বোতামের মতো)।
+- **ফাইল:** `src/app.js`, `test/review-fixes-258.test.js`।
+- **পরীক্ষা:** unit + smoke।
+
+### ৪০. PC Add Fund ভালো আছে — KEPT — VERIFIED
+- **পরিবর্তন:** কিছু বদলানো হয়নি (View → Delete/Edit আগের মতোই)।
+- **পরীক্ষা:** smoke-এ PC ফান্ড টেবিল অপরিবর্তিত যাচাই।
+
+### ৪১. Reports: WhatsApp-এর পাশে Receipt বোতাম — FIXED & TESTED
+- **মূল কারণ:** আইটেম ৩৫-এর PC সংস্করণ।
+- **পরিবর্তন:** আইটেম ৩৫-এর সঙ্গে একই কাজ (৪ জায়গায়)।
+- **পরীক্ষা:** unit + smoke (১৮টি Receipt বোতাম)।
+
+### ৪২. Campaign Receipt বোতাম View-এর পাশে; শেষে শুধু Note; Print অপশন তোলা যাবে — FIXED & TESTED
+- **মূল কারণ:** Receipt বোতাম একদম শেষে ছিল; Print অপশন কাজে লাগত না।
+- **পরিবর্তন:** প্রোফাইল tx তালিকা এখন View, Receipt, Proofs (লুকানো), Note — PC টেবিল + ফোন তালিকা দুটোতেই (ফোন তালিকায় Note বোতাম নতুন); রসিদ মোডালে Print বোতাম তোলা হয়েছে (PDF + Share আছে); ইনভয়েস মোডালে Print + PDF আগের মতোই।
+- **ফাইল:** `src/app.js`, `test/review-fixes-258.test.js`।
+- **পরীক্ষা:** unit (প্রোফাইল ক্রম + রসিদ মোডালে Print নেই) + smoke: রসিদ মোডালে রসিদ নম্বর + Edit-text + PDF + Share, Print নেই।
+
+### ৪২ (K). Settings — রসিদ কাস্টমাইজেশন — নতুন ফিচার — FIXED & TESTED
+- **মূল কারণ:** নতুন দাবি — Settings থেকে রসিদ সাজানো: কাস্টম লেখা; Signature + Seal PNG (অটো-বসানো); Logo + Title; পেশাদার ডিজিটাল রসিদ; বাড়তি লেখা; জেনারেটের আগে টেক্সট এডিটর।
+- **পরিবর্তন:** (ক) `defaultDb` settings-এ `invoiceTitle`, `invoiceExtraText`, `invoiceSignature`, `invoiceSeal` (খালি স্ট্রিং); `ensure()` পুরনো db-তেও মার্জ করে। (খ) `receipt.js`-এ `receiptDisplay(db, C, over)` — title/text/extra/logo/signature/seal Settings বা per-receipt override থেকে; `buildReceipt`/`buildInvoice` display ফিল্ড ফেরে। সংখ্যা কখনো বদলায় না (raw `used`, `usedShown` নয়)। (গ) Settings → Invoice: Title input, Additional text textarea, Signature + Seal আপলোড + প্রিভিউ (200KB PNG/JPG, logo-র মতোই pending-until-Save); `saveInvoiceSettings`-এ সংরক্ষণ + audit। (ঘ) রসিদ/ইনভয়েস নতুন পেশাদার লেআউট: লোগো + টাইটেল + "Payment receipt", রসিদ নম্বর (`RCP-<yyyymmdd>-<txid8>`), তারিখ, bill-to, Page, লেনদেনের তালিকা, কাস্টম লেখা + বাড়তি লেখা, signature/seal সারি, Share + PDF + **Edit text** বোতাম। (ঙ) প্রতি রসিদ/ইনভয়েসে টেক্সট এডিটর (`receiptDrafts`/`invoiceDrafts`) — title/text/extra বদলানো যায়, শুধু ওই রসিদের জন্য; Reset-এ draft মুছে Settings-এর লেখায় ফেরত যায়; Settings বদলায় না। (চ) ব্রিজ `update_setting` allow-list-এ ৪টি নতুন কী (title ≤200, extra ≤2000, signature/seal = data-image data URL ≤300000 অক্ষর)।
+- **ফাইল:** `src/core.js`, `src/receipt.js`, `src/app.js`, `src/bridge-commands.js`, `src/i18n.js` (১৪টি নতুন কী EN+BN), `src/styles.css` (`.receipt-sign`, `.receipt-sign-box`), `test/review-fixes-258.test.js`।
+- **পরীক্ষা:** unit (defaults, ensure, display ফিল্ড, over override, bridge allow-list + bad/oversized image reject, Settings ফিল্ড, এডিটর ফ্লো, i18n parity) + smoke: Settings-এ ৪টি ফিল্ড আছে; রসিদ মোডালে Edit-text + PDF + Share।
+- **সীমা:** Signature/Seal PNG/JPG 200KB পর্যন্ত; আসল PC-তে ছাপানো (print ডায়ালগ) যাচাই বাকি।
+
+---
+
+## ৪৩. Drive ব্রিজের টোকেন মেয়াদ শেষ (9 Dec 06:23, জরুরি) — FIXED & TESTED (মক-এ); PC নীরব re-auth লাইভে যাচাই বাকি
+
+- **মূল কারণ:** Google OAuth access token ~১ ঘণ্টার; Firebase SDK রিফ্রেশ করে না; টোকেন শুধু মেমরিতে, ডিস্কে নয়। তাই Google সাইন-ইনের ~১ ঘণ্টা পর ব্রিজ 401 (`Drive API 401: drive-token-expired: Invalid Credentials`) দিয়ে মরে যেত — audit-এ 8 Dec 20:08/22:08 UTC-তে `bridge.cycleFailed`। শেষ সফল কমান্ড: 8 Dec 18:09 UTC (2300-Pending)। Firestore সিঙ্ক ঠিক ছিল (lastSyncAt 22:15 UTC) — শুধু Drive ব্রিজ মৃত ছিল। আর অটো চক্রে 401 হলে শুধু Settings-এর লাইনে + audit লগে লেখা হতো — কোনো টোস্ট/ব্যানার ছিল না; Bangla re-sign-in বার্তা শুধু হাতে Command Check-এ দেখাত।
+- **পরিবর্তন:** (ক) **নীরব re-auth** — নতুন `FirebaseSync.trySilentGoogleReauth(modules)` (`src/sync-firebase.js`): ফোনে (Capacitor) null ফেরে (নেটিভ refresh-ই ফোনের পথ); PC-তে `provider.setCustomParameters({prompt:'none'})` দিয়ে `linkWithPopup` (সাইন-ইন থাকলে) বা `signInWithPopup` (না থাকলে) — Google সেশন + আগের consent থাকলে পপ-আপ নিজে খুলে বন্ধ হয়ে টোকেন দেয়, না থাকলে (`login_required`/`consent_required`) null ফেরে — **কখনো throw করে না**; টোকেন শুধু মেমরিতে (`captureGoogleToken`), ডিস্কে/localStorage-এ কখনো লেখা হয় না। (খ) **পুনরুদ্ধারের ক্রম** (`tryRecoverDriveAuth`, `src/app.js`): মেয়াদোত্তীর্ণ হলে প্রথমে মরা টোকেন মুছে ফেলা হয় (আর কখনো ব্যবহার হয় না), তারপর (1) ফোনের নেটিভ নীরব refresh, (1b) নতুন PC নীরব ওয়েব re-auth, (2) শুধু হাতে চাপলে (manual) interactive re-auth। চক্র সর্বোচ্চ একবার retry করে (`attempt < 2` — লুপ নয়)। (গ) **স্থায়ী ব্যানার** — নতুন `#bridgeBanner` (`src/index.html`, `<main>`-এ হেডারের নিচে) + `.bridge-banner` CSS (amber, dark-theme variant): "Google Drive সংযোগ শেষ হয়ে গেছে — কমান্ড সিঙ্ক বন্ধ আছে। আবার সাইন-ইন করলে চালু হবে।" + "আবার সাইন-ইন করুন" বোতাম (এক চাপই অনুমতি — confirmBox নয়)। ব্যানার `setBridgeError()` থেকে তৎক্ষণাৎ দেখায়/লুকায় — অটো চক্রের পর `render()` ডাকা হয় না বলে এটা জরুরি ছিল; সব ভিউয়ে থাকে; সফল চক্রে নিজে মুছে যায়। নতুন i18n কী `bridge.bannerExpired`/`bridge.bannerReauth` (EN+BN)। (ঘ) **smoke-এ ধরা পড়া আসল বাগ:** ব্যানারের বোতামে প্রথমে কোনো click handler ছিল না (`#bridgeBanner` `#view`-এর বাইরে — `#view`/`#topActions`/`#gate`-এর handler-এর আওতায় পড়ে না) — চাপলে কিছুই হতো না। নিজের delegated handler যোগ হয়েছে (`$('#bridgeBanner').addEventListener('click', …)` — `#topActions`-এর মতোই)।
+- **ফাইল:** `src/sync-firebase.js`, `src/app.js`, `src/index.html`, `src/styles.css`, `src/i18n.js`, `test/review-fixes-258.test.js`।
+- **পরীক্ষা:** unit ৭টি চেক (নীরব re-auth: prompt:none + টোকেন ধরা + সাইন-ইন থাকলে linkWithPopup + সাইন-আউট থাকলে signInWithPopup + পপ-আপ ব্যর্থতায় null/never-throws + ফোনে null; মরা টোকেন মুছে ফেলা + নীরব ধাপের ক্রম + `attempt < 2`; ব্যানার helpers + div + CSS + i18n + handler; `setBridgeError` থেকে তৎক্ষণাৎ ব্যানার) + smoke ৬টি চেক (43a: একবার 401 → নীরব re-auth ঠিক একবার, কমান্ড চলে used 15→17, ব্যানার লুকানো; 43b: নীরব ব্যর্থ → চক্র একবারেই ফেরে `reason:'error'`, ব্যানার তৎক্ষণাৎ + অন্য ভিউয়েও থাকে; 43c: ব্যানার এক চাপে re-auth → কমান্ড চলে used 17→19, ব্যানার মুছে যায়, টোস্টে '1 executed')।
+- **সীমা (গুরুত্বপূর্ণ):** PC নীরব re-auth (`prompt:'none'`) আসল Google সেশন ছাড়া যাচাই করা যায় না — ব্যবহারকারীর PC-তে লাইভ Google দিয়ে যাচাই করতে হবে। নীরব পথ ব্যর্থ হলে ব্যানার + এক চাপে re-auth-ই পথ (মক-এ প্রমাণিত)। ফোনের নেটিভ refresh-ও আসল ফোনে যাচাই বাকি (কোড পথ v2.4.2 থেকে আছে, মক-এ নয়)।
+
+---
+
+## ৪৪. নির্ভরযোগ্য তিনমুখী সিঙ্ক — FIXED & TESTED (মক-এ পুরো লুপ); লাইভ দুই ডিভাইসে যাচাই বাকি
+
+- **মূল কারণ:** Command Check শুধু Drive ব্রিজ চক্র চালাত — Firestore push/pull করত না, state.json রিফ্রেশ করত না। আর লোকাল এডিট state.json-এ যেত শুধু পরের ব্রিজ চক্রে (২ ঘণ্টা পর্যন্ত দেরি) — তাই "PC-তে বদলালে ফোনে + Mumax-এর কাছে যাবে" কথাটা সত্যি ছিল না। Drive ব্রিজ + state.json দুটোই মরা টোকেনের ওপর নির্ভর করত (আইটেম ৪৩) — Mumax ↔ অ্যাপ দুই দিকেই ভাঙত।
+- **পরিবর্তন:** (ক) **Command Check = ফুল সিঙ্ক** — নতুন `runFullSync(opts)` (`src/app.js`): (1) Firestore push+pull (`doSync`, নতুন — `trySync`-এর বিস্তারিত রূপ, `{ok, reason, pushed, pulled}` ফেরে; `trySync` আগের মতোই boolean wrapper, `repairSync` অপরিবর্তিত), (2) Drive ব্রিজ চক্র (`manual: allowReauth`), (3) state.json রিফ্রেশ (চক্র নিজে রিফ্রেশ করে থাকলে আবার চালানো হয় না)। (খ) **তিন লাইনের রিপোর্ট** — নতুন `fullSyncReportText(out)`: ☁️ ক্লাউড সিঙ্ক / 📥 কমান্ড / 📤 Mumax-কে ডাটা — প্রতিটি লাইনে হয়েছে/হয়নি + কেন (অফলাইন/লগইন নেই/ব্যর্থ) + কী করতে হবে; টোস্ট ৮ সেকেন্ড থাকে, কোনো ধাপ ব্যর্থ হলে লাল হয়; কখনো নীরবে ব্যর্থ হয় না। re-auth-এ অনুমতি না দিলেও Firestore সিঙ্কটা চলে (শুধু Drive re-auth বাদ)। (গ) **লোকাল এডিট → state.json** — নতুন `scheduleBridgeStateRefresh()` (ডিবাউন্সড ৫ সেকেন্ড, টেস্টে বদলানো যায়): `commit()` + সফল Firestore সিঙ্ক থেকে ডাকা হয় — লোকাল এডিট ও অন্য ডিভাইস থেকে আসা (pull) এডিট দুটোই state.json-এ যায়; auto-refresh OFF থাকলে হয় না; অফলাইনে নীরবে বাদ; কখনো টোস্ট নয়, কখনো এডিট আটকায় না। (ঘ) **নতুন সিঙ্ক চ্যানেল বানানো হয়নি** — আগের Drive ব্রিজ + state.json + Firestore পথই ঠিক করা হয়েছে। (ঙ) টোস্টে `white-space:pre-line` (তিন লাইন দেখায়) + ঐচ্ছিক সময়কাল (`toast(msg, err, ms)`)। নতুন i18n কী `fullSync.*` ৮টি (EN+BN)।
+- **ফাইল:** `src/app.js`, `src/i18n.js`, `src/styles.css`, `test/review-fixes-258.test.js`।
+- **পরীক্ষা:** unit ৫টি চেক (doSync বিস্তারিত + trySync wrapper; runFullSync-এর তিন ধাপ + ক্রম + চক্র রিফ্রেশ করলে দ্বিতীয়বার নয়; রিপোর্টের তিন লাইন + EN+BN parity; checkBridge ফুল সিঙ্ক + রিপোর্ট টোস্ট ৮s + অনুমতি না দিলেও Firestore; ডিবাউন্সড state রিফ্রেশ — commit + doSync থেকে, toggle + অনলাইন গার্ড) + smoke ৯টি চেক — মক Firestore অ্যাডাপ্টার (push/pull/pushSettings, deep-clone রিমোট = "ফোন" পক্ষ) + মক Drive-এ পুরো তিনমুখী লুপ: (a) Command Check বোতামে ফুল সিঙ্ক: Drive কমান্ড চলে (used 19→21) + result ফাইল, Firestore push+pull চলে, তিন লাইনের রিপোর্ট টোস্ট ("☁️ Cloud sync: done (1 uploaded) · new data received | Commands checked: 1 executed… | 📤 Mumax data: updated"), পাঠানো ডাটা রিমোটে (tx-1 used 21); (b) PC-তে লোকাল এডিট (ড্যাশবোর্ড রেট 136.5→141.5, আসল UI পথে) state.json-এ (`"baseRate": 141.5`) + মক Firestore-এ যায়, তারপর 136.5-এ ফেরত যাচাই; (c) "ফোন" পক্ষের এডিট (রিমোটে tx-1 নোট) Command Check-এ PC-তে pull হয় + state.json তাজা হয় (content বদলায়)।
+- **সীমা (গুরুত্বপূর্ণ):** লাইভ Firestore-এ আসল PC ↔ আসল ফোন — দুই ডিভাইসে যাচাই হয়নি। Headless-এ এক ইন্সট্যান্সে মক অ্যাডাপ্টার দিয়ে লুপের যুক্তি (push leg + pull leg + state leg) প্রমাণিত; আসল দুই ডিভাইসে v2.5.8 চালিয়ে যাচাই করতে হবে।
+
+---
+
+## Smoke-এ পাওয়া বাড়তি ঠিক (v2.5.8-এর কাজের সময়)
+
+- **ব্যানারের বোতামে click handler ছিল না (আইটেম ৪৩) — আসল বাগ, FIXED & TESTED:** `#bridgeBanner` `#view`-এর বাইরে বলে চাপলে কিছুই হতো না; নিজের delegated handler যোগ হয়েছে; smoke-এ ব্যানার এক চাপে re-auth যাচাই (used 17→19, ব্যানার মুছে যায়)।
+- **অটো চক্র ব্যর্থ হলে ব্যানার দেখাত না (আইটেম ৪৩) — FIXED & TESTED:** অটো চক্রের কলাররা `render()` ডাকে না; এখন `setBridgeError()` থেকেই ব্যানার তৎক্ষণাৎ দেখায়/লুকায়।
+- **হেডারের Command Check আইকন 18px/stroke-2 হার্ডকোড করা ছিল — FIXED & TESTED:** 20px/stroke 2.25 করা হয়েছে (আইটেম ৩২)।
+- **v2.5.7-এর item-25 ফান্ড চেক (কার্ডে Edit নয়) আইটেম ৩৪-এর নতুন নিয়মে আপডেট** — smoke-এ পুরনো চেক ভুলভাবে FAIL করছিল, অ্যাপের বাগ নয়।
+- **smoke-এর Downloads ডিরেক্টরি প্রতি রানে পরিষ্কার হয়** — পুরনো তারিখের Invoice PDF নতুন রানে FAIL করাত (হার্নেস ঠিক)।
+- **আইটেম ৪৩/৪৪-এর কাজে পুরনো টেস্টের brittle assertion আপডেট** (250, 257, 242-B4) — আচরণ একই, গঠন বদলেছে।
+- **Windows dist-এর rcedit সমস্যা (বিল্ড-পরিবেশ, অ্যাপের বাগ নয়):** HOME redirect করায় electron-builder scratch cache-এ নতুন (৩২-বিট আসল) `rcedit-ia32.exe` ডাউনলোড করেছিল — wine64 (wine32 নেই) চালাতে পারেনি, dist ব্যর্থ হয়। আসল `~/.cache`-এর মতোই scratch cache-এও ৬৪-বিট `rcedit-x64.exe`-এর swap করা হয়েছে (আসল `.orig` ব্যাকআপ সহ); তারপর dist সফল (EXIT 0), exe আইকন pixel-identical।
+
+---
+
+## খোলা প্রশ্ন / যা যাচাই হয়নি
+
+- Completed অর্ডারের **রসিদে** Used দেখায় আসল Meta খরচ ($25.26) + Remaining $0 — $2.38-এর ফারাক (Additional Profit) আলাদা করে লেখা নেই। রসিদে `usedShown` ($27.64) দেখানো উচিত কিনা, ব্যবহারকারী জানাবেন। (v2.5.6-এর টেস্টে রসিদে raw spend রাখার নিয়ম — তাই বদলানো হয়নি।)
+- আসল ফোনে আপডেটার/ডাউনলোড (আইটেম ২৪), আসল PC-তে Google ব্রাউজার লগইন (আইটেম ২৩), লাইভ Google-এ PC নীরব re-auth (আইটেম ৪৩), লাইভ Firestore-এ আসল PC ↔ আসল ফোন (আইটেম ৪৪), ব্যবহারকারীর আসল db-তে লাইভ Additional Profit ক্রেডিটের মান (আইটেম ২১), `window.print()` ডায়ালগ দিয়ে ছাপানো (আইটেম ৭) — এগুলো আসল ডিভাইস/লাইভ Google ছাড়া যাচাই করা যায় না।
+- ব্যবহারকারীর ফোনে কোন ভার্সন চলছে (v2.5.7 নাকি v2.5.6) — এখনো নিশ্চিত নয়। 05:29-এর মোবাইল রিপোর্টের বেশিরভাগই v2.5.6-এর আচরণের সঙ্গে মেলে; v2.5.8 ইনস্টল করার পর Settings-এ ভার্সন দেখে নিশ্চিত করতে হবে।
+
+---
+
 # CHANGELOG_FIXES.md — v2.5.7 (Master Prompt, 25টি সংশোধন)
 
 > **শাখা:** `dev/v2.5.7` (ভিত্তি v2.5.6, commit `3d2404c`)। **কমিট:** `f9c8662` (২৫টি সংশোধন, P1–P3) + `6c8ba08` (smoke-এ পাওয়া বাড়তি ঠিক)। **সংস্করণ সর্বত্র:** 2.5.7 / Android versionCode 30। **GitHub-এ push করা হয়নি, Release বানানো হয়নি** — ব্যবহারকারীর অনুমতি ছাড়া হবে না।
