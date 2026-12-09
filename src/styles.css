@@ -656,7 +656,14 @@ body.gated .app{display:none}
 #alarmDateFields,#alarmRelFields{display:flex;gap:12px;flex-wrap:wrap}
 #alarmDateFields label,#alarmRelFields label{display:flex;flex-direction:column;gap:4px;font-weight:600;font-size:13px}
 #alarmDateFields input,#alarmRelFields input{padding:9px 10px;border:1px solid var(--line,#d7dbe7);border-radius:10px;font-size:15px;background:var(--card,#fff);color:var(--ink,#0b1f4e)}
-.alarm-preview{border:1px solid var(--line,#d7dbe7);border-radius:10px;padding:10px 12px;font-weight:700;background:var(--card2,#f7f8fc);align-self:start}
+/* v2.7.1 (Fix 2) — "Will ring at" preview: the old rule used
+   var(--card2, #f7f8fc), but --card2 is NEVER defined, so the
+   background was always near-white while the text inherited
+   --ink — near-white in dark theme (white-on-white, unreadable).
+   Now the Save button's gradient + white text, readable in both
+   themes (the custom-note input already uses theme-aware
+   --card/--ink, so it was fine). */
+.alarm-preview{border:1px solid transparent;border-radius:10px;padding:10px 12px;font-weight:700;background:var(--grad);color:#fff;align-self:start}
 /* v2.7.0 — কাস্টম নোটের ফিল্ড চিপের ওপরে, পুরো চওড়া (input
    আগে চিপের নিচে + ফোল্ডের নিচে থাকত বলে ব্যবহারকারী লিখতেই
    পারতেন না)। */

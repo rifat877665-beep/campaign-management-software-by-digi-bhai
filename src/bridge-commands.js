@@ -206,11 +206,23 @@
     if (args.phone !== undefined && (typeof args.phone !== 'string' || args.phone.length > 30)) throw bridgeError('invalid-args', 'update_customer: phone must be text of at most 30 characters');
   }
   function validateAddTransactionArgs(args) {
-    const extra = unknownArgs(args, ['customer', 'paid', 'rate', 'date', 'note']);
+    const extra = unknownArgs(args, ['customer', 'paid', 'rate', 'date', 'note', 'depositType', 'sourceTxId']);
     if (extra.length) throw bridgeError('invalid-args', 'add_transaction: unknown arg(s): ' + extra.join(', '));
     validateCustomerRef(args, 'add_transaction');
-    if (typeof args.paid !== 'number' || !isFinite(args.paid) || args.paid <= 0) throw bridgeError('invalid-amount', 'add_transaction needs paid (BDT) as a number greater than 0 (got: ' + JSON.stringify(args.paid) + ')');
-    if (typeof args.rate !== 'number' || !isFinite(args.rate) || args.rate <= 0) throw bridgeError('invalid-args', 'add_transaction needs rate (৳/$) as a number greater than 0 (got: ' + JSON.stringify(args.rate) + ')');
+    /* v2.7.1 — depositType 'carry': the new campaign is funded from
+       the customer's held carried-forward dollars (no paid/rate —
+       they come from the source's own rate/margin). The choice must
+       be explicit; 'regular' is the default and never consumes held
+       credit. With several held credits, sourceTxId picks which one;
+       with one, it is used directly. */
+    if (args.depositType !== undefined && args.depositType !== 'regular' && args.depositType !== 'carry') throw bridgeError('invalid-args', 'add_transaction: depositType must be "regular" or "carry" (got: ' + JSON.stringify(args.depositType) + ')');
+    if (args.sourceTxId !== undefined && (typeof args.sourceTxId !== 'string' || !args.sourceTxId.trim())) throw bridgeError('invalid-args', 'add_transaction: sourceTxId must be a transaction id (from get_data)');
+    if (args.depositType === 'carry') {
+      if (args.paid !== undefined || args.rate !== undefined) throw bridgeError('invalid-args', 'add_transaction: depositType "carry" takes no paid/rate — the BDT comes from the carried source');
+    } else {
+      if (typeof args.paid !== 'number' || !isFinite(args.paid) || args.paid <= 0) throw bridgeError('invalid-amount', 'add_transaction needs paid (BDT) as a number greater than 0 (got: ' + JSON.stringify(args.paid) + ')');
+      if (typeof args.rate !== 'number' || !isFinite(args.rate) || args.rate <= 0) throw bridgeError('invalid-args', 'add_transaction needs rate (৳/$) as a number greater than 0 (got: ' + JSON.stringify(args.rate) + ')');
+    }
     if (args.date !== undefined && (typeof args.date !== 'string' || !isValidDateString(args.date))) throw bridgeError('invalid-date', 'add_transaction needs a valid date YYYY-MM-DD (got: ' + JSON.stringify(args.date) + ')');
     if (args.note !== undefined && (typeof args.note !== 'string' || args.note.length > 500)) throw bridgeError('invalid-args', 'add_transaction: note must be text of at most 500 characters');
   }
@@ -531,6 +543,41 @@
   function execAddTransaction(db, args, deps) {
     const Core = deps.Core;
     const c = resolveCustomerByCodeOrPage(db, args.customer);
+    /* v2.7.1 — depositType 'carry': only a campaign created this way
+       USES the held fund; a regular-funded campaign leaves it
+       untouched. The chosen held credit (the single entry, or the
+       one named by sourceTxId) is taken in FULL; its source
+       finalizes to Completed with Received = Used and Paid = the BDT
+       of the used dollars. */
+    if (args.depositType === 'carry') {
+      const entries = Core.heldEntries(c);
+      const sourceTxId = args.sourceTxId || (entries.length === 1 ? entries[0].sourceTxId : undefined);
+      if (!sourceTxId) throw bridgeError('invalid-args', 'add_transaction: depositType "carry" needs sourceTxId — the customer has ' + entries.length + ' held credit(s), pick one (use get_data to list them)');
+      const split = Core.carryForwardSplit(db, c, sourceTxId);
+      if (!split.ok) throw bridgeError('invalid-args', 'add_transaction: no held credit for sourceTxId "' + sourceTxId + '"');
+      const use = Core.consumeHeldEntry(db, c, sourceTxId);
+      if (!use.ok) throw bridgeError('invalid-args', 'add_transaction: could not use the held credit for sourceTxId "' + sourceTxId + '"');
+      const nt = {
+        id: Core.uid(), createdAt: deps.nowISO || new Date().toISOString(),
+        date: args.date || Core.todayISO(), customerId: c.id, page: c.page || '',
+        paid: split.paid, rate: split.rate, marginPct: split.marginPct,
+        used: 0, status: 'Running', note: String(args.note || '').trim(), carriedFrom: use.sources
+      };
+      db.tx.push(nt);
+      const finalized = Core.finalizeCarriedSources(db, use.sources);
+      const k = Core.calcTx(nt, db.settings);
+      return {
+        result: {
+          transactionId: nt.id, customer: { code: c.code, name: c.name },
+          date: nt.date, paid: nt.paid, rate: nt.rate,
+          dollars: r2(k.dollars), remainingUsd: r2(k.remaining), status: k.status,
+          depositType: 'carry',
+          carriedFrom: use.sources.map(s => ({ amount: s.amount, sourceTxId: s.sourceTxId, sourceName: s.sourceName })),
+          finalizedSourceIds: finalized.map(f => f.id)
+        },
+        changed: true, outbox: [{ type: 'tx', id: nt.id }, { type: 'customers', id: c.id }].concat(finalized.map(f => ({ type: 'tx', id: f.id })))
+      };
+    }
     const nt = {
       id: Core.uid(), createdAt: deps.nowISO || new Date().toISOString(),
       date: args.date || Core.todayISO(), customerId: c.id, page: c.page || '',
@@ -565,28 +612,39 @@
     if (args.note !== undefined) { changed.note = { from: tx.note || '', to: String(args.note).trim() }; tx.note = String(args.note).trim(); }
     if (args.status !== undefined) {
       changed.status = { from: tx.status || '', to: args.status };
-      /* v2.7.0 — Carry Forward via bridge: the FULL leftover is
-         held under the customer (same as the dialog); flipping
-         AWAY from Carry Forward voids the held credit first. */
-      if (args.status === 'Carry Forward' && tx.status !== 'Carry Forward') {
-        const r = Core.applyCarryForward(db, tx, Core.carryForwardLeftover(tx, db.settings));
-        if (!r.ok) throw bridgeError('invalid-args', 'update_transaction: no leftover to carry forward (remaining $' + Core.calcTx(tx, db.settings).remaining.toFixed(2) + ')');
-      } else if (tx.status === 'Carry Forward' && args.status !== 'Carry Forward') {
-        Core.voidCarryForward(db, tx);
-        tx.status = args.status;
-      } else {
-        tx.status = args.status;
+      /* v2.7.1 — Carry Forward is a HOLDING status: the campaign
+         keeps its ORIGINAL numbers; the leftover is HELD (not moved)
+         until a new campaign actually USES it. The leftover is
+         validated from the NEW values BEFORE anything is mutated —
+         a $0 leftover cannot be carried. Flipping away (or
+         re-holding) voids the old held entry first; the re-hold
+         below adds the current leftover. */
+      if (args.status === 'Carry Forward') {
+        const lf = Core.carryForwardLeftover(tx, db.settings);
+        if (!(lf > 0)) throw bridgeError('invalid-args', 'update_transaction: no leftover to carry forward (remaining $' + lf.toFixed(2) + ')');
       }
+      if (tx.status === 'Carry Forward') Core.voidCarryForward(db, tx);
+      tx.status = args.status;
+    }
+    /* Re-hold: a Carry Forward campaign's held amount must match its
+       current leftover — paid/rate/status may have changed in this
+       same command. */
+    if (tx.status === 'Carry Forward') {
+      const r = Core.applyCarryForward(db, tx);
+      if (!r.ok) throw bridgeError('invalid-args', 'update_transaction: no leftover to carry forward (remaining $' + Core.calcTx(tx, db.settings).remaining.toFixed(2) + ')');
     }
     tx.updatedAt = deps.nowISO || new Date().toISOString();
     const k = Core.calcTx(tx, db.settings);
     const c = (db.customers || []).find(x => x.id === tx.customerId);
+    /* v2.7.1 — carriedForwardUsd is the dollars HELD for THIS
+       campaign (its held entries), not carriedOut (always $0 now). */
+    const heldForTx = c ? Core.heldEntries(c).filter(e => e.sourceTxId === tx.id).reduce((s, e) => s + (+e.amount || 0), 0) : 0;
     return {
       result: {
         transactionId: tx.id, customer: c ? { code: c.code, name: c.name } : null, changed,
         paid: k.paid, rate: k.rate, dollars: r2(k.dollars), used: r2(k.used),
         remainingUsd: r2(k.remaining), status: k.status,
-        carriedForwardUsd: r2(k.carriedOut || 0), heldCreditUsd: c ? r2(Core.heldCredit(c)) : 0
+        carriedForwardUsd: r2(heldForTx), heldCreditUsd: c ? r2(Core.heldCredit(c)) : 0
       },
       changed: true, outbox: [{ type: 'tx', id: tx.id }].concat(tx.status === 'Carry Forward' || changed.status && changed.status.from === 'Carry Forward' ? [{ type: 'customers', id: tx.customerId }] : [])
     };

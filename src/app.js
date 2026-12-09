@@ -2400,7 +2400,7 @@ function txTable() {
   const marginCell = k => marginVisible ? `${bdt(k.marginCost)} <small class="muted">(${N(k.marginPct || 0)}%)</small>` : '•••';
   return `<table><thead><tr><th>${esc(t('common.date'))}</th><th class="name-col">${esc(t('common.name'))}</th><th>${esc(t('common.page'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.marginCol'))}</th><th class="r">${esc(t('tx.rateCol'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th><th class="spent-col">${esc(t('tx.spentCol'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>
   ${rows.map(tx => { const k = K(tx); return `<tr class="${k.complete ? 'tx-completed' : ''}"><td>${fdate(tx.date)}</td><td class="name-col"><b>${esc(custName(tx.customerId))}</b></td><td>${esc(tx.page)}</td><td class="r">${bdt(k.paid)}</td><td class="r">${marginCell(k)}</td><td class="r">${N(k.rate)}</td><td class="r">${usd(k.dollars)}</td><td class="r">${usd(k.usedShown)} ${txUsedPctHtml(k)}</td><td class="r ${negCls(k.remaining)}">${usd(k.remaining)}</td><td class="spent-col"><div class="pbar-wrap"><div class="pbar ${barCls(k)}"><i style="width:${pct(k).toFixed(0)}%"></i></div><small>${pct(k).toFixed(0)}%</small></div></td><td>${settleBadge(tx, k)}</td>
-  <td class="act"><button class="btn sm" data-act="viewTx" data-id="${tx.id}" title="${esc(t('tx.viewTitle'))}">${ic('eye')} ${esc(t('common.view'))}</button>${tx.status !== 'Completed' && tx.status !== 'Carry Forward' ? `<button class="btn sm" data-act="addUse" data-id="${tx.id}" title="${esc(t('tx.addSpendTitle'))}">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="setTotalSpend" data-id="${tx.id}" title="${esc(t('tx.setTotalSpendTitle'))}">${esc(t('tx.setTotalSpend'))}</button>` : ''}${k.remaining > C.EPS && (tx.status === 'Running' || tx.status === 'Pending' || tx.status === 'Due') ? `<button class="btn sm" data-act="carryFwd" data-id="${tx.id}">${esc(t('cf.button'))}</button>` : ''}<button class="btn sm icon-only" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" title="${esc(t('proof.view'))}" style="display:none">${ic('clip')}</button><button class="btn sm icon-only" data-act="profile" data-id="${tx.customerId}" title="${esc(t('common.viewProfile'))}" aria-label="${esc(t('common.viewProfile'))}">${ic('user')}</button>${alarmBtnHtml(tx)}</td></tr>`; }).join('')}
+  <td class="act"><button class="btn sm" data-act="viewTx" data-id="${tx.id}" title="${esc(t('tx.viewTitle'))}">${ic('eye')} ${esc(t('common.view'))}</button>${tx.status !== 'Completed' && tx.status !== 'Carry Forward' ? `<button class="btn sm" data-act="addUse" data-id="${tx.id}" title="${esc(t('tx.addSpendTitle'))}">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="setTotalSpend" data-id="${tx.id}" title="${esc(t('tx.setTotalSpendTitle'))}">${esc(t('tx.setTotalSpend'))}</button>` : ''}<button class="btn sm icon-only" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" title="${esc(t('proof.view'))}" style="display:none">${ic('clip')}</button><button class="btn sm icon-only" data-act="profile" data-id="${tx.customerId}" title="${esc(t('common.viewProfile'))}" aria-label="${esc(t('common.viewProfile'))}">${ic('user')}</button>${alarmBtnHtml(tx)}</td></tr>`; }).join('')}
   <tr style="font-weight:800;background:rgba(79,70,229,.06)"><td colspan="3">${esc(t('tx.totalRow'))} (${rows.length})</td><td class="r">${bdt(tot.p)}</td><td class="r">${marginVisible ? bdt(tot.m) : '•••'}</td><td></td><td class="r">${usd(tot.d)}</td><td class="r">${usd(tot.u)} ${usedPctHtml(tot.u, tot.d)}</td><td class="r">${usd(tot.d - tot.u)}</td><td class="spent-col"></td><td colspan="2"></td></tr></tbody></table>`;
 }
 /* ফোনের লেনদেন কার্ড (প্ল্যান §2.3): নাম + তারিখ, টাকার লাইন
@@ -2428,7 +2428,7 @@ function txCards() {
     <div class="pc-money"><div class="pc-amounts"><span>${bdt(k.paid)} → ${usd(k.dollars)}</span><span class="muted">${esc(t('tx.usedCol'))} ${usd(k.usedShown)}</span></div><div class="pc-remaining"><small class="muted">${esc(t('tx.leftCol'))}</small><br><b class="amt ${negCls(k.remaining)}">${usd(k.remaining)}</b></div></div>
     <div class="pbar-wrap"><div class="pbar ${spentBarClsOf(k)}"><i style="width:${pct.toFixed(0)}%"></i></div><small>${k.complete ? `<span class="used-pct b">${pct.toFixed(0)}%</span>` : pct.toFixed(0) + '%'} · ${settleBadge(tx, k)}</small></div>
     <!-- v2.5.7 (items 17+25) — ONE action row: View first; spend buttons only for active orders (Completed-এ আর খরচ নেই); Edit/Delete শুধু View-এর ভেতরে। -->
-    <div class="pc-actions"><button class="btn" data-act="viewTx" data-id="${tx.id}">${ic('eye')} ${esc(t('common.view'))}</button>${tx.status !== 'Completed' && tx.status !== 'Carry Forward' ? `<button class="btn" data-act="setTotalSpend" data-id="${tx.id}">${esc(t('tx.setTotalSpend'))}</button><button class="btn" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button>` : ''}${k.remaining > C.EPS && (tx.status === 'Running' || tx.status === 'Pending' || tx.status === 'Due') ? `<button class="btn" data-act="carryFwd" data-id="${tx.id}">${esc(t('cf.button'))}</button>` : ''}<button class="btn sm icon-only" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}" aria-label="${esc(t('tx.viewNote'))}">${ic('note')}</button><button class="btn sm icon-only" data-act="profile" data-id="${tx.customerId}" title="${esc(t('common.viewProfile'))}" aria-label="${esc(t('common.viewProfile'))}">${ic('user')}</button>${alarmBtnHtml(tx)}<button class="btn" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">${ic('clip')}</button></div>
+    <div class="pc-actions"><button class="btn" data-act="viewTx" data-id="${tx.id}">${ic('eye')} ${esc(t('common.view'))}</button>${tx.status !== 'Completed' && tx.status !== 'Carry Forward' ? `<button class="btn" data-act="setTotalSpend" data-id="${tx.id}">${esc(t('tx.setTotalSpend'))}</button><button class="btn" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button>` : ''}<button class="btn sm icon-only" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}" aria-label="${esc(t('tx.viewNote'))}">${ic('note')}</button><button class="btn sm icon-only" data-act="profile" data-id="${tx.customerId}" title="${esc(t('common.viewProfile'))}" aria-label="${esc(t('common.viewProfile'))}">${ic('user')}</button>${alarmBtnHtml(tx)}<button class="btn" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">${ic('clip')}</button></div>
   </article>`;
   }).join('');
 }
@@ -2488,35 +2488,58 @@ function txForm(tx) {
       const pv = () => {
         const depSel = ov.querySelector('[name=depositType]');
         if (depSel && depSel.value === 'carry') {
-          const amt = +ov.querySelector('[name=carryAmount]').value || 0;
-          ov.querySelector('#pv').innerHTML = `<div><small>${esc(t('cf.depositCarry'))}</small><b>${usd(amt)}</b></div><div><small>${esc(t('tx.previewDollars'))}</small><b>${usd(amt)}</b></div><div><small>${esc(t('tx.previewMargin'))}</small><b>৳0</b></div><div><small>${esc(t('tx.previewNet'))}</small><b>—</b></div>`;
+          /* v2.7.1 — carried campaign: paid = the BDT value of the
+             carried dollars (split from the source's own rate/margin),
+             no NEW margin is charged, the full BDT value is the
+             campaign's money. */
+          const c = custById(g('customerId').value);
+          const srcSel = ov.querySelector('[name=carrySource]');
+          const split = c ? C.carryForwardSplit(db, c, srcSel ? srcSel.value : undefined) : null;
+          if (split && split.ok) {
+            ov.querySelector('#pv').innerHTML = `<div><small>${esc(t('tx.previewMargin'))}</small><b>৳0</b></div><div><small>${esc(t('tx.previewNet'))}</small><b>${bdt(split.paid)}</b></div><div><small>${esc(t('tx.previewDollars'))}</small><b>${usd(split.dollars)}</b></div><div><small>${esc(t('tx.previewPerDollar'))}</small><b>—</b></div>`;
+          } else {
+            ov.querySelector('#pv').innerHTML = `<div><small>${esc(t('cf.depositCarry'))}</small><b>—</b></div>`;
+          }
           return;
         }
         const k = K({ paid: g('paid').value, rate: g('rate').value, marginPct: g('marginPct').value, used: g('used').value });
         ov.querySelector('#pv').innerHTML = `<div><small>${esc(t('tx.previewMargin'))}</small><b>${bdt(k.marginCost)}</b></div><div><small>${esc(t('tx.previewNet'))}</small><b>${bdt(k.net)}</b></div><div><small>${esc(t('tx.previewDollars'))}</small><b>${usd(k.dollars)}</b></div><div><small>${esc(t('tx.previewPerDollar'))}</small><b>${bdt(k.perDollarCommission)}</b></div>`;
       };
-      /* v2.7.0 — Carry Forward: a new campaign for a customer with
+      /* v2.7.1 — Carry Forward: a NEW campaign for a customer with
          held carried-forward dollars offers the deposit choice
-         (regular ৳ deposit / carried dollars, no margin, no rate).
-         No held credit → the box stays empty and the form is
-         unchanged. */
+         (regular ৳ deposit / carried dollars). The choice defaults
+         to Regular — the held credit is NEVER auto-consumed.
+         REFINEMENT (user 10 Dec 2026 ~04:28): a regular-funded new
+         campaign leaves the held credit untouched; only a campaign
+         created with deposit type 'Carry forward' USES it. With
+         several held credits she picks WHICH one (source campaign +
+         amount); consuming one finalizes ONLY its source. Edit mode
+         (existing campaign) never shows this box. No held credit →
+         the box stays empty and the form is unchanged. */
       const renderDeposit = () => {
         const box = ov.querySelector('#depositBox');
         if (!box) return;
+        if (tx) { box.innerHTML = ''; pv(); return; }
         const c = custById(g('customerId').value);
-        const held = c ? C.heldCredit(c) : 0;
-        if (!(held > 0)) { box.innerHTML = ''; pv(); return; }
-        box.innerHTML = `<div class="card" style="margin:0;padding:10px 12px"><label style="display:block;margin-bottom:6px">${esc(t('cf.depositTitle'))}<select name="depositType" style="margin-top:4px"><option value="regular">${esc(t('cf.depositRegular'))}</option><option value="carry">${esc(t('cf.depositCarry'))}</option></select></label><div class="hint">${esc(t('cf.heldAvailable').replace('{amount}', usd(held)))}</div><label id="carryAmtLbl" style="display:none;margin-top:6px">${esc(t('cf.carryAmountLabel'))}<input type="number" step="any" name="carryAmount" value="${held.toFixed(2)}" inputmode="decimal" style="margin-top:4px"></label><div class="hint" id="carryHint" style="display:none">${esc(t('cf.depositCarryHint'))}</div></div>`;
+        const entries = c ? C.heldEntries(c) : [];
+        if (!entries.length) { box.innerHTML = ''; pv(); return; }
+        const held = C.heldCredit(c);
+        const srcPicker = entries.length > 1
+          ? `<label style="display:none;margin-top:6px" id="carrySrcLbl">${esc(t('cf.carrySourceLabel'))}<select name="carrySource" style="margin-top:4px">${entries.map(e => `<option value="${esc(e.sourceTxId)}">${esc(e.sourceName || '')} — ${usd(e.amount)}</option>`).join('')}</select></label>`
+          : `<input type="hidden" name="carrySource" value="${esc(entries[0].sourceTxId)}">`;
+        box.innerHTML = `<div class="card" style="margin:0;padding:10px 12px"><label style="display:block;margin-bottom:6px">${esc(t('cf.depositTitle'))}<select name="depositType" style="margin-top:4px"><option value="regular">${esc(t('cf.depositRegular'))}</option><option value="carry">${esc(t('cf.depositCarry'))}</option></select></label><div class="hint">${esc(t('cf.heldAvailable').replace('{amount}', usd(held)))}</div>${srcPicker}<div class="hint" id="carryHint" style="display:none">${esc(t('cf.depositCarryHint'))}</div></div>`;
         const dep = box.querySelector('[name=depositType]');
         const syncDep = () => {
           const isCarry = dep.value === 'carry';
-          box.querySelector('#carryAmtLbl').style.display = isCarry ? '' : 'none';
+          const srcLbl = box.querySelector('#carrySrcLbl');
+          if (srcLbl) srcLbl.style.display = isCarry ? '' : 'none';
           box.querySelector('#carryHint').style.display = isCarry ? '' : 'none';
           ['paid', 'rate', 'marginPct'].forEach(n => { g(n).disabled = isCarry; });
           pv();
         };
         dep.addEventListener('change', syncDep);
-        box.querySelector('[name=carryAmount]').addEventListener('input', pv);
+        const srcSel = box.querySelector('[name=carrySource]');
+        if (srcSel) srcSel.addEventListener('change', pv);
       };
       renderDeposit();
       ov.oninput = pv; pv();
@@ -2546,18 +2569,23 @@ function txForm(tx) {
       const rec = { date: d.date, customerId: d.customerId, page: d.page.trim(), paid: +d.paid, rate: +d.rate, marginPct: +d.marginPct || 0, used: +d.used || 0, status: d.status, note: d.note.trim() };
       if (tx) {
         const oldUsed = +tx.used || 0, oldPaid = +tx.paid || 0, oldStatus = tx.status;
-        /* v2.7.0 — flipping AWAY from Carry Forward voids the held
-           credit first, so the dollars do not stay held forever. */
+        /* v2.7.1 — Carry Forward is a HOLDING status: the campaign
+           keeps its ORIGINAL numbers; the leftover is HELD (not
+           moved) until a new campaign actually USES it. Flipping
+           away voids the hold; flipping to (or staying in) Carry
+           Forward re-holds the current leftover. The leftover is
+           validated from the NEW values BEFORE anything is mutated
+           — a $0 leftover cannot be carried, the save is blocked. */
         const wasCarryFwd = oldStatus === 'Carry Forward';
-        if (wasCarryFwd && rec.status !== 'Carry Forward') C.voidCarryForward(db, tx);
-        /* v2.7.0 — status set to Carry Forward from this form
-           carries the FULL leftover (same as the dialog). */
-        let cfCarried = false;
-        if (rec.status === 'Carry Forward' && oldStatus !== 'Carry Forward') {
-          const lf = C.carryForwardLeftover(tx, db.settings);
-          if (lf > 0) cfCarried = C.applyCarryForward(db, tx, lf).ok;
+        const toCarryFwd = rec.status === 'Carry Forward';
+        if (toCarryFwd) {
+          const lf = C.carryForwardLeftover({ ...tx, ...rec }, db.settings);
+          if (!(lf > 0)) { toast(t('cf.noLeftover'), true); return false; }
         }
+        if (wasCarryFwd) C.voidCarryForward(db, tx);
         Object.assign(tx, rec);
+        let cfCarried = false;
+        if (toCarryFwd) cfCarried = C.applyCarryForward(db, tx).ok;
         /* v2.6.0 (alarm) — Completed হলে অ্যালার্ম অটো-বাতিল (OS
            শিডিউলও বাতিল); ব্যবহারকারীকে জানানো হয়। v2.7.0 —
            Carry Forward-ও শেষ স্ট্যাটাস: অ্যালার্ম একইভাবে বাতিল। */
@@ -2572,7 +2600,7 @@ function txForm(tx) {
           if (Alarm && Alarm.cancel) Alarm.cancel(tx.id).catch(() => {});
           audit('alarm.cancel', custName(tx.customerId) + ' — Carry Forward');
         }
-        const custChanged = (wasCarryFwd && rec.status !== 'Carry Forward') || cfCarried;
+        const custChanged = wasCarryFwd || cfCarried;
         await commit(alarmCancelled && rec.status === 'Completed' ? t('alarm.autoCancelled') : t('tx.updated'), [{ type: 'tx', id: tx.id }].concat(custChanged ? [{ type: 'customers', id: tx.customerId }] : []));
         const nm = custName(tx.customerId);
         audit('tx.edit', oldUsed !== rec.used ? nm + ': Used $' + oldUsed.toFixed(2) + ' → $' + rec.used.toFixed(2)
@@ -2580,16 +2608,30 @@ function txForm(tx) {
           : oldStatus !== rec.status ? nm + ': ' + oldStatus + ' → ' + rec.status : nm);
       }
       else if (isCarryNew) {
+        /* v2.7.1 REFINEMENT — only a campaign created with deposit
+           type 'Carry forward' USES the held fund. A regular-funded
+           campaign leaves it untouched (the plain else branch below
+           never touches the held credit). The chosen held credit
+           (the single entry, or the one picked in the source picker)
+           is taken in FULL; its source campaign finalizes to
+           Completed with Received = Used and Paid = the BDT of the
+           used dollars. The new campaign is a normal tx: paid = the
+           BDT of the carried dollars (source's own rate/margin),
+           used from the form, carriedFrom = the source for the
+           "Includes ..." line. */
         const c = custById(d.customerId);
-        const held = c ? C.heldCredit(c) : 0;
-        let amt = +d.carryAmount;
-        if (!c || !(amt > 0) || amt > held + 0.005) { toast(t('cf.invalidAmount'), true); return false; }
-        amt = Math.min(amt, held);
-        const use = C.consumeHeldCredit(db, c, amt);
+        if (!c) { toast(t('cf.invalidAmount'), true); return false; }
+        const entries = C.heldEntries(c);
+        const sourceTxId = d.carrySource || (entries.length === 1 ? entries[0].sourceTxId : undefined);
+        if (!sourceTxId) { toast(t('cf.invalidAmount'), true); return false; }
+        const split = C.carryForwardSplit(db, c, sourceTxId);
+        if (!split.ok) { toast(t('cf.invalidAmount'), true); return false; }
+        const use = C.consumeHeldEntry(db, c, sourceTxId);
         if (!use.ok) { toast(t('cf.invalidAmount'), true); return false; }
-        const nt = { id: formTxId, createdAt: new Date().toISOString(), date: d.date, customerId: d.customerId, page: d.page.trim(), paid: 0, rate: 0, marginPct: 0, used: +d.used || 0, status: d.status, note: d.note.trim(), carriedIn: use.applied, carriedFrom: use.sources };
+        const nt = { id: formTxId, createdAt: new Date().toISOString(), date: d.date, customerId: d.customerId, page: d.page.trim(), paid: split.paid, rate: split.rate, marginPct: split.marginPct, used: +d.used || 0, status: d.status, note: d.note.trim(), carriedFrom: use.sources };
         db.tx.push(nt);
-        await commit(t('tx.added'), [{ type: 'tx', id: nt.id }, { type: 'customers', id: nt.customerId }]);
+        const finalized = C.finalizeCarriedSources(db, use.sources);
+        await commit(t('tx.added'), [{ type: 'tx', id: nt.id }, { type: 'customers', id: nt.customerId }].concat(finalized.map(f => ({ type: 'tx', id: f.id }))));
         audit('tx.add', custName(nt.customerId) + ': ' + t('cf.carryFrom').replace('{name}', use.sources.map(s => s.sourceName).join(', ')) + ' ' + usd(use.applied));
       }
       else {
@@ -2643,41 +2685,6 @@ function setTotalSpend(id) {
     }
   });
 }
-/* v2.7.0 — Carry Forward: an open campaign's leftover can be
-   carried forward — the amount is HELD under that customer for
-   their next campaign (status → Carry Forward, a done status).
-   Carrying LESS than the leftover sends the rest to Additional
-   Profit, exactly as if that part had been Completed. */
-function carryForwardTx(id) {
-  const tx = db.tx.find(x => x.id === id); if (!tx) return;
-  const k = K(tx);
-  const c = custById(tx.customerId);
-  if (!c) return;
-  const leftover = Math.max(0, Math.round(k.remaining * 100) / 100);
-  if (!(leftover > 0) || (tx.status !== 'Running' && tx.status !== 'Pending' && tx.status !== 'Due')) { toast(t('cf.noLeftover'), true); return; }
-  modal({
-    title: t('cf.title') + ' — ' + c.name, saveLabel: t('cf.button'), sheet: true,
-    body: `<p class="muted" style="margin-top:0">${esc(c.name)} — ${esc(tx.page || '')}</p>
-      <div class="list"><div class="it"><span>${esc(t('cf.leftover'))}</span><b>${usd(leftover)}</b></div><div class="it"><span>${esc(t('tx.usedCol'))}</span><b>${usd(k.usedShown)}</b></div></div>
-      <div class="form"><label class="full">${esc(t('cf.amountLabel'))}<input type="number" step="any" name="amount" value="${leftover.toFixed(2)}" inputmode="decimal"></label></div>
-      <p class="hint">${esc(t('cf.note').replace('{name}', c.name))}</p>`,
-    onSave: async d => {
-      const amt = +d.amount;
-      if (!(amt > 0) || amt > leftover + 0.005) { toast(t('cf.invalidAmount'), true); return false; }
-      const r = C.applyCarryForward(db, tx, Math.min(amt, leftover));
-      if (!r.ok) { toast(t('cf.invalidAmount'), true); return false; }
-      /* Done campaign: its alarm (if any) is cancelled, like
-         Completed. */
-      if (tx.alarm && tx.alarm.enabled === true) {
-        tx.alarm.enabled = false;
-        if (Alarm && Alarm.cancel) Alarm.cancel(tx.id).catch(() => {});
-        audit('alarm.cancel', custName(tx.customerId) + ' — Carry Forward');
-      }
-      await commit(t('cf.done').replace('{amount}', usd(r.carried)).replace('{name}', c.name), [{ type: 'tx', id: tx.id }, { type: 'customers', id: tx.customerId }]);
-      audit('tx.carryForward', c.name + ': ' + usd(r.carried) + (r.remainderProfit > 0 ? ' (+' + usd(r.remainderProfit) + ' profit)' : ''));
-    }
-  });
-}
 /* v2.1.5: নোট আইকন — নোট থাকলে মডালে দেখায়, না থাকলে জানায়। */
 function viewNote(id) {
   const tx = db.tx.find(x => x.id === id); if (!tx) return;
@@ -2695,6 +2702,11 @@ function viewTxDetail(id) {
   const tx = db.tx.find(x => x.id === id); if (!tx) return;
   const k = K(tx);
   const c = custById(tx.customerId);
+  /* v2.7.1 — carried amount = the carriedFrom sources' sum (v2.7.1
+     carry-funded txs have no carriedIn); v2.7.0 txs fall back to
+     carriedIn. The held line shows the campaign's remaining (the
+     held dollars), NOT carriedOut (always $0 now). */
+  const carriedAmt = (tx.carriedFrom && tx.carriedFrom.length ? tx.carriedFrom.reduce((s, x) => s + (+x.amount || 0), 0) : (+k.carriedIn || 0));
   modal({
     title: t('tx.viewTitle') + ' — ' + (c ? c.name : ''), wide: true, noFooter: true,
     body: `<div class="list">
@@ -2707,11 +2719,11 @@ function viewTxDetail(id) {
       <div class="it"><span>${esc(t('tx.dollarsCol'))}</span><b>${usd(k.dollars)}</b></div>
       <div class="it"><span>${esc(t('tx.usedCol'))}</span><b>${usd(k.usedShown)} ${txUsedPctHtml(k)}</b></div>
       <div class="it"><span>${esc(t('tx.leftCol'))}</span><b class="${negCls(k.remaining)}">${usd(k.remaining)}</b></div>
-      ${k.carriedIn > 0 && tx.carriedFrom ? `<div class="it"><span>${esc(t('cf.depositCarry'))}</span><b>${esc(t('cf.includesLine').replace('{amount}', usd(k.carriedIn)).replace('{name}', tx.carriedFrom.map(s => (s.sourceName || '') + (s.sourcePage ? ' · ' + s.sourcePage : '')).join(', ')))}</b></div>` : ''}
-      ${tx.status === 'Carry Forward' ? `<div class="it"><span>${esc(t('cf.heldTitle'))}</span><b>${esc(t('cf.carriedLine').replace('{amount}', usd(k.carriedOut)))}</b></div>` : ''}
+      ${carriedAmt > 0 && tx.carriedFrom ? `<div class="it"><span>${esc(t('cf.depositCarry'))}</span><b>${esc(t('cf.includesLine').replace('{amount}', usd(carriedAmt)).replace('{name}', tx.carriedFrom.map(s => (s.sourceName || '') + (s.sourcePage ? ' · ' + s.sourcePage : '')).join(', ')))}</b></div>` : ''}
+      ${tx.status === 'Carry Forward' ? `<div class="it"><span>${esc(t('cf.heldTitle'))}</span><b>${esc(t('cf.carriedLine').replace('{amount}', usd(k.remaining)))}</b></div>` : ''}
       ${tx.note ? `<div class="it"><span>${esc(t('tx.noteLabel'))}</span><b>${esc(tx.note)}</b></div>` : ''}
     </div>
-    <div class="row no-print" style="margin-top:14px">${tx.status !== 'Completed' && tx.status !== 'Carry Forward' ? `<button class="btn pri" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button><button class="btn" data-act="setTotalSpend" data-id="${tx.id}">${esc(t('tx.setTotalSpend'))}</button>` : ''}${k.remaining > C.EPS && (tx.status === 'Running' || tx.status === 'Pending' || tx.status === 'Due') ? `<button class="btn" data-act="carryFwd" data-id="${tx.id}">${esc(t('cf.button'))}</button>` : ''}<button class="btn" data-act="viewNote" data-id="${tx.id}">${ic('note')} ${esc(t('tx.viewNote'))}</button><button class="btn" data-act="receipt" data-id="${tx.id}">${ic('receipt')} ${esc(t('profile.receipt'))}</button><button class="btn" data-act="editTx" data-id="${tx.id}">${ic('edit')} ${esc(t('common.edit'))}</button><button class="btn danger" data-act="delTx" data-id="${tx.id}" title="${esc(t('common.delete'))}">${ic('trash')} ${esc(t('common.delete'))}</button></div>`
+    <div class="row no-print" style="margin-top:14px">${tx.status !== 'Completed' && tx.status !== 'Carry Forward' ? `<button class="btn pri" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button><button class="btn" data-act="setTotalSpend" data-id="${tx.id}">${esc(t('tx.setTotalSpend'))}</button>` : ''}<button class="btn" data-act="viewNote" data-id="${tx.id}">${ic('note')} ${esc(t('tx.viewNote'))}</button><button class="btn" data-act="receipt" data-id="${tx.id}">${ic('receipt')} ${esc(t('profile.receipt'))}</button><button class="btn" data-act="editTx" data-id="${tx.id}">${ic('edit')} ${esc(t('common.edit'))}</button><button class="btn danger" data-act="delTx" data-id="${tx.id}" title="${esc(t('common.delete'))}">${ic('trash')} ${esc(t('common.delete'))}</button></div>`
   });
 }
 /* v2.5.7 (item 25) — ফান্ড এন্ট্রির বিস্তারিত ভিউ: Edit/Delete এখানেই। */
@@ -2978,11 +2990,11 @@ async function viewSettings(v, top) {
      ইমপোর্ট → WhatsApp টেমপ্লেট → Diagnostics (ভাঁজ করা) → Delete
      (একদম নিচে)। কিছুই মোছা হয়নি — শুধু সাজানো হয়েছে। */
   v.innerHTML = `<div class="set-stack">
-  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.0')}</span></div>
+  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.1')}</span></div>
     <div class="about-logo"><img src="assets/logo-full.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))}</p>
     <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
-    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.0')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint" style="margin-top:6px">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
+    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.1')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint" style="margin-top:6px">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
     ${updaterState.downloading ? `<div class="row" style="margin-top:8px;align-items:center;gap:8px"><progress id="updProgress" max="100" value="0" style="flex:1;height:14px"></progress><span id="updProgressTxt" class="muted">${esc(t('upd.downloading'))}</span></div>` : ''}
     <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
     ${updaterState.downloadedPath && String(updaterState.downloadedPath).startsWith('browser:') ? `<p class="hint">${esc(t('upd.browserDownloading'))}</p>` : (updaterState.downloadedPath ? `<p class="hint">${esc(t('upd.manualFile'))}: ${esc(updaterState.downloadedPath)}<br>${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : (updaterState.status === 'available' ? `<p class="hint">${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : ''))}
@@ -4077,7 +4089,7 @@ const actions = {
       catch (e2) { toast(t('rep.copyFailed'), true); }
     }
   },
-  newTx: () => txForm(null), editTx: d => txForm(db.tx.find(tx => tx.id === d.id)), addUse: d => addUse(d.id), setTotalSpend: d => setTotalSpend(d.id), carryFwd: d => carryForwardTx(d.id), viewNote: d => viewNote(d.id),
+  newTx: () => txForm(null), editTx: d => txForm(db.tx.find(tx => tx.id === d.id)), addUse: d => addUse(d.id), setTotalSpend: d => setTotalSpend(d.id), viewNote: d => viewNote(d.id),
   toggleFilters: () => { ui.tx.filtersOpen = !ui.tx.filtersOpen; const f = $('#txFilters'); if (f) f.classList.toggle('collapsed', !ui.tx.filtersOpen); },
   toggleCustFilters: () => { ui.cust.filtersOpen = !ui.cust.filtersOpen; const f = $('#custFilters'); if (f) f.classList.toggle('collapsed', !ui.cust.filtersOpen); },
   /* v2.5.2 — সার্চ আইকন (ফোন): 🔍 চাপলে পুরো-চওড়া ফিল্ড খোলে,

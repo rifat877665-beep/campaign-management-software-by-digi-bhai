@@ -1,6 +1,6 @@
 'use strict';
-/* CM Software v2.7.0 — অ্যালার্ম সিস্টেম (integration checks)।
-   - ভার্সন স্ট্যাম্প: 2.7.0 / versionCode 34 সব জায়গায়।
+/* CM Software v2.7.1 — অ্যালার্ম সিস্টেম (integration checks)।
+   - ভার্সন স্ট্যাম্প: 2.7.1 / versionCode 35 সব জায়গায়।
    - AndroidManifest: POST_NOTIFICATIONS + SCHEDULE_EXACT_ALARM +
      RECEIVE_BOOT_COMPLETED + WAKE_LOCK।
    - LocalNotifications প্লাগইন রেজিস্টার্ড (capacitor.plugins.json)
@@ -44,19 +44,19 @@ const pending = [];
 function chk(name, fn) { pending.push(check(name, fn)); }
 
 /* ---------- ভার্সন স্ট্যাম্প ---------- */
-chk('version: package.json 2.7.0', () => { assert.strictEqual(pkg.version, '2.7.0'); });
-chk('version: build.gradle versionCode 34 / versionName 2.7.0', () => {
-  assert.ok(/versionCode 34/.test(gradleSrc), 'versionCode 34');
-  assert.ok(/versionName "2\.7\.0"/.test(gradleSrc), 'versionName 2.7.0');
+chk('version: package.json 2.7.1', () => { assert.strictEqual(pkg.version, '2.7.1'); });
+chk('version: build.gradle versionCode 35 / versionName 2.7.1', () => {
+  assert.ok(/versionCode 35/.test(gradleSrc), 'versionCode 35');
+  assert.ok(/versionName "2.7.1"/.test(gradleSrc), 'versionName 2.7.1');
 });
-chk('version: app.js fallbacks + index.html verTxt 2.7.0', () => {
-  assert.ok(appSrc.includes("'2.7.0'"), 'app.js 2.7.0 fallback');
-  assert.ok(htmlSrc.includes('Version 2.7.0'), 'index.html Version 2.7.0');
-  assert.ok(mainJavaSrc.includes('?v=2.7.0'), 'MainActivity ?v=2.7.0');
+chk('version: app.js fallbacks + index.html verTxt 2.7.1', () => {
+  assert.ok(appSrc.includes("'2.7.1'"), 'app.js 2.7.1 fallback');
+  assert.ok(htmlSrc.includes('Version 2.7.1'), 'index.html Version 2.7.1');
+  assert.ok(mainJavaSrc.includes('?v=2.7.1'), 'MainActivity ?v=2.7.1');
 });
-chk('version: drive-updater APP_VERSION 2.7.0 / code 34', () => {
-  assert.ok(driveUpdaterSrc.includes("APP_VERSION = '2.7.0'"), 'APP_VERSION 2.7.0');
-  assert.ok(/APP_VERSION_CODE = 34/.test(driveUpdaterSrc), 'APP_VERSION_CODE 34');
+chk('version: drive-updater APP_VERSION 2.7.1 / code 35', () => {
+  assert.ok(driveUpdaterSrc.includes("APP_VERSION = '2.7.1'"), 'APP_VERSION 2.7.1');
+  assert.ok(/APP_VERSION_CODE = 35/.test(driveUpdaterSrc), 'APP_VERSION_CODE 34');
 });
 
 /* ---------- Android: পারমিশন + প্লাগইন ---------- */
