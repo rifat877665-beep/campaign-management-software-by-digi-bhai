@@ -151,13 +151,13 @@ async function check(name, fn) {
   // F. Version.
   await check('F1 version is 2.5.6 / code 29 everywhere it matters', async () => {
     const DU = require(path.join(SRC, 'drive-updater.js'));
-    assert.strictEqual(DU.APP_VERSION, '2.5.8');
-    assert.strictEqual(DU.APP_VERSION_CODE, 31);
+    assert.strictEqual(DU.APP_VERSION, '2.5.9');
+    assert.strictEqual(DU.APP_VERSION_CODE, 32);
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-    assert.strictEqual(pkg.version, '2.5.8');
+    assert.strictEqual(pkg.version, '2.5.9');
     const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-    assert.ok(gradle.includes('versionCode 31'));
-    assert.ok(gradle.includes('versionName "2.5.8"'));
+    assert.ok(gradle.includes('versionCode 32'));
+    assert.ok(gradle.includes('versionName "2.5.9"'));
   });
 
   console.log(results.join('\n'));

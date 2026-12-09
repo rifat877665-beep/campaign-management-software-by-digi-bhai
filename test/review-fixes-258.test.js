@@ -9,8 +9,8 @@
    Financial rules (absolute): usedShown (Completed Used = full
    dollars) unchanged; Customer List active-only via a SEPARATE
    aggregation; Dashboard/Reports keep all values; receipt/invoice
-   keep the REAL Meta spend (used), never usedShown. Version 2.5.8 /
-   versionCode 31. */
+   keep the REAL Meta spend (used), never usedShown. Version 2.5.9 /
+   versionCode 32. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -52,17 +52,17 @@ function fnBody(src, sig) {
   return src.slice(i);
 }
 
-/* ---------- Version 2.5.8 / versionCode 31 everywhere ---------- */
-check('version 2.5.8 / versionCode 31 stamped everywhere', () => {
-  assert.strictEqual(pkg.version, '2.5.8', 'package.json version');
-  assert.strictEqual(DU.APP_VERSION, '2.5.8', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 31, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 31\b/.test(gradle), 'build.gradle versionCode 31');
-  assert.ok(/versionName "2\.5\.8"/.test(gradle), 'build.gradle versionName 2.5.8');
-  assert.ok(htmlSrc.includes('Version 2.5.8'), 'index.html verTxt 2.5.8');
-  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.8'"), 'app.js fallback version 2.5.8');
+/* ---------- Version 2.5.9 / versionCode 32 everywhere ---------- */
+check('version 2.5.9 / versionCode 32 stamped everywhere', () => {
+  assert.strictEqual(pkg.version, '2.5.9', 'package.json version');
+  assert.strictEqual(DU.APP_VERSION, '2.5.9', 'drive-updater APP_VERSION');
+  assert.strictEqual(DU.APP_VERSION_CODE, 32, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 32\b/.test(gradle), 'build.gradle versionCode 32');
+  assert.ok(/versionName "2\.5\.9"/.test(gradle), 'build.gradle versionName 2.5.8');
+  assert.ok(htmlSrc.includes('Version 2.5.9'), 'index.html verTxt 2.5.9');
+  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.9'"), 'app.js fallback version 2.5.9');
   const mainJava = fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8');
-  assert.ok(mainJava.includes('?v=2.5.8'), 'MainActivity error.html ?v=2.5.8');
+  assert.ok(mainJava.includes('?v=2.5.9'), 'MainActivity error.html ?v=2.5.9');
   assert.strictEqual(pkg.build.win.target.length, 1, 'exactly one win target');
   assert.strictEqual(pkg.build.win.target[0].target, 'nsis', 'the only win target is nsis');
   assert.ok(!pkg.build.portable, 'no portable build config');
@@ -264,7 +264,7 @@ check('receipt customization: buildReceipt/buildInvoice carry title/text/extra/l
   assert.strictEqual(r0.display.extraText, '', 'no extra text by default');
   assert.strictEqual(r0.display.signature, '', 'no signature by default');
   assert.strictEqual(r0.display.seal, '', 'no seal by default');
-  assert.strictEqual(r0.used, 20, 'receipt keeps the REAL Meta spend (used), not usedShown');
+  assert.strictEqual(r0.used, 50, 'v2.5.9 (item 49): Completed receipt shows usedShown ($50 full dollars), not the raw Meta spend ($20)');
   db.settings.invoiceTitle = 'DigiBhai Agency';
   db.settings.invoiceText = 'ধন্যবাদ।';
   db.settings.invoiceExtraText = 'পরের বার আবার আসবেন।';
@@ -276,14 +276,14 @@ check('receipt customization: buildReceipt/buildInvoice carry title/text/extra/l
   assert.strictEqual(r1.display.extraText, 'পরের বার আবার আসবেন।');
   assert.strictEqual(r1.display.signature, 'data:image/png;base64,AAA');
   assert.strictEqual(r1.display.seal, 'data:image/png;base64,BBB');
-  assert.strictEqual(r1.used, 20, 'custom display does not change the numbers');
+  assert.strictEqual(r1.used, 50, 'custom display does not change the numbers (still usedShown $50)');
   const inv = Receipt.buildInvoice(db, c, C);
   assert.strictEqual(inv.title, 'DigiBhai Agency');
   assert.strictEqual(inv.text, 'ধন্যবাদ।');
   assert.strictEqual(inv.extraText, 'পরের বার আবার আসবেন।');
   assert.strictEqual(inv.signature, 'data:image/png;base64,AAA');
   assert.strictEqual(inv.seal, 'data:image/png;base64,BBB');
-  assert.strictEqual(inv.totals.used, 20, 'invoice totals keep the real spend');
+  assert.strictEqual(inv.totals.used, 50, 'v2.5.9 (item 49): invoice totals show usedShown ($50), not the raw spend ($20)');
 });
 check('receipt customization: per-receipt text editor overrides (over) change only the display, never the numbers', () => {
   const db = C.ensure(C.defaultDb());
@@ -298,13 +298,13 @@ check('receipt customization: per-receipt text editor overrides (over) change on
   assert.strictEqual(r.display.extraText, 'Edited extra.');
   assert.strictEqual(r.paid, 5000);
   assert.strictEqual(r.dollars, 50);
-  assert.strictEqual(r.used, 20);
+  assert.strictEqual(r.used, 50); /* v2.5.9 (item 49): usedShown */
   const inv = Receipt.buildInvoice(db, c, C, over);
   assert.strictEqual(inv.title, 'Edited Title');
   assert.strictEqual(inv.text, 'Edited text.');
   assert.strictEqual(inv.extraText, 'Edited extra.');
   assert.strictEqual(inv.totals.paid, 5000);
-  assert.strictEqual(inv.totals.used, 20);
+  assert.strictEqual(inv.totals.used, 50); /* v2.5.9 (item 49): usedShown */
 });
 check('receipt customization: bridge allow-list accepts the new receipt settings (and rejects bad images)', () => {
   const good = Bridge.validateSettingsUpdate({
@@ -323,17 +323,18 @@ check('receipt customization: bridge allow-list accepts the new receipt settings
 });
 check('receipt customization: Settings has title/extra/signature/seal fields + save; receipt/invoice have the Edit-text flow', () => {
   assert.ok(appSrc.includes('id="sInvTitle"'), 'Settings has the receipt title field');
+  assert.ok(appSrc.includes('id="sInvSubtitle"'), 'Settings has the second title line field (v2.5.9, item 47)');
   assert.ok(appSrc.includes('id="sInvExtraText"'), 'Settings has the additional-text field');
   assert.ok(appSrc.includes('id="invSigInput"') && appSrc.includes('id="invSealInput"'), 'Settings has signature + seal file inputs');
   assert.ok(appSrc.includes('data-act="invSigUpload"') && appSrc.includes('data-act="invSealUpload"'), 'signature + seal upload buttons exist');
   assert.ok(appSrc.includes('pendingInvoiceSignature') && appSrc.includes('pendingInvoiceSeal'), 'signature + seal are pending until Save (like the logo)');
   assert.ok(appSrc.includes("$('#sInvTitle')") && appSrc.includes("$('#sInvExtraText')"), 'saveInvoiceSettings reads title + extra text');
-  assert.ok(appSrc.includes('function receiptSignHtml('), 'signature/seal row helper exists');
+  assert.ok(appSrc.includes('function receiptSealSigHtml('), 'signature/seal stack helper exists (v2.5.9: vertical, no labels)');
   assert.ok(appSrc.includes('data-act="editReceiptText"') && appSrc.includes('data-act="editInvoiceText"'), 'Edit-text buttons exist on receipt + invoice');
   assert.ok(appSrc.includes('applyReceiptText') && appSrc.includes('resetReceiptText'), 'receipt editor apply/reset actions exist');
   assert.ok(appSrc.includes('applyInvoiceText') && appSrc.includes('resetInvoiceText'), 'invoice editor apply/reset actions exist');
   assert.ok(appSrc.includes('receiptDrafts') && appSrc.includes('invoiceDrafts'), 'per-receipt/invoice drafts exist (Settings untouched by the editor)');
-  assert.ok(cssSrc.includes('.receipt-sign{display:flex'), 'signature/seal row CSS exists');
+  assert.ok(cssSrc.includes('.rc-sign{'), 'signature/seal stack CSS exists (v2.5.9: vertical stack)');
   for (const k of ['set.invTitleLabel', 'set.invExtraTextLabel', 'set.invSigLabel', 'set.invSealLabel', 'set.invSigUpload', 'set.invSealUpload', 'set.invSigRemove', 'set.invSealRemove', 'rc.editText', 'rc.applyText', 'rc.resetText', 'rc.receiptNo', 'rc.editHint']) {
     assert.ok(I18n.STRINGS.en[k] && I18n.STRINGS.bn[k], 'i18n EN+BN: ' + k);
   }

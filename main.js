@@ -248,7 +248,12 @@ function pdfSafeName(name) {
 ipcMain.handle('pdf:print', async (_e, html, filename) => {
   const safe = pdfSafeName(filename);
   if (!safe) return { ok: false, error: 'bad pdf filename' };
-  if (typeof html !== 'string' || html.length > 512 * 1024) return { ok: false, error: 'bad pdf html' };
+  /* v2.5.9 (item 47a) — সীমা 512 KB থেকে 2 MB: রসিদের HTML-এ লোগো +
+     স্বাক্ষর + সিল data URL হিসেবে থাকে (ব্যবহারকারীর আপলোড সর্বোচ্চ
+     200 KB করে; ডিফল্ট লোগো 480px-এ নামানো হয়) — সব ছবি বসানো
+     রসিদ 512 KB ছাড়িয়ে যেত বলে PDF 'bad pdf html' দিয়ে ভাঙত।
+     2 MB এখনো অপব্যবহারের বিরুদ্ধে যুক্তিসংগত সীমা। */
+  if (typeof html !== 'string' || html.length > 2 * 1024 * 1024) return { ok: false, error: 'bad pdf html' };
   let pdfWin = null;
   try {
     pdfWin = new BrowserWindow({ show: false, webPreferences: { offscreen: true, nodeIntegration: false, contextIsolation: true } });
@@ -405,85 +410,26 @@ ipcMain.handle('screen:capture', async () => handleScreenCommand({ type: 'shot' 
    তখনো চলে)। */
 const SRC_DIR = path.join(__dirname, 'src');
 const LOCAL_MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf' };
-/* v2.5.5 — PC Google লগইন, সিস্টেম ব্রাউজারে (Firebase auth handler):
-   পপ-আপে Google-এর সেশন থাকে না বলে প্রতিবার ID/পাসওয়ার্ড চায়;
-   ব্যবহারকারীর ব্রাউজারে (Chrome) তিনি আগেই Google-এ লগইন করা
-   থাকেন, তাই ব্রাউজারে লগইন এক ট্যাপেই হয়। পথটা Firebase-এর
-   নিজের auth handler (https://<project>.firebaseapp.com/__/auth/handler)
-   — এই redirect URI-ই Firebase-এ নিবন্ধিত, তাই সরাসরি Google OAuth-এর
-   মতো redirect_uri_mismatch হয় না (v2.5.5 যাচাই: PKCE-তে client_secret
-   লাগে, loopback redirect_uri নিবন্ধিত নয় — দুটোই বন্ধ)। handler
-   লগইনের পর /__auth/callback-এ ফেরে; callback পাতাটি SDK-র
-   getRedirectResult() দিয়ে credential নিয়ে /__auth/token-এ POST করে,
-   main সেটা renderer-কে দেয় — renderer signInWithCredential করে।
-   পপ-আপ লগইন আগের মতোই আছে (fallback) — এই পথ ব্যর্থ হলে সেটাই চলে। */
+/* v2.5.9 (item 46) — ব্রাউজার লগইনের পথ তুলে দেওয়া হয়েছে: আসল PC-তে
+   Firebase handler redirect "action invalid" দিয়ে ব্যর্থ হতো (ব্যবহারকারী
+   নিজে যাচাই করেছেন)। শুধু পপ-আপ Google লগইনই থাকে। নিচের loopback
+   সার্ভার পপ-আপ লগইনের জন্যই আছে (localhost Firebase-এর authorized
+   domain) — সেটা রাখা হয়েছে। */
 let localServerPort = 0;
-let browserLoginPending = null; /* { resolve, timer } — একবারে একটাই লগইন */
-const BROWSER_LOGIN_TIMEOUT_MS = 10 * 60 * 1000; /* ১০ মিনিট — ব্যবহারকারী ব্রাউজারে লগইন করার সময় */
-function firebaseWebConfig() {
-  try {
-    const txt = fs.readFileSync(path.join(SRC_DIR, 'firebase-config.js'), 'utf8');
-    const pick = k => { const m = new RegExp(k + ":\\s*'([^']+)'").exec(txt); return m ? m[1] : ''; };
-    return { apiKey: pick('apiKey'), authDomain: pick('authDomain'), projectId: pick('projectId'), appId: pick('appId') };
-  } catch (e) { return { apiKey: '', authDomain: '', projectId: '', appId: '' }; }
-}
-function buildBrowserLoginUrl() {
-  const cfg = firebaseWebConfig();
-  if (!cfg.apiKey || !cfg.authDomain || !localServerPort) return null;
-  const scopes = ['profile', 'email', 'https://www.googleapis.com/auth/drive.appdata', 'https://www.googleapis.com/auth/drive.file', 'https://www.googleapis.com/auth/drive'].join(',');
-  const q = new URLSearchParams({
-    apiKey: cfg.apiKey, appName: '[DEFAULT]', authType: 'signIn',
-    redirectUrl: 'http://127.0.0.1:' + localServerPort + '/__auth/callback',
-    v: '10.12.2', eventId: crypto.randomUUID(), providerId: 'google.com', scopes
-  });
-  return 'https://' + cfg.authDomain + '/__/auth/handler?' + q.toString();
-}
-function resolveBrowserLogin(result) {
-  const p = browserLoginPending; browserLoginPending = null;
-  if (!p) return;
-  clearTimeout(p.timer);
-  p.resolve(result);
-}
-function startBrowserLogin() {
-  if (browserLoginPending) return Promise.resolve({ ok: false, error: 'already-pending' });
-  const url = buildBrowserLoginUrl();
-  if (!url) return Promise.resolve({ ok: false, error: 'browser-login-unavailable' });
-  return new Promise(resolve => {
-    browserLoginPending = {
-      resolve,
-      timer: setTimeout(() => resolveBrowserLogin({ ok: false, error: 'timeout' }), BROWSER_LOGIN_TIMEOUT_MS)
-    };
-    shell.openExternal(url);
-  });
-}
-ipcMain.handle('auth:browser-login', () => startBrowserLogin());
-ipcMain.handle('auth:browser-login-cancel', () => { resolveBrowserLogin({ ok: false, error: 'cancelled' }); return true; });
 function startLocalServer() {
   return new Promise(resolve => {
     try {
       const http = require('http');
       const server = http.createServer((req, res) => {
         try {
-          /* v2.5.5 — ব্রাউজার লগইনের ফল: callback পাতাটি credential
-             /__auth/token-এ POST করে (শুধু এই পথেই POST চলে)। */
+          /* v2.5.9 (item 46) — urlPath0-এর সংজ্ঞাটা আগে POST /__auth/token
+             ব্লকের ভেতরে ছিল; ব্রাউজার-লগইন অপসারণে সেটা মুছে গেলে
+             urlPath0 undefined হয়ে প্রতিটি রিকোয়েস্ট 500 দিত (অ্যাপ
+             ফাঁকা খুলত) — তাই এখানে আবার সংজ্ঞায়িত। */
           const urlPath0 = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
-          if (req.method === 'POST' && urlPath0 === '/__auth/token') {
-            let body = '';
-            req.on('data', chunk => { body += chunk; if (body.length > 65536) { try { req.destroy(); } catch (_) { /* ignore */ } } });
-            req.on('end', () => {
-              let data = null;
-              try { data = JSON.parse(body || '{}'); } catch (e) { data = null; }
-              if (data && data.ok && data.idToken) resolveBrowserLogin({ ok: true, idToken: String(data.idToken), accessToken: String(data.accessToken || '') });
-              else resolveBrowserLogin({ ok: false, error: (data && data.error) || 'browser-login-failed' });
-              res.writeHead(200, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({ ok: true }));
-            });
-            return;
-          }
           if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return; }
           const urlPath = urlPath0;
-          /* v2.5.5 — /__auth/callback পাতাটি src/auth-callback.html। */
-          const rel = urlPath === '/' ? 'index.html' : urlPath === '/__auth/callback' ? 'auth-callback.html' : urlPath.replace(/^\/+/, '');
+          const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
           const file = path.normalize(path.join(SRC_DIR, rel));
           if (!file.startsWith(SRC_DIR + path.sep)) { res.writeHead(403); res.end(); return; }
           fs.readFile(file, (err, data) => {
@@ -496,7 +442,7 @@ function startLocalServer() {
       server.on('error', () => resolve(null));
       server.listen(0, '127.0.0.1', () => {
         const p = server.address() ? server.address().port : 0;
-        localServerPort = p; /* v2.5.5 — ব্রাউজার লগইনের redirectUrl-এ লাগে */
+        localServerPort = p;
         resolve(p);
       });
     } catch (e) { resolve(null); }

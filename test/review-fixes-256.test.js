@@ -14,7 +14,7 @@
    the Reports monthly list; the .pr-name CSS conflict (nowrap/ellipsis
    vs -webkit-box line-clamp:2) is resolved to one single-line ellipsis
    rule. PC tables unchanged; settlement model, updater, login and fund
-   accounting untouched. Version 2.5.8 / versionCode 31. */
+   accounting untouched. Version 2.5.9 / versionCode 32. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -86,16 +86,16 @@ check('PC dashboard recent table unchanged (tablewrap, same columns + profile bu
   assert.ok(appSrc.includes('<td class="act"><button class="btn sm" data-act="profile" data-id="${tx.customerId}">'), 'PC table keeps the View Profile button');
 });
 
-/* ---------- 5. Version 2.5.8 / versionCode 31 everywhere ---------- */
-check('version 2.5.8 / versionCode 31 stamped everywhere; no Portable', () => {
-  assert.strictEqual(pkg.version, '2.5.8', 'package.json version');
-  assert.strictEqual(DU.APP_VERSION, '2.5.8', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 31, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 31\b/.test(gradle), 'build.gradle versionCode 31');
-  assert.ok(/versionName "2\.5\.8"/.test(gradle), 'build.gradle versionName 2.5.8');
-  assert.ok(htmlSrc.includes('Version 2.5.8'), 'index.html verTxt 2.5.6');
-  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.8'"), 'app.js fallback version 2.5.6');
-  assert.ok(mainJava.includes('?v=2.5.8'), 'MainActivity error.html ?v=2.5.8');
+/* ---------- 5. Version 2.5.9 / versionCode 32 everywhere ---------- */
+check('version 2.5.9 / versionCode 32 stamped everywhere; no Portable', () => {
+  assert.strictEqual(pkg.version, '2.5.9', 'package.json version');
+  assert.strictEqual(DU.APP_VERSION, '2.5.9', 'drive-updater APP_VERSION');
+  assert.strictEqual(DU.APP_VERSION_CODE, 32, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 32\b/.test(gradle), 'build.gradle versionCode 32');
+  assert.ok(/versionName "2\.5\.9"/.test(gradle), 'build.gradle versionName 2.5.8');
+  assert.ok(htmlSrc.includes('Version 2.5.9'), 'index.html verTxt 2.5.6');
+  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.9'"), 'app.js fallback version 2.5.6');
+  assert.ok(mainJava.includes('?v=2.5.9'), 'MainActivity error.html ?v=2.5.9');
   assert.ok(!/portable/i.test(JSON.stringify(pkg.scripts || {})), 'no Portable in package scripts');
 });
 
@@ -182,7 +182,7 @@ check('WhatsApp messageFor: Completed customer hears Used $27.64, remaining $0.0
   assert.ok(msg.includes('অবশিষ্ট ব্যালেন্স $0.00'), 'message shows $0 remaining: ' + msg);
   assert.ok(msg.includes('মোট প্রাপ্ত $27.64'), 'message shows received $27.64');
 });
-check('display sites use usedShown; fund/receipt/audit keep the raw used', () => {
+check('display sites use usedShown; fund/audit keep the raw used', () => {
   const coreSrc = fs.readFileSync(path.join(SRC, 'core.js'), 'utf8');
   const repSrc = fs.readFileSync(path.join(SRC, 'report.js'), 'utf8');
   // Dashboard KPI (totalUsed + Remaining sub).
@@ -204,12 +204,18 @@ check('display sites use usedShown; fund/receipt/audit keep the raw used', () =>
   assert.ok(appSrc.includes('${usd(x.dollars - x.usedShown)}'), 'reports by-customer Left uses usedShown');
   // Reports balanceRows source.
   assert.ok(repSrc.includes('received: s.received, used: s.usedShown, remaining: s.remaining,'), 'balanceRows returns usedShown');
-  // Deliberate raw sites: fund + receipt + audit.
+  // Deliberate raw sites: fund + audit keep the real Meta spend.
   assert.ok(coreSrc.includes('const used = db.tx.reduce((s, t) => s + (+t.used || 0), 0);'), 'fundSummary still sums raw tx.used');
-  const rcSrc = fs.readFileSync(path.join(SRC, 'receipt.js'), 'utf8');
-  assert.ok(rcSrc.includes('used: k.used,'), 'receipt keeps the real Meta spend');
-  assert.ok(rcSrc.includes('used: s.used,'), 'invoice totals keep the real Meta spend');
   assert.ok(appSrc.includes('audit(\'tx.spend\', custName(tx.customerId) + \': Used $\' + oldUsed.toFixed(2) + \' → $\' + tx.used.toFixed(2))'), 'audit log keeps raw values');
+  /* v2.5.9 (item 49) — the CUSTOMER receipt/invoice now shows usedShown
+     (Completed -> full received dollars, Remaining $0): the real Meta
+     spend and the Additional Profit gap are owner-internal and must not
+     appear on a customer document. */
+  const rcSrc = fs.readFileSync(path.join(SRC, 'receipt.js'), 'utf8');
+  assert.ok(rcSrc.includes('used: k.usedShown,'), 'receipt shows usedShown (customer view)');
+  assert.ok(rcSrc.includes('used: s.usedShown,'), 'invoice totals show usedShown (customer view)');
+  assert.ok(!rcSrc.includes('used: k.used,'), 'receipt no longer shows the raw Meta spend');
+  assert.ok(!rcSrc.includes('used: s.used,'), 'invoice totals no longer show the raw Meta spend');
 });
 
 console.log(`review-fixes-256 tests passed (${passed} checks)`);

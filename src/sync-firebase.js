@@ -777,54 +777,10 @@
     });
   }
 
-  // v2.5.5 — PC Google লগইন, সিস্টেম ব্রাউজারে (Firebase auth handler):
-  // main.js ব্রাউজারে Firebase-এর handler URL খোলে; লগইনের পর
-  // callback পাতা idToken + Google accessToken main-কে দেয়; main
-  // সেটা renderer-কে দেয়। এই ফাংশন শুধু main-এর IPC ডাকে, তারপর
-  // signInWithCredential দিয়ে সাইন-ইন করে (popup/redirect ছোঁয় না)।
-  // ফোনের (Capacitor) signInWithRedirect পথ আলাদা — এটা ছোঁয়া হয়নি।
-  // ব্যর্থ হলে { code: 'auth/browser-login-failed' } — app.js তখন
-  // পপ-আপ লগইনের দিকে দেখায় (fallback অক্ষত)।
-  function buildBrowserLoginUrl(opts) {
-    const o = opts || {};
-    const authDomain = String(o.authDomain || '');
-    const apiKey = String(o.apiKey || '');
-    const redirectUrl = String(o.redirectUrl || '');
-    const scopes = Array.isArray(o.scopes) ? o.scopes : [];
-    const eventId = String(o.eventId || '');
-    const sdkVersion = String(o.sdkVersion || SDK_VERSION);
-    if (!authDomain || !apiKey || !redirectUrl || !eventId) return '';
-    const q = new URLSearchParams({
-      apiKey, appName: '[DEFAULT]', authType: 'signIn', redirectUrl,
-      v: sdkVersion, eventId, providerId: 'google.com', scopes: scopes.join(',')
-    });
-    return 'https://' + authDomain + '/__/auth/handler?' + q.toString();
-  }
-  function pendingRedirectKey(apiKey, appName) {
-    return 'firebase:pendingRedirect:' + String(apiKey || '') + ':' + String(appName || '[DEFAULT]');
-  }
-  function isBrowserLoginAvailable() {
-    return !!(typeof window !== 'undefined' && window.api && typeof window.api.authBrowserLogin === 'function');
-  }
-  async function signInWithGoogleBrowser(modules) {
-    if (!isBrowserLoginAvailable()) {
-      const e = new Error('browser-login-unavailable'); e.code = 'auth/browser-login-unavailable'; throw e;
-    }
-    const r = await window.api.authBrowserLogin();
-    if (!r || !r.ok || !r.idToken) {
-      const e = new Error((r && r.error) || 'browser-login-failed');
-      e.code = (r && r.error === 'timeout') ? 'auth/browser-login-timeout'
-        : (r && r.error === 'cancelled') ? 'auth/browser-login-cancelled'
-        : (r && r.error === 'browser-login-unavailable') ? 'auth/browser-login-unavailable'
-        : 'auth/browser-login-failed';
-      throw e;
-    }
-    const a = await ensureAuth(modules);
-    const cred = _authMod.GoogleAuthProvider.credential(String(r.idToken), String(r.accessToken || ''));
-    const res = await _authMod.signInWithCredential(a, cred);
-    if (r.accessToken) _googleAccessToken = String(r.accessToken);
-    return { uid: res.user.uid, email: res.user.email || '' };
-  }
+  // v2.5.9 (item 46) — ব্রাউজার লগইনের পথ তুলে দেওয়া হয়েছে: আসল PC-তে
+  // Firebase handler redirect "action invalid" দিয়ে ব্যর্থ হতো। শুধু
+  // পপ-আপ Google লগইনই থাকে (signInWithPopup; নীরব re-auth
+  // trySilentGoogleReauth-ও পপ-আপ পথেই চলে)।
 
   // লগইন করা ব্যবহারকারীর সঙ্গে Google অ্যাকাউন্ট লিঙ্ক করুন (v2.3.0)।
   // Electron: linkWithPopup; Capacitor: linkWithRedirect (ফিরে এলে
@@ -1052,7 +1008,7 @@
     SDK_VERSION, isConfigured, createAdapter,
     validateCredentials, authErrorKey, getCurrentUser, onAuthChanged,
     register, login, logout, sendPasswordReset,
-    loginWithGoogle, signInWithGoogleBrowser, isBrowserLoginAvailable, buildBrowserLoginUrl, pendingRedirectKey, linkWithGoogle, linkGoogleWithPendingCredential,
+    loginWithGoogle, linkWithGoogle, linkGoogleWithPendingCredential,
     fetchSignInMethods, handleGoogleRedirectResult, waitForAuthUser,
     getGoogleAccessToken, hasGoogleAccessToken, clearGoogleAccessToken, isDriveTokenMissing,
     describeNativeGoogleError, requestDriveToken, reauthGoogleForDrive, refreshDriveToken,

@@ -94,6 +94,8 @@
     /* v2.5.8, item 42 — রসিদ কাস্টমাইজ: শিরোনাম, অতিরিক্ত লেখা,
        স্বাক্ষর + সিল PNG (লোগোর মতোই 200 KB-এর নিচে data URL)। */
     invoiceTitle: v => (typeof v === 'string' && v.length <= 200) ? v : null,
+    /* v2.5.9 (item 47) — রসিদের দ্বিতীয় শিরোনাম (সাবটাইটেল/ট্যাগলাইন)। */
+    invoiceSubtitle: v => (typeof v === 'string' && v.length <= 200) ? v : null,
     invoiceExtraText: v => (typeof v === 'string' && v.length <= 2000) ? v : null,
     invoiceSignature: v => (typeof v === 'string' && v.length <= 300000 &&
       (v === '' || /^data:image\/(png|jpeg|jpg|gif|webp);base64,/.test(v))) ? v : null,

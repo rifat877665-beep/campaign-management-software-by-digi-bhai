@@ -532,6 +532,10 @@ body.gated .app{display:none}
   .modal.wide{width:100%}
   .modal.sheet{max-height:55vh}
   .modal.confirm{max-width:320px;width:calc(100% - 40px);border-radius:18px;max-height:none}
+  /* v2.5.9 item 47 (smoke-caught): receipt/invoice tables must fit a
+     phone — smaller cells so the 3-col receipt fits 360px without a
+     sideways scroll (the 6-col invoice still scrolls inside the modal). */
+  .rc-table th,.rc-table td,.invoice th,.invoice td{padding:5px 6px;font-size:12.5px}
   .modal header .x{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center}
   .donut{flex-direction:column;align-items:flex-start}
   /* Profile: WA buttons 2x2, print in ⋯ menu */
@@ -571,30 +575,39 @@ body.gated .app{display:none}
      বর্ডারসহ (স্ক্রিনের কার্ড-স্টাইল নয়)। */
   .invoice{color:#000}
   .invoice table{border-collapse:collapse;width:100%}
-  .invoice th,.invoice td{border:1px solid #999;padding:6px 8px;text-align:left}
+  .invoice th,.invoice td{border:1px solid #999;padding:6px 8px;text-align:left;white-space:normal;overflow-wrap:break-word}
   .invoice th{background:#eee!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .invoice .r{text-align:right}
 }
 
-/* v2.5.0 — ইনভয়েস ভিউ (মডালে): লোগো + ব্যবসার নাম ওপরে, মেটা,
-   ডিফল্ট লেখা, লাইন আইটেমের টেবিল, মোটের সারি। */
-.invoice{line-height:1.6}
-.invoice-head{display:flex;gap:14px;align-items:center;margin-bottom:6px}
-.invoice-logo{max-width:120px;max-height:64px;object-fit:contain;background:#fff;border-radius:8px;padding:4px}
-.invoice-head h3{margin:0;font-size:20px}
-.invoice-meta{display:flex;flex-wrap:wrap;gap:4px 18px;color:var(--muted);font-size:13.5px;margin-bottom:10px}
-.invoice-text{white-space:pre-wrap;margin:10px 0}
-/* v2.5.8, item 42 — রসিদের স্বাক্ষর + সিলের জায়গা (নিচে, পাশাপাশি)। */
-.receipt-sign{display:flex;gap:16px;justify-content:space-between;margin-top:16px}
-.receipt-sign-box{display:flex;flex-direction:column;gap:4px;align-items:flex-start}
-.receipt-sign-box img{max-height:64px;max-width:180px}
-.invoice table{width:100%;border-collapse:collapse;margin-top:6px}
-.invoice th,.invoice td{border:1px solid var(--line);padding:7px 9px;text-align:left;font-size:13.5px}
-.invoice th{background:var(--surface,rgba(0,0,0,.03))}
-.invoice .r{text-align:right}
-.invoice-totals{margin-top:12px}
-.invoice-totals .it{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid var(--line)}
-.invoice-totals .it.total{font-weight:800;font-size:16px;border-bottom:none}
+/* v2.5.9 (items 47+49) — পেশাদার রসিদ/ইনভয়েস (মোডাল + PDF একই
+   ক্লাস): লোগো + দুটি শিরোনাম ওপরে, রসিদ নম্বর + তারিখ, প্রাপক,
+   আইটেমের তালিকা, মোট, পেমেন্টের বিবরণ, সিল + স্বাক্ষর একটার নিচে
+   একটা (কোনো লেখা নয়), ফুটারে ধন্যবাদ + তারিখ। */
+.invoice,.receipt{line-height:1.6}
+.rc-head{display:flex;gap:16px;align-items:flex-start;margin-bottom:14px}
+.rc-logo{max-width:120px;max-height:64px;object-fit:contain;background:#fff;border-radius:8px;padding:4px}
+.rc-titles{min-width:0}
+.rc-title1{font-size:20px;font-weight:800;line-height:1.25}
+.rc-title2{font-size:13.5px;color:var(--muted);margin-top:2px}
+.rc-doctitle{font-size:15px;font-weight:800;letter-spacing:2px;margin-top:8px;color:#0b1f4e}
+.rc-kv{display:flex;flex-wrap:wrap;gap:4px 24px;margin:6px 0 10px;font-size:13.5px}
+.rc-kv span{color:var(--muted)}
+.rc-h{font-size:12px;font-weight:800;letter-spacing:1px;text-transform:uppercase;color:#0b1f4e;margin:14px 0 4px}
+.rc-payer{font-size:14px;margin-bottom:6px}
+.rc-table{width:100%;border-collapse:collapse;margin-top:6px}
+.rc-table th,.rc-table td{border:1px solid var(--line);padding:7px 9px;text-align:left;font-size:13.5px;white-space:normal;overflow-wrap:break-word}
+.rc-table th{background:var(--surface,rgba(0,0,0,.03))}
+.rc-table .r{text-align:right}
+.rc-tot{margin-top:12px}
+.rc-tot div{display:flex;justify-content:space-between;gap:12px;padding:4px 0;border-bottom:1px solid var(--line)}
+.rc-tot .t{font-weight:800;font-size:16px;border-bottom:none}
+.rc-sign{margin-top:22px;display:flex;flex-direction:column;gap:10px;align-items:flex-start}
+.rc-sign img{max-height:64px;max-width:200px}
+.rc-foot{margin-top:22px;border-top:1px solid var(--line);padding-top:10px;font-size:13.5px}
+.rc-foot p{margin:4px 0;white-space:pre-wrap}
+.rc-foot-date{margin-top:8px}
+.rc-contact{color:var(--muted);margin-top:4px}
 .invoice-logo-preview{max-width:140px;max-height:72px;object-fit:contain;background:#fff;border-radius:8px;padding:4px;border:1px solid var(--line)}
 
 /* v2.2.0 Phase D — Settings → MCP: সংযোগের JSON ব্লক (থিম-সচেতন)। */
@@ -620,3 +633,8 @@ body.gated .app{display:none}
 .diag-mini{padding:8px 14px}
 .diag-mini summary{font-size:13px;cursor:pointer}
 .diag-mini summary b{font-weight:600}
+
+/* v2.5.9 (item 45) — Activity log-এর খালি/ত্রুটি অবস্থা: এক লাইন muted
+   লেখা নয়, চোখে পড়ার মতো বাক্স — নইলে সেকশনটা "ফাঁকা/ভাঙা" দেখায়। */
+.audit-empty{border:1px dashed var(--line,#d7dbe7);border-radius:10px;padding:14px 16px;line-height:1.7;background:var(--card2,#f7f8fc)}
+.audit-empty b{font-size:14px}

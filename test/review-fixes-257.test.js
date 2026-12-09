@@ -9,8 +9,8 @@
    UI polish + icons (15+16, last).
    Financial rules (absolute): usedShown (Completed Used = full
    dollars) unchanged; Customer List active-only via a SEPARATE
-   aggregation; Dashboard/Reports keep all values. Version 2.5.8 /
-   versionCode 31. */
+   aggregation; Dashboard/Reports keep all values. Version 2.5.9 /
+   versionCode 32. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -149,30 +149,33 @@ check('item 21: profitLoadSuggestion at $0 credit → suggested add = bought (ne
   assert.ok(appSrc.includes('fund.creditZeroBought'), 'bought-amount hint renders at $0 credit');
 });
 
-/* ---------- Item 6: receipt/invoice keep the REAL Meta spend ----------
-   v2.5.6 deliberate design (locked in by review-fixes-256): fund +
-   receipt + audit are the RAW sites — the receipt is a record of what
-   Meta actually spent. Display views use usedShown; the receipt does
-   not. Its `remaining` still comes from customerSummary ($0 for a
-   Completed order — the leftover is live Additional Profit). */
-check('item 6: buildReceipt/buildInvoice keep the real Meta spend (raw used)', () => {
+/* ---------- Item 6: receipt/invoice show the CUSTOMER view ----------
+   v2.5.9 (item 49, user-confirmed): the customer receipt/invoice shows
+   Used = usedShown — for a Completed order the FULL received dollars
+   ($27.64), Remaining $0. The real Meta spend ($25.26) and the $2.38
+   Additional Profit gap are owner-internal and never appear on a
+   customer document. (Fund + audit still keep the raw spend.) */
+check('item 6: buildReceipt/buildInvoice show usedShown (customer view)', () => {
   const db = faisalDb();
   const r = Receipt.buildReceipt(db, db.tx[0], C);
-  assert.ok(approx(r.used, 25.26, 0.01), 'receipt used = real Meta spend $25.26, got ' + r.used);
+  /* Fixture: paid 4902, margin 23%, rate 136.5 -> dollars 27.6523...,
+     displayed $27.65; the live Faysal case is $27.64. Either way the
+     receipt shows the FULL received dollars, not the $25.26 Meta spend. */
+  assert.ok(approx(r.used, 27.65, 0.01), 'receipt used = usedShown $27.65 for the Completed order, got ' + r.used);
   assert.strictEqual(r.remaining, 0, 'receipt remaining is $0 for the Completed order');
   const inv = Receipt.buildInvoice(db, db.customers[0], C);
-  assert.ok(inv.items.length >= 1 && approx(inv.items[0].used, 25.26, 0.01), 'invoice item used = real Meta spend');
-  assert.ok(approx(inv.totals.used, 25.26, 0.01), 'invoice totals used = real Meta spend');
+  assert.ok(inv.items.length >= 1 && approx(inv.items[0].used, 27.65, 0.01), 'invoice item used = usedShown');
+  assert.ok(approx(inv.totals.used, 27.65, 0.01), 'invoice totals used = usedShown');
 });
 
 /* ---------- Items 1+24: updater — auto-check + cache-buster ---------- */
-check('item 1+24: version constants are 2.5.8 / 30 everywhere', () => {
-  assert.strictEqual(DU.APP_VERSION, '2.5.8');
-  assert.strictEqual(DU.APP_VERSION_CODE, 31);
-  assert.strictEqual(pkg.version, '2.5.8');
-  assert.ok(/versionCode 31/.test(gradle), 'gradle versionCode 31');
-  assert.ok(/versionName "2.5.8"/.test(gradle), 'gradle versionName 2.5.8');
-  assert.ok(htmlSrc.includes('Version 2.5.8'), 'index.html verTxt 2.5.8');
+check('item 1+24: version constants are 2.5.9 / 32 everywhere', () => {
+  assert.strictEqual(DU.APP_VERSION, '2.5.9');
+  assert.strictEqual(DU.APP_VERSION_CODE, 32);
+  assert.strictEqual(pkg.version, '2.5.9');
+  assert.ok(/versionCode 32/.test(gradle), 'gradle versionCode 32');
+  assert.ok(/versionName "2.5.9"/.test(gradle), 'gradle versionName 2.5.9');
+  assert.ok(htmlSrc.includes('Version 2.5.9'), 'index.html verTxt 2.5.9');
 });
 check('item 1: auto update check scheduled once after launch (~30s), silent unless an update exists', () => {
   assert.ok(appSrc.includes('function scheduleAutoUpdateCheck'), 'scheduler defined');
@@ -184,13 +187,13 @@ check('item 24: cache-buster — checkForUpdate sends ?_= on the API URL', async
   let seenUrl = '';
   const fakeFetch = async (url) => {
     seenUrl = String(url);
-    return { ok: true, status: 200, json: async () => ({ tag_name: 'v2.5.8', draft: false, prerelease: false, body: 'x', assets: [] }) };
+    return { ok: true, status: 200, json: async () => ({ tag_name: 'v2.5.9', draft: false, prerelease: false, body: 'x', assets: [] }) };
   };
-  const r = await DU.checkForUpdate({ fetchImpl: fakeFetch, currentVersion: '2.5.7', apiUrl: 'https://api.github.com/repos/x/y/releases/latest' });
+  const r = await DU.checkForUpdate({ fetchImpl: fakeFetch, currentVersion: '2.5.8', apiUrl: 'https://api.github.com/repos/x/y/releases/latest' });
   assert.ok(seenUrl.includes('_='), 'API URL carries a cache-buster: ' + seenUrl);
   assert.strictEqual(r.ok, true);
   assert.strictEqual(r.available, true);
-  assert.strictEqual(r.latest, '2.5.8');
+  assert.strictEqual(r.latest, '2.5.9');
   assert.ok(typeof DU.cacheBustedUrl === 'function', 'cacheBustedUrl exported');
   assert.ok(DU.cacheBustedUrl('https://example.invalid/a').includes('_='), 'cacheBustedUrl appends ?_=');
   assert.strictEqual(DU.cacheBustedUrl('https://example.invalid/a', true), 'https://example.invalid/a', 'noCacheBuster opt-out works');

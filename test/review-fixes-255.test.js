@@ -17,11 +17,11 @@
       download path (releasesPageUrl); the download opens the release
       TAG page in the system browser (not a binary URL); Settings
       shows the last-checked time + current version.
-   6. PC Google login in the system browser (Firebase handler):
-      buildBrowserLoginUrl + pendingRedirectKey pure helpers; the
-      popup login stays untouched as the fallback; the phone
-      redirect login is untouched.
-   7. Version 2.5.8 / versionCode 31 everywhere; no Portable.
+   6. PC Google login in the system browser (Firebase handler) — REMOVED
+      in v2.5.9 (item 46): the handler redirect failed on the real PC
+      with "action invalid" (user-verified). Only the popup login stays;
+      the phone redirect login is untouched.
+   7. Version 2.5.9 / versionCode 32 everywhere; no Portable.
    8. Bridge gap found by these tests: update_transaction now accepts
       a status (Running / Completed / Pending / Due) so the bridge can
       mark an order Complete — Complete is just a status now. */
@@ -38,7 +38,6 @@ const coreSrc = fs.readFileSync(path.join(SRC, 'core.js'), 'utf8');
 const bridgeSrc = fs.readFileSync(path.join(SRC, 'bridge-commands.js'), 'utf8');
 const mainSrc = fs.readFileSync(path.join(REPO, 'main.js'), 'utf8');
 const preloadSrc = fs.readFileSync(path.join(REPO, 'preload.js'), 'utf8');
-const callbackSrc = fs.readFileSync(path.join(SRC, 'auth-callback.html'), 'utf8');
 const driveBridgeDoc = fs.readFileSync(path.join(REPO, 'DRIVE-BRIDGE.md'), 'utf8');
 const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
 const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
@@ -237,61 +236,44 @@ check('updater UI: available-with-no-asset shows the releases-page hint; Setting
   assert.ok(!dl.includes('window.location.assign(asset.url)'), 'downloadUpdate never navigates to the binary asset URL');
 });
 
-/* ---------- 6. PC Google login in the system browser ---------- */
-check('browser login: URL builder + pendingRedirect key (pure, tested)', () => {
-  const url = FirebaseSync.buildBrowserLoginUrl({
-    authDomain: 'digi-bhai-campaign.firebaseapp.com',
-    apiKey: 'AIzaSyCvnj1oLVqqFXx-2Hko7JPFqDR5mYqgPPY',
-    redirectUrl: 'http://127.0.0.1:54321/__auth/callback',
-    scopes: ['profile', 'email', 'https://www.googleapis.com/auth/drive.appdata'],
-    eventId: 'evt-1', sdkVersion: '10.12.2'
-  });
-  assert.ok(url.startsWith('https://digi-bhai-campaign.firebaseapp.com/__/auth/handler?'), 'handler URL on the Firebase auth domain');
-  assert.ok(url.includes('apiKey=AIzaSyCvnj1oLVqqFXx-2Hko7JPFqDR5mYqgPPY'), 'apiKey param');
-  assert.ok(url.includes('appName=%5BDEFAULT%5D'), 'appName [DEFAULT]');
-  assert.ok(url.includes('authType=signIn'), 'authType signIn');
-  assert.ok(url.includes('redirectUrl=http%3A%2F%2F127.0.0.1%3A54321%2F__auth%2Fcallback'), 'loopback redirectUrl');
-  assert.ok(url.includes('eventId=evt-1'), 'eventId param');
-  assert.ok(url.includes('providerId=google.com'), 'providerId google.com');
-  assert.ok(url.includes('v=10.12.2'), 'SDK version param');
-  assert.strictEqual(FirebaseSync.buildBrowserLoginUrl({ authDomain: 'x', apiKey: 'y', redirectUrl: 'z', scopes: [], eventId: '' }), '', 'missing eventId -> empty URL');
-  assert.strictEqual(FirebaseSync.pendingRedirectKey('AIzaSyCvnj1oLVqqFXx-2Hko7JPFqDR5mYqgPPY'), 'firebase:pendingRedirect:AIzaSyCvnj1oLVqqFXx-2Hko7JPFqDR5mYqgPPY:[DEFAULT]');
-  assert.strictEqual(FirebaseSync.isBrowserLoginAvailable(), false, 'no window.api in Node -> unavailable');
-  assert.strictEqual(typeof FirebaseSync.signInWithGoogleBrowser, 'function', 'signInWithGoogleBrowser exported');
-});
-
-check('browser login: main serves the callback + token endpoint, preload exposes it, popup stays', () => {
-  assert.ok(mainSrc.includes("ipcMain.handle('auth:browser-login'"), 'main has the auth:browser-login IPC');
-  assert.ok(mainSrc.includes("ipcMain.handle('auth:browser-login-cancel'"), 'main has the cancel IPC');
-  assert.ok(mainSrc.includes("shell.openExternal(url)"), 'main opens the handler URL in the system browser');
-  assert.ok(mainSrc.includes("'/__auth/callback'"), 'main serves the callback path');
-  assert.ok(mainSrc.includes("'/__auth/token'"), 'main accepts the token POST');
-  assert.ok(mainSrc.includes('BROWSER_LOGIN_TIMEOUT_MS'), 'main has a login timeout');
-  assert.ok(preloadSrc.includes('authBrowserLogin:'), 'preload exposes authBrowserLogin');
-  assert.ok(preloadSrc.includes('authBrowserLoginCancel:'), 'preload exposes authBrowserLoginCancel');
-  // The callback page: sets the pendingRedirect flag, calls
-  // getRedirectResult, POSTs the credential back.
-  assert.ok(callbackSrc.includes("sessionStorage.setItem('firebase:pendingRedirect:'"), 'callback page sets the pendingRedirect flag');
-  assert.ok(callbackSrc.includes('getRedirectResult'), 'callback page reads the redirect result');
-  assert.ok(callbackSrc.includes("fetch('/__auth/token'"), 'callback page POSTs the token to the loopback server');
-  assert.ok(callbackSrc.includes('10.12.2'), 'callback page uses the same SDK version as sync-firebase.js');
-  assert.ok(callbackSrc.includes('/firebase-config.js'), 'callback page reads the app Firebase config');
-  // Popup login is untouched as the fallback.
-  assert.ok(appSrc.includes('signInWithPopup') || fs.readFileSync(path.join(SRC, 'sync-firebase.js'), 'utf8').includes('signInWithPopup'), 'popup login still exists in sync-firebase.js');
-  assert.ok(appSrc.includes('data-act="authGoogleBrowser"'), 'gate + Settings have the browser-login button');
-  assert.ok(appSrc.includes('authGoogleBrowser: async'), 'authGoogleBrowser action exists');
-  assert.ok(appSrc.includes("t('auth.browserLoginFailed')"), 'failure points at the popup fallback');
+/* ---------- 6. v2.5.9 (item 46): browser login REMOVED, popup stays ---------- */
+check('browser login removed: no IPC, no preload exposure, no helpers, no buttons, no keys', () => {
+  const syncSrc = fs.readFileSync(path.join(SRC, 'sync-firebase.js'), 'utf8');
+  const i18nSrc = fs.readFileSync(path.join(SRC, 'i18n.js'), 'utf8');
+  assert.ok(!mainSrc.includes("ipcMain.handle('auth:browser-login'"), 'main has no auth:browser-login IPC');
+  assert.ok(!mainSrc.includes("ipcMain.handle('auth:browser-login-cancel'"), 'main has no cancel IPC');
+  assert.ok(!mainSrc.includes('startBrowserLogin'), 'main has no startBrowserLogin');
+  assert.ok(!mainSrc.includes('buildBrowserLoginUrl'), 'main has no buildBrowserLoginUrl');
+  assert.ok(!mainSrc.includes("'__auth/token'"), 'main has no /__auth/token endpoint');
+  assert.ok(!mainSrc.includes("'__auth/callback'"), 'main serves no /__auth/callback route');
+  assert.ok(!mainSrc.includes('BROWSER_LOGIN_TIMEOUT_MS'), 'main has no browser-login timeout');
+  assert.ok(!fs.existsSync(path.join(SRC, 'auth-callback.html')), 'src/auth-callback.html is deleted');
+  assert.ok(!preloadSrc.includes('authBrowserLogin'), 'preload exposes no authBrowserLogin');
+  assert.ok(!syncSrc.includes('signInWithGoogleBrowser'), 'sync-firebase has no signInWithGoogleBrowser');
+  assert.ok(!syncSrc.includes('buildBrowserLoginUrl'), 'sync-firebase has no buildBrowserLoginUrl');
+  assert.ok(!syncSrc.includes('pendingRedirectKey'), 'sync-firebase has no pendingRedirectKey');
+  assert.ok(!syncSrc.includes('isBrowserLoginAvailable'), 'sync-firebase has no isBrowserLoginAvailable');
+  assert.ok(!appSrc.includes('data-act="authGoogleBrowser"'), 'gate + Settings have no browser-login button');
+  assert.ok(!appSrc.includes('authGoogleBrowser: async'), 'no authGoogleBrowser action');
+  assert.ok(!i18nSrc.includes('auth.googleBrowser'), 'no auth.googleBrowser i18n key');
+  assert.ok(!i18nSrc.includes('auth.browserLogin'), 'no auth.browserLogin* i18n keys');
+  // Popup login is the ONLY Google login now — and the silent re-auth
+  // (item 43) still uses the popup path (prompt:none), not a redirect.
+  assert.ok(syncSrc.includes('signInWithPopup'), 'popup login still exists in sync-firebase.js');
+  assert.ok(typeof FirebaseSync.trySilentGoogleReauth === 'function', 'trySilentGoogleReauth (popup path) still exported');
+  assert.ok(appSrc.includes('data-act="authGoogle"'), 'gate still has the popup Google button');
   // The phone redirect login is untouched.
-  assert.ok(fs.readFileSync(path.join(SRC, 'sync-firebase.js'), 'utf8').includes('signInWithRedirect'), 'phone signInWithRedirect is untouched');
+  assert.ok(syncSrc.includes('signInWithRedirect'), 'phone signInWithRedirect is untouched');
+  // The loopback server stays (it serves the app so the popup works);
+  // only the browser-login callback/token routes are gone.
+  assert.ok(mainSrc.includes('startLocalServer'), 'loopback server still serves the app');
+  assert.ok(mainSrc.includes("win.loadURL('http://localhost:'"), 'main window still loads from loopback');
 });
 
 /* ---------- 7. i18n parity for the new strings ---------- */
 check('i18n: every new v2.5.5 string exists in EN + BN and is non-empty', () => {
   const en = I18n.STRINGS.en, bn = I18n.STRINGS.bn;
-  const keys = ['upd.noAssetButPage', 'upd.openReleasesPage', 'upd.lastChecked',
-    'auth.googleBrowser', 'auth.googleBrowserHint', 'auth.browserLoginOpening',
-    'auth.browserLoginFailed', 'auth.browserLoginTimeout', 'auth.browserLoginCancelled',
-    'auth.browserLoginFallback', 'auth.browserLoginUnavailable'];
+  const keys = ['upd.noAssetButPage', 'upd.openReleasesPage', 'upd.lastChecked'];
   for (const k of keys) {
     assert.ok(k in en, 'missing en key: ' + k);
     assert.ok(k in bn, 'missing bn key: ' + k);
@@ -300,8 +282,6 @@ check('i18n: every new v2.5.5 string exists in EN + BN and is non-empty', () => 
   }
   assert.strictEqual(en['upd.openReleasesPage'], 'Open releases page');
   assert.strictEqual(bn['upd.openReleasesPage'], 'রিলিজ পাতা খুলুন');
-  assert.strictEqual(en['auth.googleBrowser'], 'Continue with Google (in browser)');
-  assert.ok(bn['auth.googleBrowserHint'].includes('Chrome'), 'BN browser hint names the browser');
 });
 
 /* ---------- 8. Bridge: update_transaction accepts a status ---------- */
@@ -319,16 +299,16 @@ check('bridge: update_transaction accepts status (Running/Completed/Pending/Due)
   assert.throws(() => Bridge.executeCommand(db, { kind: 'update_transaction', args: { id: 'tx-faisal', status: 'Done' } }, deps()), e => /invalid-args/.test(e.code || e.message), 'unknown status is rejected');
 });
 
-/* ---------- 9. Version 2.5.8 / versionCode 31 everywhere ---------- */
-check('version 2.5.8 / versionCode 31 stamped everywhere; no Portable', () => {
-  assert.strictEqual(pkg.version, '2.5.8', 'package.json version');
-  assert.strictEqual(DU.APP_VERSION, '2.5.8', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 31, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 31\b/.test(gradle), 'build.gradle versionCode 31');
-  assert.ok(/versionName "2\.5\.8"/.test(gradle), 'build.gradle versionName 2.5.8');
-  assert.ok(htmlSrc.includes('Version 2.5.8'), 'index.html verTxt 2.5.5');
-  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.8'"), 'app.js fallback version 2.5.5');
-  assert.ok(mainSrc.includes('error.html?v=2.5.8') || fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8').includes('?v=2.5.8'), 'MainActivity error.html ?v=2.5.8');
+/* ---------- 9. Version 2.5.9 / versionCode 32 everywhere ---------- */
+check('version 2.5.9 / versionCode 32 stamped everywhere; no Portable', () => {
+  assert.strictEqual(pkg.version, '2.5.9', 'package.json version');
+  assert.strictEqual(DU.APP_VERSION, '2.5.9', 'drive-updater APP_VERSION');
+  assert.strictEqual(DU.APP_VERSION_CODE, 32, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 32\b/.test(gradle), 'build.gradle versionCode 32');
+  assert.ok(/versionName "2\.5\.9"/.test(gradle), 'build.gradle versionName 2.5.9');
+  assert.ok(htmlSrc.includes('Version 2.5.9'), 'index.html verTxt 2.5.9');
+  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.9'"), 'app.js fallback version 2.5.9');
+  assert.ok(mainSrc.includes('error.html?v=2.5.9') || fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8').includes('?v=2.5.9'), 'MainActivity error.html ?v=2.5.9');
   assert.ok(!/portable/i.test(JSON.stringify(pkg.scripts || {})), 'no Portable in package scripts');
 });
 

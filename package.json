@@ -45,6 +45,8 @@
     }
   },
   "dependencies": {
+    "@capacitor/filesystem": "^6.0.4",
+    "@capacitor/share": "^6.0.4",
     "@codetrix-studio/capacitor-google-auth": "^3.4.0-rc.4"
   },
   "description": "Campaign Management Software by Digi Bhai — campaign & ad fund management, Windows (Electron) + Android (Capacitor), offline-first with cloud sync, English + Bangla",
@@ -69,7 +71,7 @@
     "cap:sync": "npx cap sync android",
     "dist": "electron-builder --win nsis --x64",
     "start": "electron .",
-    "test": "node test/core.test.js && node test/total-spend-243.test.js && node test/i18n.test.js && node test/sync.test.js && node test/audit.test.js && node test/report.test.js && node test/spend-import.test.js && node test/receipt.test.js && node test/firebase-auth.test.js && node test/native-google-auth.test.js && node test/auth-gate.test.js && node test/proof.test.js && node test/bridge-commands.test.js && node test/drive-updater.test.js && node test/interval.test.js && node test/drive-bridge-241.test.js && node test/drive-bridge-242.test.js && node test/drive-bridge-244.test.js && node test/icon-245.test.js && node test/review-fixes-246.test.js && node test/review-fixes-250.test.js && node test/review-fixes-251.test.js && node test/review-fixes-252.test.js && node test/review-fixes-253.test.js && node test/review-fixes-254.test.js && node test/review-fixes-255.test.js && node test/review-fixes-256.test.js && node test/review-fixes-257.test.js && node test/review-fixes-258.test.js"
+    "test": "node test/core.test.js && node test/total-spend-243.test.js && node test/i18n.test.js && node test/sync.test.js && node test/audit.test.js && node test/report.test.js && node test/spend-import.test.js && node test/receipt.test.js && node test/firebase-auth.test.js && node test/native-google-auth.test.js && node test/auth-gate.test.js && node test/proof.test.js && node test/bridge-commands.test.js && node test/drive-updater.test.js && node test/interval.test.js && node test/drive-bridge-241.test.js && node test/drive-bridge-242.test.js && node test/drive-bridge-244.test.js && node test/icon-245.test.js && node test/review-fixes-246.test.js && node test/review-fixes-250.test.js && node test/review-fixes-251.test.js && node test/review-fixes-252.test.js && node test/review-fixes-253.test.js && node test/review-fixes-254.test.js && node test/review-fixes-255.test.js && node test/review-fixes-256.test.js && node test/review-fixes-257.test.js && node test/review-fixes-258.test.js && node test/review-fixes-259.test.js"
   },
-  "version": "2.5.8"
+  "version": "2.5.9"
 }

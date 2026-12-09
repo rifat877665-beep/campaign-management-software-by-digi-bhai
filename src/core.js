@@ -38,7 +38,7 @@
         /* v2.5.8, item 42 — রসিদ কাস্টমাইজ: শিরোনাম ('' = মালিকের
            নাম/অ্যাপের নাম), অতিরিক্ত লেখা, স্বাক্ষর + সিল PNG
            ('' = নেই; data URL, 200 KB-এর নিচে)। */
-        invoiceTitle: '', invoiceExtraText: '', invoiceSignature: '', invoiceSeal: ''
+        invoiceTitle: '', invoiceSubtitle: '', invoiceExtraText: '', invoiceSignature: '', invoiceSeal: ''
       },
       customers: [], tx: [], fund: [], dollarPurchases: []
       /* v2.5.5 — NO profit ledger any more: Additional Profit is

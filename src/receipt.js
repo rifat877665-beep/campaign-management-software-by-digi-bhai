@@ -54,6 +54,9 @@
     var text = pick('invoiceText').trim();
     return {
       title: title || (s.ownerName || ''),
+      /* v2.5.9 (item 47) — দ্বিতীয় শিরোনাম (সাবটাইটেল/ট্যাগলাইন):
+         Settings থেকে; খালি থাকলে কিছু দেখায় না। */
+      subtitle: pick('invoiceSubtitle').trim(),
       text: text || (C.DEFAULT_INVOICE_TEXT || ''),
       extraText: pick('invoiceExtraText'),
       logo: pick('invoiceLogo'),
@@ -78,7 +81,11 @@
       paid: k.paid,
       rate: k.rate,
       dollars: k.dollars,
-      used: k.used,
+      /* v2.5.9 (item 49) — গ্রাহকের রসিদে Used = usedShown: Completed
+         অর্ডারে পুরো প্রাপ্ত ডলার ($27.64), Remaining $0 — আসল Meta
+         খরচ ($25.26) আর $2.38 Additional Profit-এর ফাঁকটা ভেতরের
+         হিসাব, গ্রাহকের কাগজে কখনো আসে না। */
+      used: k.usedShown,
       remaining: s ? s.remaining : k.remaining,
       status: k.status,
       avgPurchaseRate: C.purchaseAvgRate(db),
@@ -96,7 +103,6 @@
       (r.page ? 'পেইজ: ' + r.page : null),
       'তারিখ: ' + r.dateLabel,
       'প্রদত্ত টাকা: ' + bdt2(r.paid),
-      'রেট: ৳' + (+r.rate || 0).toFixed(2) + '/$',
       'প্রাপ্ত ডলার: ' + usd2(r.dollars),
       'ব্যবহৃত: ' + usd2(r.used),
       'অবশিষ্ট ব্যালান্স: ' + usd2(r.remaining),
@@ -127,7 +133,9 @@
         paid: k.paid,
         rate: k.rate,
         dollars: k.dollars,
-        used: k.used,
+        /* v2.5.9 (item 49) — গ্রাহকের ইনভয়েসে Used = usedShown
+           (Completed -> পুরো প্রাপ্ত ডলার)। আসল Meta খরচ ভেতরের হিসাব। */
+        used: k.usedShown,
         remaining: k.remaining,
         status: k.status,
         note: String(tx.note || '')
@@ -146,6 +154,7 @@
       phone: customer.phone || '',
       ownerName: (db.settings && db.settings.ownerName) || '',
       title: disp.title,
+      subtitle: disp.subtitle,
       text: disp.text,
       extraText: disp.extraText,
       logo: disp.logo,
@@ -156,7 +165,7 @@
         count: items.length,
         paid: s.paid,
         dollars: s.received,
-        used: s.used,
+        used: s.usedShown, /* v2.5.9 (item 49) — গ্রাহকের মোট Used = usedShown */
         remaining: s.remaining,
         dueBdt: s.dueBdt || 0,
         status: s.status

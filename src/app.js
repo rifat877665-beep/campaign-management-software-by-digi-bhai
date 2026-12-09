@@ -271,8 +271,19 @@ async function commit(msg, changed) {
    ওয়েব/ফোন: আলাদা localStorage key — কখনো db-তে নয়, কখনো সিঙ্কে নয়।
    লগ লেখা ব্যর্থ হলেও মূল কাজ কখনো থামবে না (fire-and-forget)।
    CSV ইমপোর্ট (পরের ফেজ) এই একই হুক ডাকবে। */
+/* v2.5.9 (item 45) — লগে লেখার পর খোলা তালিকাটা নিজে আপডেট হয়:
+   আগে নতুন এন্ট্রি লেখা হলেও #auditList পুরনোটাই দেখাত (শুধু Settings
+   আবার খুললে বা Refresh চাপলে বদলাত) — ব্যবহারকারীর চোখে "লগ কাজ করে না"। */
+let auditRefreshTimer = null;
+function scheduleAuditRefresh() {
+  clearTimeout(auditRefreshTimer);
+  auditRefreshTimer = setTimeout(() => { try { refreshAuditSection(); } catch (e) { /* উপেক্ষা */ } }, 300);
+}
 function audit(action, summary) {
-  try { if (Audit) Audit.record(action, summary, ownDeviceId() || devicePlatform); } catch (e) { /* লগ ব্যর্থ হলে অ্যাপ থামবে না */ }
+  try {
+    const p = Audit ? Audit.record(action, summary, ownDeviceId() || devicePlatform) : null;
+    if (p && p.then) p.then(() => scheduleAuditRefresh()).catch(() => {});
+  } catch (e) { /* লগ ব্যর্থ হলে অ্যাপ থামবে না */ }
 }
 /* একটি অডিট এন্ট্রির HTML — MCP এন্ট্রি ({tool, args, result}) ও সাধারণ
    এন্ট্রি ({action, summary, device}) দুটোই একই তালিকায় দেখায়। */
@@ -286,10 +297,19 @@ function auditEntryHtml(en) {
   return `<div class="it"><span>${when} · <b>${esc(act)}</b><br><small class="muted">${esc(en.summary || '')}${en.device ? ' · ' + esc(en.device) : ''}</small></span></div>`;
 }
 async function refreshAuditSection() {
-  const list = $('#auditList'); if (!list || !Audit) return;
+  const list = $('#auditList'); if (!list) return;
+  /* v2.5.9 (item 45) — Audit না থাকলে নীরবে ফিরে যাওয়া যাবে না: আগে
+     "loading..." আটকে থেকে পুরো সেকশন ফাঁকা দেখাত। এখন দৃশ্যমান ত্রুটি। */
+  if (!Audit) {
+    list.innerHTML = '<div class="audit-empty"><b>' + esc(t('audit.unavailable')) + '</b></div>';
+    const c = $('#auditCountLine'); if (c) c.textContent = '';
+    return;
+  }
   try {
     const entries = await Audit.list(50);
-    list.innerHTML = entries.length ? entries.map(auditEntryHtml).join('') : '<span class="muted">' + esc(t('audit.empty')) + '</span>';
+    const countEl = $('#auditCountLine');
+    if (countEl) countEl.textContent = entries.length ? '· ' + entries.length + ' ' + t('audit.entries') : '';
+    list.innerHTML = entries.length ? entries.map(auditEntryHtml).join('') : '<div class="audit-empty"><b>' + esc(t('audit.emptyTitle')) + '</b><br><span class="muted">' + esc(t('audit.empty')) + '</span></div>';
   } catch (e) { list.innerHTML = '<span class="muted">' + esc(e.message) + '</span>'; }
 }
 let syncTimer = null;
@@ -524,8 +544,6 @@ function renderGate(notice) {
     <div class="row" style="margin-top:10px;justify-content:center"><button class="linklike" data-act="authForgot">${esc(t('auth.forgot'))}</button></div>
     <div class="gate-or">${esc(t('auth.or'))}</div>
     <button class="btn gate-google" data-act="authGoogle"><span style="color:#4285F4;font-weight:800">G</span> ${esc(t('auth.google'))}</button>
-    ${isElectron() ? `<button class="btn gate-google" data-act="authGoogleBrowser" style="margin-top:8px"><span style="color:#4285F4;font-weight:800">G</span> ${esc(t('auth.googleBrowser'))}</button>
-    <p class="hint" style="margin-top:6px">${esc(t('auth.googleBrowserHint'))}</p>` : ''}
     <p class="hint" style="margin-top:10px">${esc(t('auth.googleSetupHint'))}</p>
     <div class="hint" id="gateStatus" style="margin-top:8px">${esc(t('auth.notLoggedIn'))}</div>
     <div class="row" style="margin-top:14px;justify-content:center"><button class="btn sm ${lang === 'en' ? 'pri' : ''}" data-act="gateLang" data-lang="en">English</button><button class="btn sm ${lang === 'bn' ? 'pri' : ''}" data-act="gateLang" data-lang="bn">বাংলা</button></div>
@@ -2758,11 +2776,11 @@ async function viewSettings(v, top) {
      ইমপোর্ট → WhatsApp টেমপ্লেট → Diagnostics (ভাঁজ করা) → Delete
      (একদম নিচে)। কিছুই মোছা হয়নি — শুধু সাজানো হয়েছে। */
   v.innerHTML = `<div class="set-stack">
-  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.8')}</span></div>
+  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.9')}</span></div>
     <div class="about-logo"><img src="assets/logo-full.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))}</p>
     <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
-    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.8')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint" style="margin-top:6px">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
+    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.9')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint" style="margin-top:6px">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
     ${updaterState.downloading ? `<div class="row" style="margin-top:8px;align-items:center;gap:8px"><progress id="updProgress" max="100" value="0" style="flex:1;height:14px"></progress><span id="updProgressTxt" class="muted">${esc(t('upd.downloading'))}</span></div>` : ''}
     <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
     ${updaterState.downloadedPath && String(updaterState.downloadedPath).startsWith('browser:') ? `<p class="hint">${esc(t('upd.browserDownloading'))}</p>` : (updaterState.downloadedPath ? `<p class="hint">${esc(t('upd.manualFile'))}: ${esc(updaterState.downloadedPath)}<br>${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : (updaterState.status === 'available' ? `<p class="hint">${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : ''))}
@@ -2786,8 +2804,6 @@ async function viewSettings(v, top) {
     <div class="row" style="margin-top:10px"><button class="btn pri sm" data-act="authRegister">${esc(t('auth.register'))}</button><button class="btn sm" data-act="authLogin">${esc(t('auth.login'))}</button><button class="btn sm" data-act="authForgot">${esc(t('auth.forgot'))}</button></div>
     <div class="gate-or">${esc(t('auth.or'))}</div>
     <button class="btn gate-google" data-act="authGoogle"><span style="color:#4285F4;font-weight:800">G</span> ${esc(t('auth.google'))}</button>
-    ${isElectron() ? `<button class="btn gate-google" data-act="authGoogleBrowser" style="margin-top:8px"><span style="color:#4285F4;font-weight:800">G</span> ${esc(t('auth.googleBrowser'))}</button>
-    <p class="hint" style="margin-top:6px">${esc(t('auth.googleBrowserHint'))}</p>` : ''}
     <p class="hint" style="margin-top:10px">${esc(t('auth.googleSetupHint'))}</p>`}
     <div class="hint" id="authStatus" style="margin-top:8px">${esc(authStatusText())}</div>
   </section>
@@ -2832,6 +2848,7 @@ async function viewSettings(v, top) {
   <section class="card"><h3>${esc(t('set.invTitle'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('set.invDesc'))}</p>
     <div class="form"><label class="full">${esc(t('set.invTitleLabel'))}<input id="sInvTitle" value="${esc(s.invoiceTitle || '')}" placeholder="${esc(s.ownerName || '')}"></label>
+    <label class="full">${esc(t('set.invSubtitleLabel'))}<input id="sInvSubtitle" value="${esc(s.invoiceSubtitle || '')}"></label>
     <label class="full">${esc(t('set.invTextLabel'))}<textarea id="sInvText" rows="3" placeholder="${esc(C.DEFAULT_INVOICE_TEXT || '')}">${esc(s.invoiceText || '')}</textarea></label>
     <label class="full">${esc(t('set.invExtraTextLabel'))}<textarea id="sInvExtraText" rows="2">${esc(s.invoiceExtraText || '')}</textarea></label></div>
     <div class="sect">${esc(t('set.invLogoLabel'))}</div>
@@ -2854,7 +2871,7 @@ async function viewSettings(v, top) {
     <p class="hint" style="margin-top:0">${t(isElectron() ? 'set.autoDesc' : 'set.autoPhoneDesc')}</p>
     ${isElectron() ? `<div class="row"><button class="btn sm" data-act="openBackups">${esc(t('set.autoFolder'))}</button></div>` : ''}
     <div id="bl" class="list list-scroll" style="margin-top:10px"><span class="muted">${esc(t('common.loading'))}</span></div></section>
-  <section class="card" id="auditSection"><details><summary><b>${esc(t('audit.title'))}</b></summary>
+  <section class="card" id="auditSection"><details><summary><b>${esc(t('audit.title'))}</b><span id="auditCountLine" class="muted" style="margin-left:8px"></span></summary>
     <p class="muted" style="margin-top:10px;line-height:1.7">${esc(t('audit.desc'))}</p>
     <div class="row" style="margin-top:12px"><button class="btn sm" data-act="auditRefresh">${esc(t('audit.refresh'))}</button></div>
     <div id="auditList" class="list list-scroll" style="margin-top:10px"><span class="muted">${esc(t('common.loading'))}</span></div></details></section>
@@ -3054,37 +3071,162 @@ async function doBackupWeb() {
    (লুকানো উইন্ডোতে standalone HTML ছেপে Downloads-এ PDF ফাইল);
    ফোনে সিস্টেম প্রিন্ট ডায়ালগ (Android "Save as PDF")। রসিদের
    সংখ্যা Receipt.buildReceipt/buildInvoice থেকেই — কোনো নতুন হিসাব নয়। */
+/* ---------- v2.5.9 (items 47+49) — পেশাদার রসিদ/ইনভয়েস ----------
+   একটাই লেআউট, দুটো জায়গায়: স্ক্রিন মোডাল + PDF (printToPDF) —
+   একই বিল্ডার (receiptBodyHtml / invoiceBodyHtml) দুটোতেই চলে, তাই
+   স্ক্রিনে যা দেখায় PDF-এ ঠিক তা-ই থাকে।
+   ক্রম (ব্যবহারকারীর ঠিক করা + পেশাদার রসিদের রেফারেন্স):
+   লোগো + দুটি শিরোনাম → রসিদ নম্বর + তারিখ → প্রাপক → আইটেমের
+   তালিকা (বিবরণ | তারিখ | পরিমাণ) → মোট → পেমেন্টের বিবরণ →
+   সিল + স্বাক্ষর (একটার নিচে একটা, কোনো লেখা নয়) → ফুটার
+   (ধন্যবাদ + অতিরিক্ত লেখা + তারিখ)।
+   (item 49) গ্রাহকের কাগজে শুধু গ্রাহকের সংখ্যা: প্রদত্ত ৳, প্রাপ্ত
+   ডলার, ব্যবহৃত (Completed-এ usedShown = পুরো প্রাপ্ত ডলার),
+   অবশিষ্ট, তারিখ, পেইজ — রেট/মার্জিন/লাভ/Additional Profit/
+   ফান্ডের গড় রেট কখনো নয়; সেগুলো শুধু Dashboard/প্রোফাইলে। */
+
+/* --- লোগো (item 47a): PDF-এর data: URL উইন্ডোতে relative path চলে
+   না, তাই ডিফল্ট লোগোটা data URL হিসেবে preload করা হয়; Settings-এ
+   আপলোড করা লোগো আগে থেকেই data URL। মোডালেও একই src চলে। --- */
+let defaultLogoDataUrl = '', defaultLogoPromise = null;
+/* v2.5.9 (item 47a) — data URL ছবি ছোট করা: ডিফল্ট লোগো (1024px,
+   ~960 KB) সরাসরি data URL করলে রসিদের HTML 1.3 MB হয়ে main.js-এর
+   printPdf সীমা (512 KB) ছাড়িয়ে 'bad pdf html' দিয়ে PDF ভেঙে যেত —
+   এই বাগটাই v2.5.9 smoke-এ ধরা পড়েছে। রসিদে লোগো সর্বোচ্চ 120px
+   চওড়ায় দেখায়, তাই 480px-এ নামালেও দেখতে একই থাকে (4x)। ছবি
+   ইতিমধ্যে ছোট হলে যেমন আছে তেমনই ফেরে; canvas ব্যর্থ হলে মূলটাই ফেরে। */
+async function downscaleDataUrl(dataUrl, maxW) {
+  try {
+    if (typeof dataUrl !== 'string' || dataUrl.indexOf('data:image/') !== 0) return dataUrl;
+    const img = new Image();
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = dataUrl; });
+    if (!img.naturalWidth || img.naturalWidth <= maxW) return dataUrl;
+    const scale = maxW / img.naturalWidth;
+    const cv = document.createElement('canvas');
+    cv.width = maxW; cv.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = cv.getContext('2d');
+    ctx.drawImage(img, 0, 0, cv.width, cv.height);
+    return cv.toDataURL('image/png');
+  } catch (e) { return dataUrl; }
+}
+function ensureDefaultLogoDataUrl() {
+  if (defaultLogoDataUrl) return Promise.resolve(defaultLogoDataUrl);
+  if (defaultLogoPromise) return defaultLogoPromise;
+  defaultLogoPromise = (async () => {
+    try {
+      const res = await fetch('assets/logo-full.png');
+      if (!res.ok) return '';
+      const blob = await res.blob();
+      const dataUrl = await new Promise((resolve, reject) => {
+        const rd = new FileReader();
+        rd.onload = () => resolve(String(rd.result || ''));
+        rd.onerror = () => reject(new Error('logo-read-failed'));
+        rd.readAsDataURL(blob);
+      });
+      /* ডিফল্ট লোগো 480px-এ নামানো হয় (উপরে দেখুন) — না হলে PDF ভাঙে। */
+      defaultLogoDataUrl = await downscaleDataUrl(dataUrl, 480);
+      return defaultLogoDataUrl;
+    } catch (e) { return ''; }
+  })();
+  return defaultLogoPromise;
+}
+function invoiceLogoSrc(v) {
+  /* v2.5.8 — v দিলে সেটাই (রসিদের draft থেকে), না দিলে Settings। */
+  if (v === undefined) v = db && db.settings ? db.settings.invoiceLogo : '';
+  if (v === 'none') return '';
+  if (typeof v === 'string' && v.indexOf('data:image/') === 0) return v;
+  /* v2.5.9 (item 47a) — ডিফল্ট লোগো data URL হিসেবে থাকলে সেটাই
+     (PDF-এর data: উইন্ডোতেও চলে); preload না হলে relative path
+     (মোডালে চলে, PDF অ্যাকশন preload-এর জন্য অপেক্ষা করে)। */
+  if (defaultLogoDataUrl) return defaultLogoDataUrl;
+  return 'assets/logo-full.png';
+}
+
+/* --- শেয়ার্ড টুকরো: স্ক্রিন + PDF একই ক্লাস ব্যবহার করে, তাই দুটো
+   একই রকম দেখায় (PDF-এর <style>-এ একই ক্লাসের নিয়ম আছে)। --- */
+function receiptHeaderHtml(disp, docTitle) {
+  const logo = invoiceLogoSrc(disp.logo);
+  return `<div class="rc-head">${logo ? `<img class="rc-logo" src="${esc(logo)}" alt="logo">` : ''}<div class="rc-titles"><div class="rc-title1">${esc(disp.title || t('app.full'))}</div>${disp.subtitle ? `<div class="rc-title2">${esc(disp.subtitle)}</div>` : ''}<div class="rc-doctitle">${esc(docTitle)}</div></div></div>`;
+}
+function receiptKvHtml(rows) {
+  return `<div class="rc-kv">${rows.map(x => `<div><span>${esc(x[0])}</span> <b>${esc(x[1])}</b></div>`).join('')}</div>`;
+}
+function receiptTotalsHtml(rows) {
+  return `<div class="rc-tot">${rows.map(x => `<div class="${x.bold ? 't' : ''}"><span>${esc(x.label)}</span><b>${esc(x.value)}</b></div>`).join('')}</div>`;
+}
+/* v2.5.9 (item 47b) — সিল + স্বাক্ষর একটার নিচে একটা (vertical stack),
+   ছবি থাকলে শুধু ছবি — নিচে কোনো লেখা নয়, কখনো "(PNG)" লেবেল নয়;
+   না থাকলে কিছুই নয় (খালি জায়গা), ভাঙা ছবির আইকনও নয়। */
+function receiptSealSigHtml(disp) {
+  if (!disp || (!disp.seal && !disp.signature)) return '';
+  return `<div class="rc-sign">${disp.seal ? `<img class="rc-seal" src="${esc(disp.seal)}" alt="">` : ''}${disp.signature ? `<img class="rc-sig" src="${esc(disp.signature)}" alt="">` : ''}</div>`;
+}
+function receiptFooterHtml(disp, dateLabel, ownerName) {
+  return `<div class="rc-foot">${disp.text ? `<p>${esc(disp.text)}</p>` : ''}${disp.extraText ? `<p>${esc(disp.extraText)}</p>` : ''}<div class="rc-foot-date">${esc(t('common.date'))}: <b>${esc(dateLabel)}</b></div>${ownerName ? `<div class="rc-contact">${esc(ownerName)}</div>` : ''}</div>`;
+}
+/* একটি পেমেন্টের রসিদের পুরো শরীর (মোডাল + PDF — একই HTML)। */
+function receiptBodyHtml(r, receiptNo, ownerName) {
+  const d = r.display;
+  const desc = t('rc.payDesc') + (r.page ? ' — ' + r.page : '');
+  return receiptHeaderHtml(d, t('rc.docTitle'))
+    + receiptKvHtml([[t('rc.receiptNo'), receiptNo], [t('common.date'), r.dateLabel]])
+    + `<div class="rc-h">${esc(t('rc.receivedFrom'))}</div>`
+    + `<div class="rc-payer"><b>${esc(r.customerName)}</b>${r.page ? `<span> · ${esc(r.page)}</span>` : ''}${r.phone ? `<span> · ${esc(r.phone)}</span>` : ''}</div>`
+    + `<table class="rc-table"><thead><tr><th>${esc(t('rc.itemDesc'))}</th><th>${esc(t('common.date'))}</th><th class="r">${esc(t('rc.itemAmount'))}</th></tr></thead><tbody><tr><td>${esc(desc)}</td><td>${esc(r.dateLabel)}</td><td class="r">${bdt(r.paid)}</td></tr></tbody></table>`
+    + receiptTotalsHtml([
+        { label: t('inv.totalPaid'), value: bdt(r.paid), bold: true },
+        { label: t('inv.totalDollars'), value: usd(r.dollars) },
+        { label: t('inv.totalUsed'), value: usd(r.used) },
+        { label: t('inv.remaining'), value: usd(r.remaining), bold: true }
+      ])
+    + `<div class="rc-h">${esc(t('rc.payDetails'))}</div>`
+    + receiptKvHtml([[t('rc.ref'), r.txId], [t('rc.datePaid'), r.dateLabel], [t('common.status'), t('status.' + r.status)]])
+    + receiptSealSigHtml(d)
+    + receiptFooterHtml(d, r.dateLabel, ownerName);
+}
+/* কাস্টমারের পুরো ইনভয়েসের শরীর (মোডাল + PDF — একই HTML)। */
+function invoiceBodyHtml(inv) {
+  const tot = inv.totals;
+  const table = inv.items.length ? `<table class="rc-table"><thead><tr><th>${esc(t('rc.itemDesc'))}</th><th>${esc(t('common.date'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th></tr></thead><tbody>${inv.items.map(it => `<tr><td>${esc(it.note || (t('rc.payDesc') + (inv.page ? ' — ' + inv.page : '')))}</td><td>${esc(it.dateLabel)}</td><td class="r">${bdt(it.paid)}</td><td class="r">${usd(it.dollars)}</td><td class="r">${usd(it.used)}</td><td class="r ${negCls(it.remaining)}">${usd(it.remaining)}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">' + esc(t('inv.noTx')) + '</p>';
+  const totRows = [];
+  if (inv.items.length > 1) totRows.push({ label: t('rc.subtotal'), value: bdt(tot.paid) });
+  totRows.push({ label: t('inv.totalPaid'), value: bdt(tot.paid), bold: true });
+  totRows.push({ label: t('inv.totalDollars'), value: usd(tot.dollars) });
+  totRows.push({ label: t('inv.totalUsed'), value: usd(tot.used) });
+  totRows.push({ label: t('inv.remaining'), value: usd(tot.remaining), bold: true });
+  if (tot.remaining < -C.EPS) totRows.push({ label: t('inv.due'), value: bdt(tot.dueBdt), bold: true });
+  return receiptHeaderHtml({ title: inv.title, subtitle: inv.subtitle, logo: inv.logo }, t('inv.docTitle'))
+    + receiptKvHtml([[t('inv.number'), inv.invoiceNo], [t('common.date'), inv.dateLabel]])
+    + `<div class="rc-h">${esc(t('inv.billTo'))}</div>`
+    + `<div class="rc-payer"><b>${esc(inv.customerName)}</b>${inv.page ? `<span> · ${esc(inv.page)}</span>` : ''}${inv.phone ? `<span> · ${esc(inv.phone)}</span>` : ''}</div>`
+    + table
+    + receiptTotalsHtml(totRows)
+    + `<div class="rc-h">${esc(t('rc.payDetails'))}</div>`
+    + receiptKvHtml([[t('inv.number'), inv.invoiceNo], [t('rc.datePaid'), inv.dateLabel], [t('inv.items'), String(tot.count)]])
+    + receiptSealSigHtml({ seal: inv.seal, signature: inv.signature })
+    + receiptFooterHtml({ text: inv.text, extraText: inv.extraText }, inv.dateLabel, inv.ownerName);
+}
+
+/* v2.5.7 (item 6) — আসল PDF রসিদ/ইনভয়েস: PC-তে main-এর printToPDF
+   (লুকানো উইন্ডোতে standalone HTML ছেপে Downloads-এ PDF ফাইল);
+   ফোনে (item 48) jsPDF দিয়ে আসল PDF বাইট বানিয়ে Filesystem-এ
+   সংরক্ষণ + Share — window.print নয়। রসিদের সংখ্যা
+   Receipt.buildReceipt/buildInvoice থেকেই — কোনো নতুন হিসাব নয়। */
 function docHtml(title, inner) {
-  return '<!doctype html><html lang="bn"><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>body{font-family:Inter,"Nirmala UI",sans-serif;color:#000;margin:0;padding:24px;font-size:14px}h2{margin:0 0 4px;font-size:20px}.muted{color:#555}table{border-collapse:collapse;width:100%;margin-top:12px}th,td{border:1px solid #999;padding:6px 8px;text-align:left;font-size:13px}th{background:#eee}.r{text-align:right}.tot{margin-top:12px}.tot div{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #ddd}.tot .t{font-weight:800;font-size:16px;border-bottom:none}</style></head><body>' + inner + '</body></html>';
+  return '<!doctype html><html lang="bn"><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>body{font-family:Inter,"Nirmala UI",sans-serif;color:#000;margin:0;padding:24px;font-size:14px}h2{margin:0 0 4px;font-size:20px}.muted{color:#555}table{border-collapse:collapse;width:100%;margin-top:12px}th,td{border:1px solid #999;padding:6px 8px;text-align:left;font-size:13px}th{background:#eee}.r{text-align:right}.tot{margin-top:12px}.tot div{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #ddd}.tot .t{font-weight:800;font-size:16px;border-bottom:none}'
+    + '.rc-head{display:flex;gap:16px;align-items:flex-start;margin-bottom:14px}.rc-logo{max-width:120px;max-height:64px;object-fit:contain}.rc-title1{font-size:20px;font-weight:800}.rc-title2{font-size:13px;color:#444;margin-top:2px}.rc-doctitle{font-size:15px;font-weight:800;letter-spacing:2px;margin-top:8px;color:#0b1f4e}.rc-kv{display:flex;flex-wrap:wrap;gap:4px 24px;margin:6px 0 10px;font-size:13px}.rc-kv span{color:#555}.rc-h{font-size:12px;font-weight:800;letter-spacing:1px;text-transform:uppercase;color:#0b1f4e;margin:14px 0 4px}.rc-payer{font-size:14px;margin-bottom:6px}.rc-table{margin-top:6px}.rc-table th,.rc-table td{border:1px solid #999;padding:6px 8px;text-align:left;font-size:13px}.rc-table th{background:#eee}.rc-tot{margin-top:12px}.rc-tot div{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #ddd}.rc-tot .t{font-weight:800;font-size:16px;border-bottom:none}.rc-sign{margin-top:22px;display:flex;flex-direction:column;gap:10px;align-items:flex-start}.rc-sign img{max-height:64px;max-width:200px}.rc-foot{margin-top:22px;border-top:1px solid #999;padding-top:10px;font-size:13px}.rc-foot p{margin:4px 0}.rc-foot-date{margin-top:8px}.rc-contact{color:#555;margin-top:4px}'
+    + '</style></head><body>' + inner + '</body></html>';
 }
 function receiptDocHtml(txId) {
   const tx = db.tx.find(x => x.id === txId); if (!tx) return null;
   const r = Receipt.buildReceipt(db, tx, C, receiptDrafts[txId]); if (!r) return null;
-  const c = custById(tx.customerId);
-  const d = r.display;
   const receiptNo = 'RCP-' + (r.dateISO || '').replace(/-/g, '') + '-' + String(tx.id).slice(0, 8);
-  const rows = [
-    [t('rc.receiptNo'), receiptNo],
-    [t('common.name'), (c ? c.name : '') + (r.page ? ' · ' + r.page : '')],
-    [t('common.date'), r.dateLabel],
-    [t('cust.paid'), bdt(r.paid)],
-    [t('tx.rateCol'), '৳' + N(r.rate)],
-    [t('tx.dollarsCol'), usd(r.dollars)],
-    [t('tx.usedCol'), usd(r.used)],
-    [t('profile.remaining'), usd(r.remaining)]
-  ];
-  const signRow = (d.signature || d.seal) ? '<div style="display:flex;justify-content:space-between;margin-top:20px">' + (d.signature ? '<div><img src="' + esc(d.signature) + '" style="max-height:56px;max-width:180px"><br><span style="color:#555;font-size:12px">' + esc(t('set.invSigLabel')) + '</span></div>' : '<div></div>') + (d.seal ? '<div><img src="' + esc(d.seal) + '" style="max-height:56px;max-width:180px"><br><span style="color:#555;font-size:12px">' + esc(t('set.invSealLabel')) + '</span></div>' : '') + '</div>' : '';
-  return { html: docHtml(t('rc.title'), '<h2>' + esc(d.title || t('app.full')) + '</h2><div class="muted">' + esc(t('rc.title')) + '</div><table>' + rows.map(x => '<tr><th>' + esc(x[0]) + '</th><td class="r">' + esc(x[1]) + '</td></tr>').join('') + '</table>' + (d.text ? '<p>' + esc(d.text) + '</p>' : '') + (d.extraText ? '<p>' + esc(d.extraText) + '</p>' : '') + signRow), filename: 'Receipt-' + (r.dateISO || 'x') + '-' + String(tx.id).slice(0, 8) + '.pdf' };
+  return { html: docHtml(t('rc.title'), receiptBodyHtml(r, receiptNo, db.settings.ownerName || '')), filename: 'Receipt-' + (r.dateISO || 'x') + '-' + String(tx.id).slice(0, 8) + '.pdf', kind: 'receipt', data: r, receiptNo };
 }
 function invoiceDocHtml(custId) {
   const c = custById(custId); if (!c) return null;
   const inv = Receipt.buildInvoice(db, c, C, invoiceDrafts[custId]); if (!inv) return null;
-  const tot = inv.totals;
-  const head = '<h2>' + esc(inv.title || t('app.full')) + '</h2><div class="muted">' + esc(t('inv.title')) + ' · ' + esc(inv.invoiceNo) + ' · ' + esc(inv.dateLabel) + '</div><p>' + esc(t('inv.billTo')) + ': <b>' + esc(inv.customerName) + '</b>' + (inv.page ? ' · ' + esc(inv.page) : '') + (inv.phone ? ' · ' + esc(inv.phone) : '') + '</p>' + (inv.text ? '<p>' + esc(inv.text) + '</p>' : '') + (inv.extraText ? '<p>' + esc(inv.extraText) + '</p>' : '');
-  const table = inv.items.length ? '<table><thead><tr><th>' + esc(t('common.date')) + '</th><th class="r">' + esc(t('cust.paid')) + '</th><th class="r">' + esc(t('tx.rateCol')) + '</th><th class="r">' + esc(t('tx.dollarsCol')) + '</th><th class="r">' + esc(t('tx.usedCol')) + '</th><th class="r">' + esc(t('tx.leftCol')) + '</th></tr></thead><tbody>' + inv.items.map(it => '<tr><td>' + esc(it.dateLabel) + '</td><td class="r">' + bdt(it.paid) + '</td><td class="r">৳' + N(it.rate) + '</td><td class="r">' + usd(it.dollars) + '</td><td class="r">' + usd(it.used) + '</td><td class="r">' + usd(it.remaining) + '</td></tr>').join('') + '</tbody></table>' : '<p class="muted">' + esc(t('inv.noTx')) + '</p>';
-  const totals = '<div class="tot"><div><span>' + esc(t('inv.totalPaid')) + '</span><b>' + bdt(tot.paid) + '</b></div><div><span>' + esc(t('inv.totalDollars')) + '</span><b>' + usd(tot.dollars) + '</b></div><div><span>' + esc(t('inv.totalUsed')) + '</span><b>' + usd(tot.used) + '</b></div><div class="t"><span>' + esc(t('inv.remaining')) + '</span><b>' + usd(tot.remaining) + '</b></div></div>';
-  const signRow = (inv.signature || inv.seal) ? '<div style="display:flex;justify-content:space-between;margin-top:20px">' + (inv.signature ? '<div><img src="' + esc(inv.signature) + '" style="max-height:56px;max-width:180px"><br><span style="color:#555;font-size:12px">' + esc(t('set.invSigLabel')) + '</span></div>' : '<div></div>') + (inv.seal ? '<div><img src="' + esc(inv.seal) + '" style="max-height:56px;max-width:180px"><br><span style="color:#555;font-size:12px">' + esc(t('set.invSealLabel')) + '</span></div>' : '') + '</div>' : '';
-  return { html: docHtml(t('inv.title'), head + table + totals + signRow), filename: 'Invoice-' + inv.invoiceNo + '.pdf' };
+  return { html: docHtml(t('inv.title'), invoiceBodyHtml(inv)), filename: 'Invoice-' + inv.invoiceNo + '.pdf', kind: 'invoice', data: inv };
 }
 async function downloadPdfDoc(doc) {
   if (!doc) return;
@@ -3095,47 +3237,103 @@ async function downloadPdfDoc(doc) {
     else toast(t('rc.pdfFailed') + (r && r.error ? ': ' + r.error : ''), true);
     return;
   }
+  /* v2.5.9 (item 48) — ফোনে window.print নয়: আসল PDF বাইট বানিয়ে
+     ডিভাইসে সংরক্ষণ + Share (savePdfOnPhone)। */
+  if (isCapacitorEnv()) { await savePdfOnPhone(doc); return; }
   toast(t('rc.printPdfHint'));
   window.print();
 }
 
-/* v2.5.8, item 42 — রসিদ/ইনভয়েসের পেশাদার ফরম্যাট: উপরে লোগো +
-   শিরোনাম + নম্বর + তারিখ, তারপর বিবরণ, Settings-এর লেখা/
-   অতিরিক্ত লেখা, নিচে স্বাক্ষর + সিল। জেনারেটের আগে লেখা বদলাতে
-   চাইলে Edit text — সেটা শুধু এই রসিদ/ইনভয়েসের জন্য (draft),
-   Settings বদলায় না। */
-const receiptDrafts = {}, invoiceDrafts = {};
-function receiptSignHtml(disp) {
-  if (!disp || (!disp.signature && !disp.seal)) return '';
-  return `<div class="receipt-sign"><div class="receipt-sign-box">${disp.signature ? `<img src="${esc(disp.signature)}" alt="">` : ''}<small class="muted">${esc(t('set.invSigLabel'))}</small></div><div class="receipt-sign-box">${disp.seal ? `<img src="${esc(disp.seal)}" alt="">` : ''}<small class="muted">${esc(t('set.invSealLabel'))}</small></div></div>`;
+/* v2.5.9 (item 48) — ফোনে PDF সংরক্ষণ + শেয়ার।
+   ফোনে window.print()-এ "Save as PDF" আসে না (শুধু দেখা যেত) —
+   তাই এখানে আসল PDF বাইট (MobilePdf: html2canvas + jsPDF) বানিয়ে
+   প্রথমে Filesystem-এ app-এর নিজের জায়গায় (EXTERNAL — অনুমতি
+   লাগে না, সবসময় চলে) লেখা হয়, তারপর Share প্লাগইন সিস্টেম
+   শেয়ার শিট খোলে — WhatsApp / Drive / "Save to Files" (সেখান
+   থেকে Downloads-এ রাখা যায়)। সরাসরি Downloads-এ লেখা যায় না:
+   Filesystem v6-এ Downloads ডিরেক্টরি নেই, আর Android 11+
+   scoped storage সরাসরি public ফোল্ডারে লেখা আটকায়।
+   Share বাতিল হলেও ফাইলটা ফোনে লেখা থাকে — আবার PDF চাপলেই
+   শেয়ার শিট আবার আসে। */
+function getPhonePdfPlugins() {
+  try {
+    const caps = window.Capacitor && window.Capacitor.Plugins;
+    if (!caps) return null;
+    return { fs: caps.Filesystem || null, share: caps.Share || null };
+  } catch (e) { return null; }
 }
+function bytesToBase64(bytes) {
+  let out = '';
+  const chunk = 8192;
+  for (let i = 0; i < bytes.length; i += chunk) out += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  return btoa(out);
+}
+async function savePdfOnPhone(doc) {
+  toast(t('rc.pdfMaking'));
+  let bytes;
+  try {
+    if (!window.MobilePdf) throw new Error('mobile-pdf-missing');
+    bytes = await window.MobilePdf.htmlToPdfBytes(doc.html);
+    if (!bytes || !bytes.length) throw new Error('empty-pdf');
+  } catch (e) {
+    toast(t('rc.pdfFailed') + (e && e.message ? ': ' + e.message : ''), true);
+    return;
+  }
+  const filename = doc.filename || 'Receipt.pdf';
+  const plugins = getPhonePdfPlugins();
+  let savedUri = '';
+  if (plugins && plugins.fs) {
+    try {
+      const r = await plugins.fs.writeFile({ path: filename, data: bytesToBase64(bytes), directory: 'EXTERNAL' });
+      savedUri = (r && r.uri) || '';
+    } catch (e) { /* শেয়ার / Web Share এখনো চেষ্টা করা যায় */ }
+  }
+  /* ১) নেটিভ Share — ফাইল ফোনে + সিস্টেম শেয়ার শিট। */
+  if (plugins && plugins.share && savedUri) {
+    try {
+      await plugins.share.share({ title: filename, url: savedUri, dialogTitle: t('rc.pdfShareTitle') });
+    } catch (e) { /* বাতিল হলেও ফাইলটা ফোনে লেখা আছে */ }
+    toast(t('rc.pdfSavedPhone').replace('{path}', filename));
+    return;
+  }
+  /* ২) Web Share API (নেটিভ প্লাগইন না থাকলে)। */
+  if (typeof navigator !== 'undefined' && navigator.share && navigator.canShare) {
+    try {
+      const file = new File([bytes], filename, { type: 'application/pdf' });
+      if (navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: filename });
+        toast(t('rc.pdfSavedPhone').replace('{path}', filename));
+        return;
+      }
+    } catch (e) { /* নিচে পড়ে */ }
+  }
+  /* ৩) শেষ উপায়: ফাইল লেখা থাকলে তার নাম জানানো হয়; না থাকলে
+     PDF ব্রাউজারে খুলে সেখান থেকে সংরক্ষণের পথ দেখানো হয়। */
+  if (savedUri) { toast(t('rc.pdfSavedPhone').replace('{path}', filename)); return; }
+  try {
+    const blob = new Blob([bytes], { type: 'application/pdf' });
+    const url = URL.createObjectURL(blob);
+    window.open(url, '_blank');
+    toast(t('rc.pdfOpenBrowser'));
+  } catch (e) {
+    toast(t('rc.pdfFailed'), true);
+  }
+}
+
+/* v2.5.8, item 42 — রসিদ/ইনভয়েসের পেশাদার ফরম্যাট: উপরে লোগো +
+   দুটি শিরোনাম + নম্বর + তারিখ, তারপর প্রাপক, আইটেমের তালিকা,
+   মোট, পেমেন্টের বিবরণ, নিচে সিল + স্বাক্ষর (একটার নিচে একটা),
+   ফুটারে ধন্যবাদ + তারিখ। জেনারেটের আগে লেখা বদলাতে চাইলে Edit
+   text — সেটা শুধু এই রসিদ/ইনভয়েসের জন্য (draft), Settings
+   বদলায় না। */
+const receiptDrafts = {}, invoiceDrafts = {};
 function showReceipt(txId) {
   const tx = db.tx.find(x => x.id === txId); if (!tx) return;
   const r = Receipt.buildReceipt(db, tx, C, receiptDrafts[txId]); if (!r) return;
-  const c = custById(tx.customerId);
-  const d = r.display, logo = invoiceLogoSrc(d.logo);
   const receiptNo = 'RCP-' + (r.dateISO || '').replace(/-/g, '') + '-' + String(tx.id).slice(0, 8);
   modal({
     title: t('rc.title'), wide: true, noFooter: true,
-    body: `<div class="receipt">
-      <div class="invoice-head">${logo ? `<img class="invoice-logo" src="${esc(logo)}" alt="logo">` : ''}<div><h3>${esc(d.title || t('app.full'))}</h3><div class="muted">${esc(t('rc.title'))}</div></div></div>
-      <div class="invoice-meta">
-        <span>${esc(t('rc.receiptNo'))}: <b>${esc(receiptNo)}</b></span>
-        <span>${esc(t('common.date'))}: <b>${esc(r.dateLabel)}</b></span>
-        <span>${esc(t('inv.billTo'))}: <b>${esc(c ? c.name : r.customerName)}</b></span>
-        ${r.page ? `<span>${esc(t('common.page'))}: <b>${esc(r.page)}</b></span>` : ''}
-      </div>
-      <div class="list">
-        <div class="it"><span>${esc(t('cust.paid'))}</span><b>${bdt(r.paid)}</b></div>
-        <div class="it"><span>${esc(t('tx.rateCol'))}</span><b>৳${N(r.rate)}</b></div>
-        <div class="it"><span>${esc(t('tx.dollarsCol'))}</span><b>${usd(r.dollars)}</b></div>
-        <div class="it"><span>${esc(t('tx.usedCol'))}</span><b>${usd(r.used)}</b></div>
-        <div class="it"><span>${esc(t('profile.remaining'))}</span><b>${usd(r.remaining)}</b></div>
-      </div>
-      ${d.text ? `<p class="invoice-text">${esc(d.text)}</p>` : ''}
-      ${d.extraText ? `<p class="invoice-text">${esc(d.extraText)}</p>` : ''}
-      ${receiptSignHtml(d)}
-      <p class="hint">${esc(t('rc.avgRate'))}: ৳${N(r.avgPurchaseRate)} — ${esc(t('rc.ownerOnly'))}</p>
+    body: `<div class="receipt">${receiptBodyHtml(r, receiptNo, db.settings.ownerName || '')}
       <div class="row no-print" style="margin-top:12px"><button class="btn pri" data-act="receiptShare" data-id="${tx.id}">${esc(t('rc.share'))}</button><button class="btn" data-act="receiptPdf" data-id="${tx.id}">${ic('download')} ${esc(t('rc.pdf'))}</button><button class="btn" data-act="editReceiptText" data-id="${tx.id}">${ic('edit')} ${esc(t('rc.editText'))}</button></div>
     </div>`
   });
@@ -3148,6 +3346,7 @@ function editReceiptText(txId) {
   modal({
     title: t('rc.editText'), wide: true, noFooter: true,
     body: `<div class="form"><label class="full">${esc(t('set.invTitleLabel'))}<input id="edTitle" value="${esc(d.title)}"></label>
+    <label class="full">${esc(t('set.invSubtitleLabel'))}<input id="edSubtitle" value="${esc(d.subtitle || '')}"></label>
     <label class="full">${esc(t('set.invTextLabel'))}<textarea id="edText" rows="3">${esc(d.text)}</textarea></label>
     <label class="full">${esc(t('set.invExtraTextLabel'))}<textarea id="edExtra" rows="2">${esc(d.extraText)}</textarea></label></div>
     <p class="hint">${esc(t('rc.editHint'))}</p>
@@ -3160,6 +3359,7 @@ function editInvoiceText(custId) {
   modal({
     title: t('rc.editText'), wide: true, noFooter: true,
     body: `<div class="form"><label class="full">${esc(t('set.invTitleLabel'))}<input id="edTitle" value="${esc(inv.title)}"></label>
+    <label class="full">${esc(t('set.invSubtitleLabel'))}<input id="edSubtitle" value="${esc(inv.subtitle || '')}"></label>
     <label class="full">${esc(t('set.invTextLabel'))}<textarea id="edText" rows="3">${esc(inv.text)}</textarea></label>
     <label class="full">${esc(t('set.invExtraTextLabel'))}<textarea id="edExtra" rows="2">${esc(inv.extraText)}</textarea></label></div>
     <p class="hint">${esc(t('rc.editHint'))}</p>
@@ -3174,47 +3374,16 @@ function editInvoiceText(custId) {
    আর লোগো Settings-এর ইনভয়েস সেটিংস থেকে (invoiceText /
    invoiceLogo)। প্রিন্ট বোতাম window.print() ডাকে — @media print
    নিয়মে শুধু ইনভয়েসটাই ছাপে। */
-function invoiceLogoSrc(v) {
-  /* v2.5.8 — v দিলে সেটাই (রসিদের draft থেকে), না দিলে Settings। */
-  if (v === undefined) v = db && db.settings ? db.settings.invoiceLogo : '';
-  if (v === 'none') return '';
-  if (typeof v === 'string' && v.indexOf('data:image/') === 0) return v;
-  return 'assets/logo-full.png';
-}
 function showInvoice(custId) {
   const c = custById(custId); if (!c) return;
   const inv = Receipt.buildInvoice(db, c, C, invoiceDrafts[custId]); if (!inv) return;
-  const logo = invoiceLogoSrc(inv.logo);
-  const totals = inv.totals;
-  const dueRow = totals.remaining < -C.EPS
-    ? `<div class="it total"><span>${esc(t('inv.due'))}</span><b>${bdt(totals.dueBdt)}</b></div>` : '';
   modal({
     title: t('inv.title') + ' — ' + c.name, wide: true, noFooter: true,
-    body: `<div class="invoice">
-      <div class="invoice-head">${logo ? `<img class="invoice-logo" src="${esc(logo)}" alt="logo">` : ''}<div><h3>${esc(inv.title || t('app.full'))}</h3><div class="muted">${esc(t('inv.title'))}</div></div></div>
-      <div class="invoice-meta">
-        <span>${esc(t('inv.number'))}: <b>${esc(inv.invoiceNo)}</b></span>
-        <span>${esc(t('common.date'))}: <b>${esc(inv.dateLabel)}</b></span>
-        <span>${esc(t('inv.billTo'))}: <b>${esc(inv.customerName)}</b></span>
-        ${inv.page ? `<span>${esc(t('common.page'))}: <b>${esc(inv.page)}</b></span>` : ''}
-        ${inv.phone ? `<span>${esc(t('common.phone'))}: <b>${esc(inv.phone)}</b></span>` : ''}
-      </div>
-      ${inv.text ? `<p class="invoice-text">${esc(inv.text)}</p>` : ''}
-      ${inv.extraText ? `<p class="invoice-text">${esc(inv.extraText)}</p>` : ''}
-      ${inv.items.length ? `<table><thead><tr><th>${esc(t('common.date'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.rateCol'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th></tr></thead><tbody>${inv.items.map(it => `<tr><td>${esc(it.dateLabel)}</td><td class="r">${bdt(it.paid)}</td><td class="r">৳${N(it.rate)}</td><td class="r">${usd(it.dollars)}</td><td class="r">${usd(it.used)}</td><td class="r ${negCls(it.remaining)}">${usd(it.remaining)}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">' + esc(t('inv.noTx')) + '</p>'}
-      <div class="invoice-totals">
-        <div class="it"><span>${esc(t('inv.totalPaid'))}</span><b>${bdt(totals.paid)}</b></div>
-        <div class="it"><span>${esc(t('inv.totalDollars'))}</span><b>${usd(totals.dollars)}</b></div>
-        <div class="it"><span>${esc(t('inv.totalUsed'))}</span><b>${usd(totals.used)}</b></div>
-        <div class="it total"><span>${esc(t('inv.remaining'))}</span><b class="${negCls(totals.remaining)}">${usd(totals.remaining)}</b></div>
-        ${dueRow}
-      </div>
-      ${receiptSignHtml(inv)}
+    body: `<div class="invoice">${invoiceBodyHtml(inv)}
       <div class="row no-print" style="margin-top:14px"><button class="btn pri" data-act="invoicePdf" data-id="${c.id}">${ic('download')} ${esc(t('rc.pdf'))}</button><button class="btn" data-act="print">${ic('printer')} ${esc(t('inv.print'))}</button><button class="btn" data-act="editInvoiceText" data-id="${c.id}">${ic('edit')} ${esc(t('rc.editText'))}</button><button class="btn" data-m="close">${esc(t('common.close'))}</button></div>
     </div>`
   });
 }
-
 /* v2.5.7 (item 22) — Drive এররকে সরল বাংলায়: "Drive API 403:
    insufficientPermissions: ..." নয় — কী করতে হবে, সেটাই বলে।
    আসল এরর স্ট্রিং অডিট লগে থাকে (runBridgeCycle-এ)। */
@@ -3336,17 +3505,17 @@ const actions = {
   viewTx: d => viewTxDetail(d.id),
   viewFund: d => viewFundDetail(d.id),
   custHistory: d => custHistory(d.id),
-  receiptPdf: d => downloadPdfDoc(receiptDocHtml(d.id)),
+  receiptPdf: async d => { await ensureDefaultLogoDataUrl(); downloadPdfDoc(receiptDocHtml(d.id)); },
   /* v2.5.8, item 42 — জেনারেটের আগের টেক্সট এডিটর: বদল শুধু এই
      রসিদ/ইনভয়েসের draft-এ, Settings বদলায় না; Reset-এ draft মুছে
      Settings-এর লেখায় ফেরত যায়। */
   editReceiptText: d => editReceiptText(d.id),
-  applyReceiptText: d => { receiptDrafts[d.id] = { invoiceTitle: ($('#edTitle') || {}).value || '', invoiceText: ($('#edText') || {}).value || '', invoiceExtraText: ($('#edExtra') || {}).value || '' }; showReceipt(d.id); },
+  applyReceiptText: d => { receiptDrafts[d.id] = { invoiceTitle: ($('#edTitle') || {}).value || '', invoiceSubtitle: ($('#edSubtitle') || {}).value || '', invoiceText: ($('#edText') || {}).value || '', invoiceExtraText: ($('#edExtra') || {}).value || '' }; showReceipt(d.id); },
   resetReceiptText: d => { delete receiptDrafts[d.id]; showReceipt(d.id); },
   editInvoiceText: d => editInvoiceText(d.id),
-  applyInvoiceText: d => { invoiceDrafts[d.id] = { invoiceTitle: ($('#edTitle') || {}).value || '', invoiceText: ($('#edText') || {}).value || '', invoiceExtraText: ($('#edExtra') || {}).value || '' }; showInvoice(d.id); },
+  applyInvoiceText: d => { invoiceDrafts[d.id] = { invoiceTitle: ($('#edTitle') || {}).value || '', invoiceSubtitle: ($('#edSubtitle') || {}).value || '', invoiceText: ($('#edText') || {}).value || '', invoiceExtraText: ($('#edExtra') || {}).value || '' }; showInvoice(d.id); },
   resetInvoiceText: d => { delete invoiceDrafts[d.id]; showInvoice(d.id); },
-  invoicePdf: d => downloadPdfDoc(invoiceDocHtml(d.id)),
+  invoicePdf: async d => { await ensureDefaultLogoDataUrl(); downloadPdfDoc(invoiceDocHtml(d.id)); },
   newCust: () => custForm(null),
   editCust: d => custForm(custById(d.id)),
   profile: d => profile(d.id),
@@ -3542,10 +3711,11 @@ const actions = {
   saveInvoiceSettings: async () => {
     const s = db.settings;
     const oldText = s.invoiceText || '', oldLogo = s.invoiceLogo || '';
-    const oldTitle = s.invoiceTitle || '', oldExtra = s.invoiceExtraText || '', oldSig = s.invoiceSignature || '', oldSeal = s.invoiceSeal || '';
+    const oldTitle = s.invoiceTitle || '', oldSubtitle = s.invoiceSubtitle || '', oldExtra = s.invoiceExtraText || '', oldSig = s.invoiceSignature || '', oldSeal = s.invoiceSeal || '';
     const ta = $('#sInvText');
     if (ta) s.invoiceText = ta.value;
     const ti = $('#sInvTitle'); if (ti) s.invoiceTitle = ti.value.trim();
+    const tsub = $('#sInvSubtitle'); if (tsub) s.invoiceSubtitle = tsub.value.trim();
     const te = $('#sInvExtraText'); if (te) s.invoiceExtraText = te.value;
     if (pendingInvoiceLogo !== undefined) s.invoiceLogo = pendingInvoiceLogo;
     if (pendingInvoiceSignature !== undefined) s.invoiceSignature = pendingInvoiceSignature;
@@ -3557,6 +3727,7 @@ const actions = {
     if (oldText !== s.invoiceText) ch.push('invoice text');
     if (oldLogo !== s.invoiceLogo) ch.push('invoice logo');
     if (oldTitle !== s.invoiceTitle) ch.push('invoice title');
+    if (oldSubtitle !== s.invoiceSubtitle) ch.push('invoice subtitle');
     if (oldExtra !== s.invoiceExtraText) ch.push('invoice extra text');
     if (oldSig !== s.invoiceSignature) ch.push('invoice signature');
     if (oldSeal !== s.invoiceSeal) ch.push('invoice seal');
@@ -3684,37 +3855,6 @@ const actions = {
         return;
       }
       showAuthError(e, line);
-    }
-  },
-  /* v2.5.5 — PC Google লগইন, সিস্টেম ব্রাউজারে (Firebase handler):
-     পপ-আপে Google-এর সেশন থাকে না বলে প্রতিবার ID/পাসওয়ার্ড চায়;
-     ব্রাউজারে (Chrome) তিনি আগেই লগইন করা থাকেন, তাই এক ট্যাপেই হয়।
-     শুধু Electron-এ (window.api.authBrowserLogin থাকলে) — ফোনে এই
-     বোতাম দেখায়ই না (ফোনের redirect পথ আলাদা, সেটাই সহজ)।
-     ব্রাউজার পথ ব্যর্থ হলে পপ-আপ বোতামেই (authGoogle) ফেরা যায়। */
-  authGoogleBrowser: async () => {
-    if (!FirebaseSync || !FirebaseSync.isConfigured()) return toast(t('auth.notConfigured'), true);
-    if (!FirebaseSync.isBrowserLoginAvailable || !FirebaseSync.isBrowserLoginAvailable()) return toast(t('auth.browserLoginUnavailable'), true);
-    const line = gateShown ? $('#gateStatus') : $('#authStatus');
-    if (line) line.textContent = t('auth.browserLoginOpening');
-    toast(t('auth.browserLoginOpening'));
-    try {
-      const u = await FirebaseSync.signInWithGoogleBrowser();
-      authUser = u;
-      FirebaseSync.writeLocalAuthFlag(u);
-      markGoogleLogin(true);
-      markDriveTokenFlag();
-      scheduleFirstBridgeCycle();
-      if (line) line.textContent = t('auth.loggedIn');
-      toast(t('auth.loggedIn'));
-      if (gateShown) openGate(); else render();
-    } catch (e) {
-      const code = (e && e.code) || '';
-      const msg = code === 'auth/browser-login-timeout' ? t('auth.browserLoginTimeout')
-        : code === 'auth/browser-login-cancelled' ? t('auth.browserLoginCancelled')
-        : t('auth.browserLoginFailed');
-      if (line) line.textContent = msg;
-      toast(msg + ' — ' + t('auth.browserLoginFallback'), true);
     }
   },
   /* v2.3.0 (Google লগইন ঠিক করা): লগইন করা অ্যাকাউন্টের সঙ্গে Google লিঙ্ক
@@ -4003,6 +4143,13 @@ window.__CMSDB_TEST__ = {
   setReauthTimeoutForTest: (ms) => { testReauthTimeoutMs = (ms == null ? null : Number(ms)); },
   getDriveScopeMissing: () => driveState.scopeMissing,
   setForcePhoneForTest: (on) => { testForcePhone = !!on; },
+  /* v2.5.9 (item 48) — ফোনে PDF সংরক্ষণ/শেয়ার পথের smoke হুক:
+     Electron-এ downloadPdfDoc প্রথমে printPdf নেয়, তাই ফোনের
+     savePdfOnPhone পথটি সরাসরি ডাকা হয় (মক Capacitor দিয়ে)। */
+  savePdfOnPhone: (doc) => savePdfOnPhone(doc),
+  receiptDocHtml: (id) => receiptDocHtml(id),
+  invoiceDocHtml: (id) => invoiceDocHtml(id),
+  ensureDefaultLogoDataUrl: () => ensureDefaultLogoDataUrl(),
   ensureDriveToken: (opts) => ensureDriveToken(opts),
   getLastReauthError: () => driveState.lastReauthError || null,
   showMumaxNow: () => showMumaxNow(),
@@ -4116,6 +4263,7 @@ window.addEventListener('offline', () => updateSyncPill());
     // লগইন হলেই adapter বসবে (onAuthChanged callback)।
   } catch (e) { /* সিঙ্ক ছাড়াই চলবে */ }
   render();
+  ensureDefaultLogoDataUrl(); /* v2.5.9 (item 47a): ডিফল্ট লোগো data URL হিসেবে preload — প্রথম রসিদ/PDF-এই লোগো থাকে */
   scheduleDailyReport(); /* v2.3.0 Phase 2 (H1): নির্ধারিত সময়ে দৈনিক ব্যালেন্স রিপোর্ট — শুধু অ্যাপ খোলা থাকলে */
   scheduleIntervalCheck(); /* v2.3.1 (H1): প্রতি ইন্টারভালে লোকাল ব্যালেন্স চেক + $৫ সতর্কতা — শুধু অ্যাপ খোলা থাকলে */
   scheduleFirstBridgeCycle(); /* v2.4.1 (F6): বুটের ~৬০ সেকেন্ড পর প্রথম bridge চক্র (টোকেন থাকলে) — ২ ঘণ্টার প্রথম টিকের অপেক্ষায় নয় */

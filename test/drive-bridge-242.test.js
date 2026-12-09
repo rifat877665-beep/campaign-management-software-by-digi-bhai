@@ -806,15 +806,15 @@ function makeFsMod() {
     assert.strictEqual(DriveUpdater.driveErrorText({ message: 'Popup closed', code: 'auth/popup-closed-by-user' }), '[auth/popup-closed-by-user] Popup closed', 'non-Drive errors keep their real code, v2.4.1-style');
   });
 
-  await check('F7 version is 2.5.8 / code 31 everywhere it matters', async () => {
-    assert.strictEqual(DriveUpdater.APP_VERSION, '2.5.8');
-    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 31);
+  await check('F7 version is 2.5.9 / code 31 everywhere it matters', async () => {
+    assert.strictEqual(DriveUpdater.APP_VERSION, '2.5.9');
+    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 32);
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-    assert.strictEqual(pkg.version, '2.5.8');
+    assert.strictEqual(pkg.version, '2.5.9');
     const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-    assert.ok(gradle.includes('versionCode 31'), 'gradle versionCode 31');
-    assert.ok(gradle.includes('versionName "2.5.8"'), 'gradle versionName 2.5.8');
-    assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.8'"), 'app.js fallback version 2.5.8');
+    assert.ok(gradle.includes('versionCode 32'), 'gradle versionCode 32');
+    assert.ok(gradle.includes('versionName "2.5.9"'), 'gradle versionName 2.5.9');
+    assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.9'"), 'app.js fallback version 2.5.9');
   });
 
   await check('F8 F1/F6 UI: Settings has the permission check + OFF visibility wired to actions', async () => {
