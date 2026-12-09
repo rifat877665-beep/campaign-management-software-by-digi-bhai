@@ -956,6 +956,37 @@
     }
   }
 
+  /* v2.5.8 (item 43) — নীরব re-auth (PC/ওয়েব): Firebase পপ-আপে
+     prompt:'none' — Google সেশন + আগের consent থাকলে টোকেন নিজে
+     থেকে ফেরে (পপ-আপ নিজেই বন্ধ হয়, ব্যবহারকারীর কিছু করতে হয়
+     না); সেশন/consent না থাকলে Google এরর দেয় (login_required /
+     consent_required) — তখন null ফেরে, কখনো throw নয় — কলার
+     interactive পথে যায়। Capacitor (ফোন) এখানে আসে না — ফোনে
+     নেটিভ refresh() আছে। টোকেন মেমরিতেই থাকে, ডিস্কে নয়। */
+  async function trySilentGoogleReauth(modules) {
+    if (isCapacitorEnv()) return null;
+    const a = await ensureAuth(modules);
+    const provider = googleProvider();
+    if (provider && typeof provider.setCustomParameters === 'function') {
+      provider.setCustomParameters({ prompt: 'none' });
+    }
+    try {
+      let res;
+      if (a.currentUser) {
+        if (!_authMod.linkWithPopup || typeof _authMod.linkWithPopup !== 'function') return null;
+        res = await _authMod.linkWithPopup(a.currentUser, provider);
+      } else {
+        if (!_authMod.signInWithPopup || typeof _authMod.signInWithPopup !== 'function') return null;
+        res = await _authMod.signInWithPopup(a, provider);
+      }
+      const tok = captureGoogleToken(res);
+      if (tok) { _driveTokenMissing = false; return tok; }
+      return null;
+    } catch (e) {
+      return null;
+    }
+  }
+
   // এই ইমেইলে কোন কোন লগইন পদ্ধতি আছে ('password' / 'google.com' / …)।
   // শুধু নির্দেশনার জন্য — ব্যর্থ হলে খালি তালিকা ফেরে, কখনো throw নয়।
   function fetchSignInMethods(email, modules) {
@@ -1025,6 +1056,7 @@
     fetchSignInMethods, handleGoogleRedirectResult, waitForAuthUser,
     getGoogleAccessToken, hasGoogleAccessToken, clearGoogleAccessToken, isDriveTokenMissing,
     describeNativeGoogleError, requestDriveToken, reauthGoogleForDrive, refreshDriveToken,
+    trySilentGoogleReauth, // v2.5.8 (item 43): PC silent re-auth (prompt:none)
     _setGoogleAccessTokenForTest, DRIVE_SCOPE, DRIVE_FILE_SCOPE, DRIVE_FULL_SCOPE, // v2.4.4: full drive scope exported too (bridge needs it)
     // v2.3.3 (A/B): নেটিভ Google লগইন + আপডেটের পর আবার লগইন।
     GOOGLE_WEB_CLIENT_ID, GOOGLE_SCOPES,

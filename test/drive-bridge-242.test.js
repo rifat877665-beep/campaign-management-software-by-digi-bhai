@@ -415,8 +415,15 @@ function makeFsMod() {
   await check('B4 checkBridge (v2.4.1) has NO disabled attr, and its failure toast carries the reason — not a bare empty error (v2.4.4)', async () => {
     assert.ok(appSrc.includes('<button class="btn sm" data-act="checkBridge">'), 'check-commands button is always tappable in v2.4.1');
     const fn = fnBody(appSrc, 'checkBridge: async ()', 'bridgeAutoToggle: async ()');
-    assert.ok(fn.includes("if (!r.ok && r.reason === 'not-linked')"), 'not-linked takes its own branch');
-    assert.ok(fn.includes("t('bridge.skipped')"), 'failure toast is skipped + reason (API failure, busy, unavailable)');
+    /* v2.5.8 (item 44) — checkBridge now runs the full sync and the
+       not-linked branch + skipped-with-reason live in runFullSync /
+       fullSyncReportText; behaviour is unchanged, only relocated. */
+    assert.ok(fn.includes("out.bridge.reason === 'not-linked'"), 'not-linked takes its own branch');
+    assert.ok(fn.includes('runFullSync({ allowReauth })'), 'checkBridge runs the full sync');
+    assert.ok(fn.includes('fullSyncReportText(out)'), 'checkBridge shows the full-sync report');
+    const rep = fnBody(appSrc, 'function fullSyncReportText', 'async function runBridgeCycle');
+    assert.ok(rep.includes("t('bridge.notLinkedPlain')"), 'report: not-linked gets its own plain line');
+    assert.ok(rep.includes("t('bridge.skipped')"), 'failure toast is skipped + reason (API failure, busy, unavailable)');
     assert.ok(!fn.includes("t('bridge.checkFailed')"), 'bare checkFailed toast is gone from checkBridge');
   });
 
@@ -799,15 +806,15 @@ function makeFsMod() {
     assert.strictEqual(DriveUpdater.driveErrorText({ message: 'Popup closed', code: 'auth/popup-closed-by-user' }), '[auth/popup-closed-by-user] Popup closed', 'non-Drive errors keep their real code, v2.4.1-style');
   });
 
-  await check('F7 version is 2.5.7 / code 30 everywhere it matters', async () => {
-    assert.strictEqual(DriveUpdater.APP_VERSION, '2.5.7');
-    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 30);
+  await check('F7 version is 2.5.8 / code 31 everywhere it matters', async () => {
+    assert.strictEqual(DriveUpdater.APP_VERSION, '2.5.8');
+    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 31);
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-    assert.strictEqual(pkg.version, '2.5.7');
+    assert.strictEqual(pkg.version, '2.5.8');
     const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-    assert.ok(gradle.includes('versionCode 30'), 'gradle versionCode 30');
-    assert.ok(gradle.includes('versionName "2.5.7"'), 'gradle versionName 2.5.7');
-    assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.7'"), 'app.js fallback version 2.5.7');
+    assert.ok(gradle.includes('versionCode 31'), 'gradle versionCode 31');
+    assert.ok(gradle.includes('versionName "2.5.8"'), 'gradle versionName 2.5.8');
+    assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.5.8'"), 'app.js fallback version 2.5.8');
   });
 
   await check('F8 F1/F6 UI: Settings has the permission check + OFF visibility wired to actions', async () => {

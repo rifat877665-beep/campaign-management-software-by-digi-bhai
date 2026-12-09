@@ -34,7 +34,11 @@
       settings: {
         baseRate: 136.5, marginPct: 23, lowFundUsd: 50, lowBalanceUsd: 5,
         ownerName: 'এম হক মান্না', theme: 'light', templates: { ...DEFAULT_TEMPLATES },
-        invoiceText: DEFAULT_INVOICE_TEXT, invoiceLogo: ''
+        invoiceText: DEFAULT_INVOICE_TEXT, invoiceLogo: '',
+        /* v2.5.8, item 42 — রসিদ কাস্টমাইজ: শিরোনাম ('' = মালিকের
+           নাম/অ্যাপের নাম), অতিরিক্ত লেখা, স্বাক্ষর + সিল PNG
+           ('' = নেই; data URL, 200 KB-এর নিচে)। */
+        invoiceTitle: '', invoiceExtraText: '', invoiceSignature: '', invoiceSeal: ''
       },
       customers: [], tx: [], fund: [], dollarPurchases: []
       /* v2.5.5 — NO profit ledger any more: Additional Profit is
@@ -230,6 +234,28 @@
       return String(b.date || '').localeCompare(String(a.date || ''));
     });
   }
+
+  /* v2.5.8, item 29/37 — কাস্টমার লিস্ট সাজানো: Due → Pending →
+     Active (Active + নতুন ক্যাম্পেইনহীন) → Completed সবসময় নিচে।
+     একই গ্রুপে Customer ID (সিরিয়াল) অনুযায়ী। v2.5.7 পর্যন্ত
+     custRows()-এ কোনো status sort ছিল না (insertion order) — তাই
+     Completed কাস্টমার উপরে/মাঝে থেকে যেত। নতুন ক্যাম্পেইন শুরু
+     হলে কাস্টমার Active গ্রুপে নিজের Customer-ID জায়গায় ফিরে আসে। */
+  function custStatusRank(status) {
+    if (status === 'Due') return 0;
+    if (status === 'Pending') return 1;
+    if (status === 'Active' || status === 'New') return 2;
+    return 3; /* Completed */
+  }
+  function sortCustRows(rows) {
+    return [...(rows || [])].sort((a, b) => {
+      const r = custStatusRank(a.s.status) - custStatusRank(b.s.status);
+      if (r) return r;
+      const code = String(a.c.code || '').localeCompare(String(b.c.code || ''), 'en', { numeric: true });
+      if (code) return code;
+      return String(a.c.name || '').localeCompare(String(b.c.name || ''));
+    });
+  }
   /* v2.5.5 — Additional Profit, LIVE derived (কোনো স্ন্যাপশট লেজার
      নয়): প্রতিটি Completed (Due নয়) অর্ডারের বাকি টাকা (প্রাপ্ত −
      ব্যবহৃত) অতিরিক্ত লাভ। স্ট্যাটাস আবার Running/Pending করলে
@@ -361,7 +387,7 @@
 
   return {
     EPS, DEFAULT_TEMPLATES, DEFAULT_INVOICE_TEXT, defaultDb, ensure, uid, todayISO, nextCustId, customerRate, waNumber,
-    calcTx, fundSummary, purchaseAvgRate, customerSummary, customerActiveSummary, txStatusRank, sortTxByStatus, profitOf, profitSummary, profitCreditSummary,
+    calcTx, fundSummary, purchaseAvgRate, customerSummary, customerActiveSummary, txStatusRank, sortTxByStatus, custStatusRank, sortCustRows, profitOf, profitSummary, profitCreditSummary,
     profitLoadSuggestion, profitAppliedAmount, dbFingerprint, messageFor, waLink, campaignDateTime
   };
 });

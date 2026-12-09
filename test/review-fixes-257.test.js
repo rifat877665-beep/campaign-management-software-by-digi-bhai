@@ -1,5 +1,5 @@
 'use strict';
-/* Campaign Management Software by Digi Bhai — v2.5.7 build tests.
+/* Campaign Management Software by Digi Bhai — v2.5.8 build tests.
    Master Prompt 9 Dec 2026 (25 corrections, base v2.5.6).
    P1: update system (items 1+24), margin/dollar fallbacks (3+4),
    completed-customer summary (5), mobile scrolling (14), bridge
@@ -9,8 +9,8 @@
    UI polish + icons (15+16, last).
    Financial rules (absolute): usedShown (Completed Used = full
    dollars) unchanged; Customer List active-only via a SEPARATE
-   aggregation; Dashboard/Reports keep all values. Version 2.5.7 /
-   versionCode 30. */
+   aggregation; Dashboard/Reports keep all values. Version 2.5.8 /
+   versionCode 31. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -166,13 +166,13 @@ check('item 6: buildReceipt/buildInvoice keep the real Meta spend (raw used)', (
 });
 
 /* ---------- Items 1+24: updater — auto-check + cache-buster ---------- */
-check('item 1+24: version constants are 2.5.7 / 30 everywhere', () => {
-  assert.strictEqual(DU.APP_VERSION, '2.5.7');
-  assert.strictEqual(DU.APP_VERSION_CODE, 30);
-  assert.strictEqual(pkg.version, '2.5.7');
-  assert.ok(/versionCode 30/.test(gradle), 'gradle versionCode 30');
-  assert.ok(/versionName "2.5.7"/.test(gradle), 'gradle versionName 2.5.7');
-  assert.ok(htmlSrc.includes('Version 2.5.7'), 'index.html verTxt 2.5.7');
+check('item 1+24: version constants are 2.5.8 / 30 everywhere', () => {
+  assert.strictEqual(DU.APP_VERSION, '2.5.8');
+  assert.strictEqual(DU.APP_VERSION_CODE, 31);
+  assert.strictEqual(pkg.version, '2.5.8');
+  assert.ok(/versionCode 31/.test(gradle), 'gradle versionCode 31');
+  assert.ok(/versionName "2.5.8"/.test(gradle), 'gradle versionName 2.5.8');
+  assert.ok(htmlSrc.includes('Version 2.5.8'), 'index.html verTxt 2.5.8');
 });
 check('item 1: auto update check scheduled once after launch (~30s), silent unless an update exists', () => {
   assert.ok(appSrc.includes('function scheduleAutoUpdateCheck'), 'scheduler defined');
@@ -282,7 +282,11 @@ check('item 22: Command Check explains before re-auth and maps Drive errors to p
   assert.ok(appSrc.includes("if (e === 'busy') return t('bridge.cycleReason.busy');"), 'known cycle reasons map to their plain translated text');
   assert.ok(appSrc.includes('await ensureDriveToken({ interactive: !!(opts && opts.manual) });'), 'runBridgeCycle passes manual through — re-auth only when the user tapped, after the ask');
   const cb = appSrc.slice(appSrc.indexOf('checkBridge: async ()'), appSrc.indexOf('checkBridge: async ()') + 2000);
-  assert.ok(cb.indexOf('bridge.reauthAsk') < cb.indexOf('runBridgeCycle({ manual: true })'), 'the ask comes before any re-auth attempt');
+  /* v2.5.8 (item 44) — checkBridge now runs runFullSync({ allowReauth });
+     the ask still comes first and gates re-auth: declining sets
+     allowReauth = false, so runBridgeCycle runs non-interactively. */
+  assert.ok(cb.indexOf('bridge.reauthAsk') < cb.indexOf('runFullSync({ allowReauth })'), 'the ask comes before any re-auth attempt');
+  assert.ok(cb.includes('allowReauth = false'), 'declining the ask disables re-auth (Firestore still syncs)');
 });
 
 /* ---------- Item 6: real PDF path ---------- */
@@ -311,7 +315,8 @@ check('item 16: inline SVG icon set (ic()) + cmd-check button is an SVG, not �
   assert.ok(appSrc.includes('const ic = n =>'), 'ic() helper defined');
   assert.ok(htmlSrc.includes('<svg class="ic-svg"'), 'header cmd-check is inline SVG');
   assert.ok(!htmlSrc.includes('🔄'), 'no 🔄 emoji left in index.html');
-  assert.ok(cssSrc.includes('.ic-svg{width:18px;height:18px'), 'icon sizing CSS');
+  assert.ok(cssSrc.includes('.ic-svg{width:20px;height:20px'), 'icon sizing CSS (v2.5.8 item 32: 20px, bolder)');
+  assert.ok(appSrc.includes('stroke-width="2.25"'), 'icons use a bolder stroke (v2.5.8 item 32)');
 });
 
 Promise.all(pending).then(() => {

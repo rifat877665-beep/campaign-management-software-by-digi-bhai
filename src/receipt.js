@@ -38,7 +38,31 @@
      এটাই উত্তর)।
      v2.4.6: মৃত ফিল্ড margin + txRemaining তুলে দেওয়া হয়েছে — রসিদ
      মোডাল বা শেয়ার-টেক্সট কোনোটাই এগুলো দেখাত না। */
-  function buildReceipt(db, tx, C) {
+  /* v2.5.8, item 42 — রসিদের দেখানোর লেখা/লোগো/স্বাক্ষর/সিল: Settings
+     থেকে (invoiceTitle/invoiceText/invoiceExtraText/invoiceLogo/
+     invoiceSignature/invoiceSeal); over দিলে সেই রসিদের জন্য ওটা
+     জেতে (জেনারেটের আগের টেক্সট এডিটর)। শুধু দেখানো — কোনো সংখ্যা
+     এখানে বদলায় না। */
+  function receiptDisplay(db, C, over) {
+    var s = (db && db.settings) || {};
+    var o = over || {};
+    var pick = function (key) {
+      if (o && typeof o[key] === 'string') return o[key];
+      return (typeof s[key] === 'string') ? s[key] : '';
+    };
+    var title = pick('invoiceTitle').trim();
+    var text = pick('invoiceText').trim();
+    return {
+      title: title || (s.ownerName || ''),
+      text: text || (C.DEFAULT_INVOICE_TEXT || ''),
+      extraText: pick('invoiceExtraText'),
+      logo: pick('invoiceLogo'),
+      signature: pick('invoiceSignature'),
+      seal: pick('invoiceSeal')
+    };
+  }
+
+  function buildReceipt(db, tx, C, over) {
     if (!db || !tx || !C) return null;
     var c = (db.customers || []).find(function (x) { return x.id === tx.customerId; }) || null;
     var k = C.calcTx(tx, db.settings);
@@ -57,7 +81,8 @@
       used: k.used,
       remaining: s ? s.remaining : k.remaining,
       status: k.status,
-      avgPurchaseRate: C.purchaseAvgRate(db)
+      avgPurchaseRate: C.purchaseAvgRate(db),
+      display: receiptDisplay(db, C, over)
     };
   }
 
@@ -84,13 +109,15 @@
      + মোট (প্রদত্ত, প্রাপ্ত ডলার, ব্যবহৃত, অবশিষ্ট/বকেয়া)।
      রসিদের মতোই: সব সংখ্যা আসল tx রেকর্ড থেকে (core.calcTx /
      customerSummary) — কখনো কোনো সংখ্যা বানানো হয় না। তারিখ,
-     কাস্টমার, লাইন আইটেম, মোট — সব নিজে থেকে বসে; লেখা
-     (invoiceText) আর লোগো (invoiceLogo) Settings থেকে আসে। */
-  function buildInvoice(db, customer, C) {
+     কাস্টমার, লাইন আইটেম, মোট — সব নিজে থেকে বসে; শিরোনাম/লেখা/
+     অতিরিক্ত লেখা/লোগো/স্বাক্ষর/সিল Settings থেকে আসে (v2.5.8:
+     receiptDisplay) — over দিলে সেই ইনভয়েসের জন্য ওটা জেতে। */
+  function buildInvoice(db, customer, C, over) {
     if (!db || !customer || !C) return null;
     var txs = ((db.tx || []).filter(function (x) { return x.customerId === customer.id; }) || [])
       .sort(function (a, b) { return String(a.date || '').localeCompare(String(b.date || '')); });
     var s = C.customerSummary(db, customer);
+    var disp = receiptDisplay(db, C, over);
     var items = txs.map(function (tx) {
       var k = C.calcTx(tx, db.settings);
       return {
@@ -118,9 +145,12 @@
       page: customer.page || '',
       phone: customer.phone || '',
       ownerName: (db.settings && db.settings.ownerName) || '',
-      text: (db.settings && typeof db.settings.invoiceText === 'string' && db.settings.invoiceText.trim())
-        ? db.settings.invoiceText : (C.DEFAULT_INVOICE_TEXT || ''),
-      logo: (db.settings && typeof db.settings.invoiceLogo === 'string') ? db.settings.invoiceLogo : '',
+      title: disp.title,
+      text: disp.text,
+      extraText: disp.extraText,
+      logo: disp.logo,
+      signature: disp.signature,
+      seal: disp.seal,
       items: items,
       totals: {
         count: items.length,

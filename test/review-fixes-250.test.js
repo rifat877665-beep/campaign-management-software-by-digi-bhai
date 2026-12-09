@@ -48,7 +48,9 @@ check('header Command Check button sits next to the sync pill (no last-checked s
   assert.ok(pillIdx > 0 && btnIdx > pillIdx, 'button is right after the sync pill');
   assert.ok(appSrc.includes('function updateBridgeHeader()'), 'updateBridgeHeader exists');
   assert.ok(appSrc.includes("$('#bridgeCheckBtn').addEventListener('click', () => actions.checkBridge())"), 'header button calls the same checkBridge action');
-  assert.ok(appSrc.includes('updateBridgeHeader();\n  updateFab();\n  refreshProofBadges().then('), 'render() refreshes the header, then the FAB, then the badges (v2.5.4: scroll is re-applied after the badges resolve)');
+  assert.ok(appSrc.includes('updateBridgeHeader();\n  renderBridgeBanner();'), 'render() refreshes the header, then the expired-token banner (v2.5.8 item 43)');
+  assert.ok(appSrc.includes('renderBridgeBanner();'), 'banner renders on every view');
+  assert.ok(appSrc.includes('updateFab();\n  refreshProofBadges().then('), 'render() refreshes the FAB, then the badges (v2.5.4: scroll is re-applied after the badges resolve)');
   assert.ok(appSrc.includes('bridgeLastCommand') && appSrc.includes('bridgeLastStateAt'), 'last-checked time comes from bridgeLastCommand / bridgeLastStateAt');
   assert.ok(I18n.STRINGS.en['bridge.checkHeader'] && I18n.STRINGS.bn['bridge.checkHeader'], 'checkHeader key EN+BN');
   assert.ok(I18n.STRINGS.en['bridge.lastCheckedShort'] && I18n.STRINGS.bn['bridge.lastCheckedShort'], 'lastCheckedShort key EN+BN');
@@ -112,7 +114,7 @@ check('invoice: buildInvoice + view + Settings (text/logo) + profile Print opens
   assert.ok(appSrc.includes('id="invLogoInput"'), 'Settings has the invoice logo file input');
   assert.ok(appSrc.includes('saveInvoiceSettings'), 'invoice settings save action exists');
   assert.ok(appSrc.includes("data-act=\"invLogoUpload\"") && appSrc.includes("data-act=\"invLogoDefault\"") && appSrc.includes("data-act=\"invLogoRemove\""), 'logo upload / app logo / no logo buttons exist');
-  assert.ok(appSrc.includes('invoiceLogoSrc()'), 'invoice logo source helper exists');
+  assert.ok(appSrc.includes('function invoiceLogoSrc('), 'invoice logo source helper exists (v2.5.8: optional value param for receipt drafts)');
   assert.ok(appSrc.includes("t('inv.print')"), 'invoice Print button uses inv.print');
   assert.ok(cssSrc.includes('.invoice'), 'invoice styles exist');
   assert.ok(cssSrc.includes('@media print'), 'print rules exist');

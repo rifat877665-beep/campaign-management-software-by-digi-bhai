@@ -24,7 +24,7 @@
       (.apk) -> browser download -> clear next-step messaging; an
       available release with no installer for this device now explains
       itself instead of showing an update with no download button.
-   11. Version 2.5.7 / versionCode 30 everywhere; no Portable. */
+   11. Version 2.5.8 / versionCode 31 everywhere; no Portable. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -151,14 +151,18 @@ check('transaction card: Note is icon-only; Edit + Delete moved to the detail vi
 });
 
 /* ---------- 6. Fund card: Edit/Delete moved to the detail view; purchase-log checkbox untouched ----------
-   v2.5.7 item 25 (view-first). */
-check('fund card: Edit + Delete moved to the detail view; purchase-log checkbox untouched', () => {
+   v2.5.7 item 25 (view-first). v2.5.8, item 34 (user override): on the
+   PHONE fund card View AND Edit stay in front, Delete only inside the
+   detail view; the PC table is unchanged (item 40: PC Add Fund is good). */
+check('fund card: phone card has View + Edit in front, Delete only inside; PC table unchanged; purchase-log checkbox untouched', () => {
   const body = fnBody(appSrc, 'function viewFund(v, top)');
-  assert.ok(!body.includes('data-act="editFund"'), 'fund Edit is gone from the card (detail view now)');
-  assert.ok(!body.includes('data-act="delFund"'), 'fund Delete is gone from the card (detail view now)');
-  assert.ok(body.includes('data-act="viewFund"'), 'View button opens the detail view');
+  const tablePart = body.slice(0, body.indexOf('phone-cards'));
+  const cardsPart = body.slice(body.indexOf('phone-cards'));
+  assert.ok(cardsPart.includes('data-act="editFund"'), 'phone fund card has Edit in front (item 34)');
+  assert.ok(cardsPart.includes('data-act="viewFund"'), 'phone fund card has View in front (item 34)');
+  assert.ok(!body.includes('data-act="delFund"'), 'fund Delete is gone from both table and card (detail view only, item 34)');
+  assert.ok(!tablePart.includes('data-act="editFund"'), 'PC fund table still has no Edit in front (item 40)');
   assert.ok(appSrc.includes('data-act="editFund"'), 'Edit still exists somewhere (detail view)');
-  assert.ok(!body.includes('<button class="btn" data-act="editFund"'), 'no full-width fund Edit button remains on the card');
   assert.ok(appSrc.includes('name="addPurchase"'), '"ডলার কেনার লগেও যোগ করো" checkbox still exists');
   assert.ok(appSrc.includes("t('fund.addToPurchaseLog')"), 'purchase-log label key still used');
 });
@@ -269,15 +273,15 @@ check('no Portable anywhere in the build config', () => {
   assert.ok(pkg.build.win.signAndEditExecutable === true, 'signAndEditExecutable stays true');
 });
 
-/* ---------- 12. Version 2.5.7 / versionCode 30 everywhere ---------- */
-check('version 2.5.5 / versionCode 30 stamped everywhere', () => {
-  assert.strictEqual(pkg.version, '2.5.7', 'package.json version');
-  assert.strictEqual(DU.APP_VERSION, '2.5.7', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 30, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 30\b/.test(gradle), 'build.gradle versionCode 30');
-  assert.ok(/versionName "2\.5\.7"/.test(gradle), 'build.gradle versionName 2.5.6');
-  assert.ok(mainActivity.includes('?v=2.5.7'), 'MainActivity error.html ?v=2.5.7');
-  assert.ok(htmlSrc.includes('Version 2.5.7'), 'index.html verTxt 2.5.5');
+/* ---------- 12. Version 2.5.8 / versionCode 31 everywhere ---------- */
+check('version 2.5.8 / versionCode 31 stamped everywhere', () => {
+  assert.strictEqual(pkg.version, '2.5.8', 'package.json version');
+  assert.strictEqual(DU.APP_VERSION, '2.5.8', 'drive-updater APP_VERSION');
+  assert.strictEqual(DU.APP_VERSION_CODE, 31, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 31\b/.test(gradle), 'build.gradle versionCode 31');
+  assert.ok(/versionName "2\.5\.8"/.test(gradle), 'build.gradle versionName 2.5.8');
+  assert.ok(mainActivity.includes('?v=2.5.8'), 'MainActivity error.html ?v=2.5.8');
+  assert.ok(htmlSrc.includes('Version 2.5.8'), 'index.html verTxt 2.5.5');
   assert.ok(!/2\.5\.2/.test(appSrc.replace(/v2\.5\.2/g, '')), 'no bare 2.5.2 version stamp left in app.js (comments aside)');
 });
 

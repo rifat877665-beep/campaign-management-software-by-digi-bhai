@@ -153,7 +153,7 @@ input,select,textarea{font:inherit;color:var(--ink);background:var(--card);borde
 input:focus,select:focus,textarea:focus{border-color:var(--brand);box-shadow:0 0 0 3px rgba(0,108,255,.18)}
 textarea{width:100%;min-height:78px;resize:vertical}
 .search{flex:1;min-width:200px;max-width:380px}
-.btn{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:8px 13px;border-radius:11px;font-weight:600}
+.btn{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:8px 13px;border-radius:11px;font-weight:600;transition:transform .08s ease,background .12s ease,border-color .12s ease,filter .12s ease;touch-action:manipulation}
 .btn:hover{border-color:var(--brand);color:var(--brand)}
 .btn.pri{background:var(--grad);border-color:transparent;color:#fff;box-shadow:0 4px 14px rgba(0,108,255,.35)}
 .btn.pri:hover{background:var(--grad);color:#fff;filter:brightness(1.08)}
@@ -165,7 +165,8 @@ textarea{width:100%;min-height:78px;resize:vertical}
 
 /* ---------- Pressed / active states (touch-এও রং বদলাতে হবে) ---------- */
 button{-webkit-tap-highlight-color:transparent}
-.btn:active{transform:translateY(1px);background:#dbe6ff;border-color:var(--brand);color:var(--brand)}
+.btn:active{transform:translateY(1px) scale(.97);background:#dbe6ff;border-color:var(--brand);color:var(--brand)}
+.icon-btn:active{transform:scale(.92)}
 .btn.pri:active{background:linear-gradient(135deg,#081233 0%,#0052CC 45%,#5B00D9 75%,#7A00FF 100%);filter:none;transform:translateY(1px)}
 .btn.danger:active{background:#fdeceb;border-color:var(--bad);color:var(--bad)}
 .btn.wa:active{background:#c9efdb;border-color:#0b7a3b;color:#0b7a3b}
@@ -260,8 +261,15 @@ tr.bal-due td{background:rgba(217,45,32,.08)}
 .form label input,.form label select{color:var(--ink);font-weight:400}
 .preview{background:var(--grad-soft);border:1px dashed var(--brand);border-radius:12px;padding:12px 14px;display:grid;grid-template-columns:repeat(4,1fr);gap:10px;text-align:center}
 .preview small{display:block;color:var(--muted);font-size:12px}.preview b{font-size:16px}
-.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#101736;color:#fff;padding:11px 20px;border-radius:11px;z-index:99;box-shadow:0 8px 24px rgba(0,0,0,.3);max-width:90vw;text-align:center;overflow-wrap:break-word;word-break:break-word}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#101736;color:#fff;padding:11px 20px;border-radius:11px;z-index:99;box-shadow:0 8px 24px rgba(0,0,0,.3);max-width:90vw;text-align:center;overflow-wrap:break-word;word-break:break-word;white-space:pre-line}
 .toast.err{background:var(--bad)}
+/* v2.5.8 (item 43) — Drive টোকেন মেয়াদোত্তীর্ণের স্থায়ী ব্যানার:
+   সব ভিউয়ের ওপরে, চোখে পড়ার মতো অ্যাম্বার স্ট্রিপ + এক-চাপের
+   আবার-সাইন-ইন বোতাম। টোস্টের মতো মিলিয়ে যায় না। */
+.bridge-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;margin:0 0 12px;border:1px solid #e8b93b;background:#fff6d6;color:#5b4300;border-radius:12px;font-size:14px;font-weight:600;line-height:1.35}
+.bridge-banner.hidden{display:none}
+.bridge-banner .btn{flex-shrink:0}
+[data-theme=dark] .bridge-banner{background:#3a2f10;border-color:#8a6d1f;color:#ffe9a8}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .muted{color:var(--muted)}.sp{flex:1}
 .list{display:flex;flex-direction:column}
@@ -285,6 +293,16 @@ tr.bal-due td{background:rgba(217,45,32,.08)}
 .legend{display:flex;gap:14px;font-size:12.5px;color:var(--muted);margin-top:8px}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}
 .donut{display:flex;gap:18px;align-items:center}
+/* v2.5.8, item 36 — Campaign Status পুরো চওড়া বক্স: একপাশে ডোনাট,
+   আরেকপাশে সামগ্রিক প্রোগ্রেস বার + মেট্রিক্স টাইল। */
+.status-flex{display:flex;gap:22px;align-items:flex-start;flex-wrap:wrap}
+.status-donut{flex:1 1 300px;min-width:0}
+.status-side{flex:1 1 260px;min-width:0}
+.status-overall{margin-bottom:14px}
+.status-metrics{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.status-metric{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+.status-metric small{color:var(--muted);font-size:12px}
+.status-metric b{font-size:17px}
 .note{background:rgba(217,138,0,.1);border:1px solid rgba(217,138,0,.35);border-radius:10px;padding:10px 13px;font-size:13.5px}
 .alert{border-radius:10px;padding:10px 14px;font-weight:700}
 .alert.ok{background:#dcf5e6;color:#0b7a3b}.alert.bad{background:#fde2e0;color:#b42318}
@@ -319,11 +337,16 @@ body.gated .app{display:none}
 .icon-btn{all:unset;cursor:pointer;min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;font-size:16px}
 /* v2.5.7 (item 16) — ইনলাইন SVG আইকন: একই স্ট্রোক, একই সাইজ;
    বোতামের লেখার সঙ্গে মাঝখানে বসে। */
-.ic-svg{width:18px;height:18px;flex-shrink:0;vertical-align:-3px}
+.ic-svg{width:20px;height:20px;flex-shrink:0;vertical-align:-3px}
 .btn .ic-svg,.linklike .ic-svg{margin-right:2px}
 .icon-only .ic-svg,.eye-btn .ic-svg{margin-right:0}
-.cmd-check-btn .ic-svg{width:18px;height:18px}
+.cmd-check-btn .ic-svg{width:20px;height:20px}
 .search-toggle .ic-svg{width:20px;height:20px}
+/* v2.5.8, item 32 — আইকন-শুধু বাটন এখন রঙিন চিপ: আইকনটা বাটন
+   হিসেবে চোখে পড়ে, আগের মতো খালি গ্লিফ মনে হয় না। */
+.btn.icon-only{background:rgba(0,108,255,.07)}
+.btn.icon-only:hover{background:rgba(0,108,255,.14)}
+.settings-gear .ic-svg{width:22px;height:22px;color:var(--brand)}
 /* all:unset controls reset box-sizing to content-box — that made the
    lang buttons 46px tall (32 + padding) and the topbar 64px. Restore it. */
 .lang-btn,.chip,.icon-btn,.x,.linklike{box-sizing:border-box}
@@ -561,6 +584,10 @@ body.gated .app{display:none}
 .invoice-head h3{margin:0;font-size:20px}
 .invoice-meta{display:flex;flex-wrap:wrap;gap:4px 18px;color:var(--muted);font-size:13.5px;margin-bottom:10px}
 .invoice-text{white-space:pre-wrap;margin:10px 0}
+/* v2.5.8, item 42 — রসিদের স্বাক্ষর + সিলের জায়গা (নিচে, পাশাপাশি)। */
+.receipt-sign{display:flex;gap:16px;justify-content:space-between;margin-top:16px}
+.receipt-sign-box{display:flex;flex-direction:column;gap:4px;align-items:flex-start}
+.receipt-sign-box img{max-height:64px;max-width:180px}
 .invoice table{width:100%;border-collapse:collapse;margin-top:6px}
 .invoice th,.invoice td{border:1px solid var(--line);padding:7px 9px;text-align:left;font-size:13.5px}
 .invoice th{background:var(--surface,rgba(0,0,0,.03))}
