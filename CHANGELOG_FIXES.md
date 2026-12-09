@@ -1,3 +1,77 @@
+# CHANGELOG_FIXES.md — v2.6.1 (অ্যালার্ম কাস্টম-নোট ঠিক — নিজের নোট লেখার ঘর এখন চিপের ওপরে, স্ক্রল ছাড়াই দেখা যায়)
+
+> **শাখা:** `dev/v2.6.1` (ভিত্তি v2.6.0 master `829f35d`)। **কোড কমিট:** `9d917d3` (অ্যালার্ম কাস্টম-নোট ঠিক, ২৭টি ফাইল)। **সংস্করণ সর্বত্র:** 2.6.1 / Android versionCode 34। **GitHub-এ push করা হয়নি, Release বানানো হয়নি** — ব্যবহারকারীর অনুমতি ছাড়া হবে না।
+>
+> **ব্যবহারকারীর সিদ্ধান্ত (10 Dec 02:53, MEMORY.md):** v2.6.1 আলাদা রিলিজ হবে না — এই ঠিকটি v2.7.0-এ মার্জ হবে (Carry Forward ফিচার + মোবাইল PDF ঠিকের সঙ্গে)। তাই এই সংস্করণের ফাইলগুলো staged অবস্থায় রাখা হয়েছে, রিলিজ করা হয়নি।
+>
+> **ব্যবহারকারীর রিপোর্ট (9 Dec, নিজের ডিভাইস থেকে — ground truth):** অ্যালার্মে নিজের নোট লেখা যায় না — শুধু ৮টি আগে-থেকে-ঠিক-করা চিপই থাকে। PC + ফোন দুটোতেই একই সমস্যা; বাকি সব ঠিক আছে।
+>
+> **আর্থিক নিয়ম (অপরিবর্তনীয়):** `usedShown` (Completed Used = পুরো প্রাপ্ত ডলার) বদলানো হয়নি।
+> **`src/core.js`-এর গণিত একদম ছোঁয়া হয়নি** — শুধু settled→Completed migration-এ অ্যালার্ম বন্ধ করার additive ফ্ল্যাগ (D7) + `ensure()`-এ নোট ২০০ অক্ষরে কাটা (D8) যোগ হয়েছে; টাকার হিসাবের লাইন একটিও বদলায়নি।
+>
+> **মূল কারণ (প্রমাণিত, আবার যাচাই করা হয়নি — ঠিক করা হয়েছে):** অ্যালার্ম ডায়ালগে নোটের ব্লক ছিল সবার শেষে (লেবেল → ৮টি চিপ → কাস্টম-নোট input, `src/app.js:3510-3512`)। ডায়ালগের কনটেন্ট মোডাল ভিউপোর্ট ছাড়িয়ে যেত (`.modal{max-height:92vh}`): PC 1280px-এ কনটেন্ট 766px বনাম ভিউপোর্ট 736px — input-এর নিচের অংশ sticky ফুটারের নিচে চলে যেত; ফোন 360px-এ input 52px নিচে, 320px-এ 222px নিচে থাকত; স্ক্রল করার কোনো ইঙ্গিত ছিল না। PC-তে `.form` 2-কলাম গ্রিড নোটের ব্লককে 248px ডান কলামে চেপে ধরত (কোনো alarm-form child-এ `full` ক্লাস ছিল না)। input, চিপ হ্যান্ডলার ও সেভ পথ স্ক্রল করে দেখা গেলে ঠিকই কাজ করত — তাই এটা layout/visibility বাগ, logic বাগ নয়। CSS leak: `.form label{flex-direction:column}` টগল-রো ও রেডিও লেবেলকে হারিয়ে লেবেল চেকবক্সের ওপরে বসাত।
+
+## পরীক্ষার সারাংশ
+
+- **`npm test`:** **৩৪৫ PASS, ০ FAIL** (ভিত্তি v2.6.0: ৩২৩ PASS; নতুন `test/review-fixes-261.test.js`-এ ১৮টি চেক + `test/alarm.test.js`-এ ৪টি চেক = +২২। পুরনো টেস্টগুলোতে সংস্করণ 2.6.0/code 33 → 2.6.1/code 34 আপডেট করা হয়েছে।)
+- **Headless Electron smoke (`~/workspace/.build-tools/scratch/v261-build/smoke261.js`, ২০৪টি চেক):** src রান ৩: **২০৪/২০৪ PASS**, ০ JS console এরর/এক্সেপশন। আসল `data.json` অপরিবর্তিত (sha256 `a2d2cc8a…`)। রান ১: ২০১/২০৪ — ৩টি ব্যর্থতাই smoke স্ক্রিপ্টের ভুল ছিল, অ্যাপের বাগ নয় (mock action-type registration-এর once-flag আমার ব্লক খেয়ে ফেলেছিল; ফোনের টগল-অফ fixture state-এ Save ঠিকই কিছু করেনি)। রান ২: ২০৩/২০৪ — ১টি ব্যর্থতা payload চেকের ordering artifact (cap টেস্ট tx-3-এর নোট বদলে দেওয়ার পর চেকটি পুরনো চিপ-নোট আশা করছিল; চেকটি এখন সেভ করা আসল নোটের সঙ্গে মেলায়)। প্রতিবার চেক ঠিক করে পুরো রান আবার চালানো হয়েছে। asar (packaged) মোড রান ১: **২০৪/২০৪ PASS**, ০ JS console এরর/এক্সেপশন (নতুন dist থেকে — v2.6.1 asar-এ অ্যালার্ম ঠিক আছে) — Desktop 1280px + ফোন 360px + 320px, স্ক্রিনশট (gate, alarm banner, alarm dialog fresh + typed, receipt modal, receipt modal signed, phone PDF)।
+- **E2E:** লগইন → Dashboard → Customer list → কাস্টমার খোলা → Add Spend +$2 (tx-3) → Dashboard KPI + কাস্টমার সারি বদলায় ($36.71 → $34.71) → Set Total Spend দিয়ে ফেরত ($30) — ডাটা এক স্ক্রিন থেকে অন্য স্ক্রিনে ঠিকমতো যায় (v2.5.9/v2.6.0-এর E2E-ই, ২০৪টি চেকের ভেতরে)।
+- **APK:** versionCode 34 / versionName 2.6.1, 9,377,849 বাইট (সাইন করা), SHA-256 `74869e34f6a838f2b0825b4ac4ce819f83bb0912fc8c93d09bf0a2cc11733d1f`; একই debug keystore দিয়ে সাইন (signer SHA-256 `a007c3e0…c9d0`, SHA-1 `35e1d6e5…69ba` — আগের সব সংস্করণের সঙ্গে একই); ভেতরের src ফাইল কমিট করা src-এর সঙ্গে হুবহু মেলে (SHA-256 যাচাই — প্যাকেজ করা `alarm.js` = রিপোর `src/alarm.js`); dex ৭টি (frozen .dex/.2/.3 + নতুন classes4.dex 3,544 B + classes5.dex (v2.5.8) + classes6.dex (v2.5.9) + classes7.dex (v2.6.0, LocalNotifications — অপরিবর্তিত, reuse), ০ overlap (dexdump-এ যাচাই, মোট 6,501 ক্লাস); capacitor.plugins.json-এ LocalNotifications + Filesystem + Share + GoogleAuth। `base261.apk` 4,055,600 B (aapt2 link, flat সেট v2.6.0-এর হুবহু কপি — res/ ফাইলে কোনো বদল নেই, শুধু manifest-এর versionCode/versionName)।
+- **PC exe আইকন:** win-unpacked exe থেকে আইকন বের করে `build/icon.png`-এর সঙ্গে তুলনা — **48px: 2304/2304 পিক্সেল হুবহু, 256px: 65536/65536 পিক্সেল হুবহু (max diff 0)**। Setup.exe 84,499,219 বাইট, SHA-256 `7a4c330193ce042c87ff0313b0c639c168fa3a30c380663e7e7b72affa5f7dc1`; Portable-2.6.1.exe নেই।
+- **টুলচেইন নোট (VM রিসেট):** dist-এর প্রথম চেষ্টা ভেঙেছিল — VM রিসেটে `/usr`-এর wine বাইনারি মুছে গিয়েছিল (`~/.wine` prefix বেঁচে ছিল) আর HOME redirect-এর কারণে electron-builder-এর ক্যাশে নতুন করে winCodeSign ডাউনলোড হয়েছিল (rcedit-x64 swap ছাড়া)। wine64 আবার ইনস্টল করা হয়েছে (apt, 9.0) আর dist আসল HOME দিয়ে আবার চালানো হয়েছে (packaging অ্যাপের কোড চালায় না, তাই ব্যাকআপের ঝুঁকি নেই); rcedit-x64 wine-এ ঠিক চলে (usage প্রিন্ট, exit 0)। `pefile` পাইথন মডিউলও আবার ইনস্টল করতে হয়েছে (VM রিসেটে মুছে গিয়েছিল)।
+- **যা যাচাই হয়নি (স্পষ্ট করে):** আসল Android ফোনে অ্যাপ-বন্ধ অবস্থায় অ্যালার্ম বাজা, exact-alarm অনুমতির ফ্লো, রিস্টার্টের পর অ্যালার্ম থাকা, লাইভ PC ↔ ফোন অ্যালার্ম সিঙ্ক (মক Capacitor-এ প্রমাণিত, আসল ফোনে বাকি); আসল ফোনে PDF সেভ/শেয়ার (আইটেম ৪৮ — মক-এ প্রমাণিত, আসল ফোনে বাকি; ব্যবহারকারী 10 Dec জানিয়েছেন আসল ফোনে PDF তৈরি/ডাউনলোড হয় না — v2.7.0-এ ঠিক হবে), আসল PC-তে পপ-আপ Google লগইন (আইটেম ৪৬), লাইভ Google-এ PC নীরব re-auth (আইটেম ৪৩), লাইভ Firestore-এ আসল PC ↔ আসল ফোন দুই ডিভাইসে সিঙ্ক (আইটেম ৪৪), ব্যবহারকারীর আসল db-তে লাইভ Additional Profit ক্রেডিটের মান (আইটেম ২১), `window.print()` ডায়ালগ (আইটেম ৭), ফোনের আপডেটার (আইটেম ২৪), আর ফোনে কোন ভার্সন চলছে (Settings-এ দেখে নিশ্চিত করতে হবে)।
+
+## স্ক্রিনশট যাচাই (সব পড়ে দেখা হয়েছে — src রান ৩ + asar রান ১)
+
+- **PC 1280px:** **অ্যালার্ম ডায়ালগ (fresh) — এক কলাম; "Alarm on" লেবেল বামে, চেকবক্স ডানে (row); "By date / After some time" রেডিও লেবেলের পাশে; Date + Time পাশাপাশি; "Will ring at: 9 Dec 2026, 21:52" এক লাইনে (39px, আগে 387px ছিল); "Write your own note" লেবেল + পুরো-চওড়া input চিপের ওপরে, স্ক্রল ছাড়াই পুরো দেখা যায়; ৮টি চিপ নিচে; Cancel/Save দেখা যায়**; **অ্যালার্ম ডায়ালগ (typed) — input-এ "আমার নিজের নোট" ফোকাস রিংসহ**; **অ্যালার্ম ব্যানার — Test Customer (নাম) → খরচ চেক করতে হবে (নোট) → 9 Dec 2026, 20:52 (সময়), Dismiss / After 1 hour / After 2 hours / After 3 hours / Go to campaign — সব বোতাম পুরো দেখা যায় ("Go to campaign" কাটা নেই — D1 ভুল ছিল, বন্ধ)**; transactions (Running সারিতে ঘণ্টা আইকন, tx-3-এ হলুদ/চালু আইকন, Karim-এর Completed সারিতে কোনো আইকন নেই), dashboard, customers, fund, reports, settings (Version 2.6.1), audit, receipt modal (লোগো + দুই টাইটেল + ফুটার + তারিখ, Used $28.21 / $0.00 — অপরিবর্তিত), receipt modal signed (seal + signature উপরে-নিচে, কোনো লেবেল নেই), invoice modal, profile।
+- **ফোন 360px:** **অ্যালার্ম ডায়ালগ — "Set alarm — Rahim Uddin", input (439–483) ফুটারের (727) ওপরে, স্ক্রল ছাড়াই দেখা যায়; typed স্ক্রিনশটে "ফোনে নিজের নোট" ফোকাস রিংসহ**; dashboard, customers, alarm dialog, fund, reports, settings, audit, receipt।
+- **ফোন 320px:** **অ্যালার্ম ডায়ালগ EN + BN — "Write your own note" / "নিজের নোট লিখুন", input (448–492) ফুটারের (627) ওপরে; BN-তে "অ্যালার্ম সেট করুন — Rahim Uddin" টাইটেল, "তারিখ দিয়ে / এত পরে" রেডিও, "বাতিল / সংরক্ষণ" বোতাম**; dashboard, tx, customers, profile, reports, fund।
+
+## কী ঠিক হয়েছে (alarm feature ONLY — আর কিছু ছোঁয়া হয়নি)
+
+### ১. কাস্টম-নোট ফিল্ড এখন চিপের ওপরে, স্ক্রল ছাড়াই দেখা যায় (মূল ঠিক)
+
+- `src/app.js:3494-3514` — অ্যালার্ম ফর্মের সব child-এ `full` ক্লাস (PC-তে এক কলাম); কাস্টম-নোট input চিপের ওপরে সরানো হয়েছে (লেবেল → input → চিপ)। লেবেল `alarm.noteCustom` — EN "Write your own note" / BN "নিজের নোট লিখুন"। জ্যামিতি (headless মাপা, আসল টাইপিংসহ যাচাই): PC 1280px input 457–496, ফুটার 649, scrollTop 0; ফোন 360px input 439–483, ফুটার 727; ফোন 320px input 448–492, ফুটার 627 — তিনটিতেই `visibleNoScroll:true`।
+- `src/styles.css` — `.form label.alarm-toggle-row` ও `.form.alarm-modes label`-এ স্পষ্ট `flex-direction:row` (`.form label`-এর চেয়ে বেশি specificity); `.alarm-notes` কলাম flex + input `width:100%`; `.alarm-preview{align-self:start}` (387px টানা প্রিভিউ এখন 39px)।
+- **ফ্লো যাচাই (আসল CDP টাইপিং, প্রোগ্রাম্যাটিক `el.value=` নয়):** টাইপ → সেভ → আবার খুললে কাস্টম নোট থাকে, কোনো চিপ হাইলাইট হয় না; চিপ → টাইপ → সেভে "চিপ + আরও" থাকে; চিপ-শুধু সেভে চিপের নোট থাকে; খালি কাস্টম নোটে চিপের নোট পড়ে; ২৫০ অক্ষর টাইপ করলে effective নোট ২০০-তে থামে (raw 250 সেভ হয়, প্রতিটি read পথ normalize করে — এটা আগের ডিজাইন, বদলানো হয়নি); শিডিউল করা OS payload-এ সেভ করা নোটই যায় (title = নাম, body = নোট + সময়)।
+
+### ২. D5 — ভুল তারিখে ভুল মেসেজ (শুধু মেসেজ ভুল ছিল, সেভ ঠিকই আটকাত)
+
+- Feb-30 / ৩৬৫ দিনের বেশি দিলে "ভবিষ্যতের তারিখ/সময়" মেসেজ দেখাত; এখন `alarm.invalid` কী (EN "That date/time isn't valid" / BN "তারিখ/সময়টি সঠিক নয়") ব্যবহার হয় (`app.js:3468, 3572` — preview + save দুটোতেই)। days=400-এ EN + BN দুটোতেই যাচাই — মেসেজ ঠিক, সেভ আটকে যায়, ডায়ালগ খোলা থাকে।
+
+### ৩. D6 — relative মোডে 90h/90m গৃহীত হতো
+
+- `src/alarm.js:80-82` — ঘণ্টা 0–23, মিনিট 0–59-এ clamp করা হয়েছে (90h/90m → 23h59m)। ইউনিট টেস্টে যাচাই।
+
+### ৪. D7 — settled→Completed migration অ্যালার্ম ছুঁত না (low, reconcile দিয়ে মেটানো ছিল)
+
+- `src/core.js:66-70` — migration-এ এখন enabled অ্যালার্ম থাকলে `t.alarm.enabled=false` সেট হয় (additive ফ্ল্যাগ মাত্র, গণিত ছোঁয়া হয়নি)। ইউনিট টেস্টে যাচাই।
+
+### ৫. D8 — অব্যবহৃত `isDue` এক্সপোর্ট + নোট ২০০ অক্ষরে কাটা হয়নি
+
+- `src/alarm.js` থেকে অব্যবহৃত `isDue` ফাংশন + এক্সপোর্ট তোলা হয়েছে (অ্যাপ কখনো ব্যবহার করত না — `checkDueAlarms` নিজে normalize করে; শুধু টেস্ট ডাকত — টেস্ট `isMissed`-only + `Alarm.isDue===undefined` assertion-এ বদলানো হয়েছে)। `Core.ensure()` এখন নোট `.slice(0, 200)` করে।
+
+### ৬. D1 — অ্যালার্ম ব্যানারের "Go to campaign" কাটা (বাতিল — ভুল রিপোর্ট ছিল)
+
+- Deeptest-এর D1 পুনরুৎপাদন হয়নি: বোতাম 1360px ভিউপোর্টে right=1345-এ শেষ হয়; zoom করা ক্রপ byte-identical। ব্যানারের স্ক্রিনশট পড়ে দেখা হয়েছে — ৫টি বোতামই পুরো দেখা যায়। D1-এ কোনো বদল করা হয়নি; এটা invalid/closed হিসেবে রেকর্ড করা হলো।
+
+### ফাইল (কোড কমিট `9d917d3`, ২৭টি ফাইল, +378/−161)
+
+- `src/app.js` — alarm-form children-এ `full`, input চিপের ওপরে, D5 ম্যাপিং, version fallback 2.6.1 (২ জায়গা)।
+- `src/styles.css` — toggle/radio row নিয়ম, `.alarm-notes` flex + input 100%, preview stretch বন্ধ।
+- `src/i18n.js` — নতুন `alarm.invalid` + `alarm.noteCustom` (EN + BN parity; ৩২টি alarm কী EN+BN-এ যাচাই)।
+- `src/alarm.js` — D6 clamp, D8 `isDue` তোলা।
+- `src/core.js` — D7 ফ্ল্যাগ + D8 নোট slice (শুধু এটুকুই; গণিত ছোঁয়া হয়নি)।
+- Version stamps সর্বত্র: `package.json` 2.6.1, `android/app/build.gradle` versionCode 34 / 2.6.1, `src/drive-updater.js` APP_VERSION 2.6.1 / code 34, `src/index.html` "Version 2.6.1", `MainActivity.java` `?v=2.6.1`।
+- Tests: `test/alarm.test.js` (+৪), নতুন `test/review-fixes-261.test.js` (১৮টি চেক) + ১৪টি পুরনো টেস্ট ফাইলে version stamp 2.6.0→2.6.1 / 33→34। `package-lock.json` 2.5.9-এই আছে (v2.6.0-এর মতোই, ইচ্ছাকৃতভাবে ছোঁয়া হয়নি)।
+
+### এখনো খোলা (এই সংস্করণের বাইরে — alarm-only স্কোপ)
+
+- v2.6.0-এর D2 (320px nav "Transactions" কাটা), D3 (FAB Active badge ঢাকে, 320px), D4 (FAB chevron ছোঁয়, 360px) — ঠিক করা হয়নি, খোলা আছে।
+- ফোনের ডায়ালগে শেষ চিপের সারির নিচের ~৮px sticky ফুটারের নিচে যায় (360px-এ chips bottom 735, footer top 727) — input-এ কোনো প্রভাব নেই (সেটা পুরো দেখা যায়); চিপ দেখতে ৩২px স্ক্রল করতে হয়। Cosmetic, রেকর্ড করা হলো।
+
+---
+
 # CHANGELOG_FIXES.md — v2.6.0 (নতুন ফিচার: অ্যালার্ম সিস্টেম — ক্যাম্পেইনের অ্যালার্ম, ফোন বন্ধ থাকলেও বাজবে)
 
 > **শাখা:** `dev/v2.6.0` (ভিত্তি v2.5.9, commit `5594cee`)। **কোড কমিট:** `9629727` (অ্যালার্ম সিস্টেম, ৩০টি ফাইল)। **সংস্করণ সর্বত্র:** 2.6.0 / Android versionCode 33। **GitHub-এ push করা হয়নি, Release
