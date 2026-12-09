@@ -4,6 +4,20 @@
 
 ---
 
+## v2.5.9 — Activity log ঠিক + ব্রাউজার Google লগইন তোলা + পেশাদার রসিদ (দুই টাইটেল, seal/signature উপরে-নিচে) + ফোনে PDF সেভ + কাস্টমার-ভিউ হিসাব (9 Dec 2026)
+
+**আগের সংস্করণ:** v2.5.8। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.5.9 / Android versionCode 32।
+
+- **Activity log (আইটেম ৪৫):** action-এর পর লগ আর re-render হতো না বলে নতুন এন্ট্রি দেখাত না — এখন প্রতিটি action-এর পর লগ নিজে আপডেট হয় (300ms ডিবাউন্স); এন্ট্রি সংখ্যা দেখায় (`· N entries`); খালি হলে স্পষ্ট empty state; `Audit` না থাকলে দৃশ্যমান এরর।
+- **ব্রাউজার Google লগইন তোলা হয়েছে (আইটেম ৪৬):** আসল PC-তে "action invalid" দিয়ে ভাঙা ছিল — পুরো ব্রাউজার-redirect পথ মুছে ফেলা হয়েছে; শুধু popup Google লগইন থাকে। নীরব re-auth (popup পথ) ও ব্যানার + এক চাপে re-auth আগের মতোই চলে।
+- **পেশাদার রসিদ (আইটেম ৪৭):** ওপরে লোগো (PDF-এও আসে — data URL) + কোম্পানির TWO TITLES (Settings থেকে); রসিদ নম্বর + তারিখ; payer; itemized টেবিল; মোট; payment details; seal + signature উপরে-নিচে STACKED, নিচে কোনো লেখা নেই; ফুটারে ধন্যবাদ + তারিখ + যোগাযোগ। স্ক্রিনের মোডাল ও PDF একই builder ব্যবহার করে।
+- **ফোনে PDF সেভ (আইটেম ৪৮):** ফোনেই আসল PDF bytes বানানো হয় (vendored jsPDF + html2canvas, বাংলা ঠিকমতো) — Capacitor Filesystem দিয়ে অ্যাপের storage-এ সেভ + নেটিভ Share sheet (WhatsApp / Drive / "Save to Files" → Downloads) + "saved on the phone" নিশ্চিতকরণ। সরাসরি Downloads ফোল্ডারে লেখা Android 11-এ সম্ভব নয় (Filesystem v6-এ Downloads directory নেই, scoped storage আটকায়) — Share → Save to Files-ই কাজের পথ।
+- **কাস্টমার-ভিউ হিসাব (আইটেম ৪৯):** কাস্টমার রসিদ/ইনভয়েসে শুধু Paid, Received, Used (= usedShown — Completed-এ পুরো প্রাপ্ত ডলার, যেমন $27.64), Remaining, তারিখ, Page — profit/margin/Additional Profit/rate/fund কিছুই নেই। মালিকের সংখ্যা শুধু Dashboard/profile/internal ভিউয়ে।
+- **Smoke-এ ধরা বাড়তি ঠিক:** local-server `urlPath0` বাগ (অ্যাপ blank খুলত), 512 KB PDF-limit (লোগো data URL ~1.28 MB — 480px-এ downscale + guard 2 MB), 360px ফোনে রসিদ টেবিল কাটা যেত (411px → ফিট)।
+- **পরীক্ষা:** `npm test` ২৮২ PASS, ০ FAIL; headless smoke ১৬৯টি চেক — src রান ৬/৮/৯ সব PASS, ০ JS console এরর; asar রান (dist-এর পর)। E2E: Add Spend +$2 → Dashboard + কাস্টমার সারি বদলায় → Set Total Spend দিয়ে ফেরত। প্রতিটি UI স্ক্রিনশট পড়ে দেখা হয়েছে (PC 1280px + ফোন 360px/320px)।
+
+---
+
 ## v2.5.8 — মোবাইল তালিকা + Receipt + Dashboard + রসিদ কাস্টমাইজেশন + Command Check-এ পুরো সিঙ্ক (9 Dec 2026)
 
 **আগের সংস্করণ:** v2.5.7। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.5.8 / Android versionCode 31।
