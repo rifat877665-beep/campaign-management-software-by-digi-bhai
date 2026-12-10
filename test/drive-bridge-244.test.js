@@ -303,19 +303,19 @@ function resp(status, body, extra) {
     assert.ok(I18n.STRINGS.en['mcp.externalChange'], 'mcp.externalChange kept (watcher path)');
   });
 
-  await check('J1 version is 2.7.1 / code 35 everywhere it matters', async () => {
-    assert.strictEqual(DriveUpdater.APP_VERSION, '2.7.1');
-    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 35);
+  await check('J1 version is 2.7.2 / code 36 everywhere it matters', async () => {
+    assert.strictEqual(DriveUpdater.APP_VERSION, '2.7.2');
+    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 36);
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-    assert.strictEqual(pkg.version, '2.7.1');
+    assert.strictEqual(pkg.version, '2.7.2');
     const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-    assert.ok(gradle.includes('versionCode 35'), 'gradle versionCode 35');
-    assert.ok(gradle.includes('versionName "2.7.1"'), 'gradle versionName 2.7.1');
+    assert.ok(gradle.includes('versionCode 36'), 'gradle versionCode 36');
+    assert.ok(gradle.includes('versionName "2.7.2"'), 'gradle versionName 2.7.2');
     const main = fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8');
-    assert.ok(main.includes('error.html?v=2.7.1'), 'MainActivity error.html ?v=2.7.1');
+    assert.ok(main.includes('error.html?v=2.7.2'), 'MainActivity error.html ?v=2.7.2');
     const html = fs.readFileSync(path.join(SRC, 'index.html'), 'utf8');
-    assert.ok(html.includes('Version 2.7.1'), 'index.html verTxt 2.7.1');
-    assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.1'"), 'app.js fallback version 2.7.1');
+    assert.ok(html.includes('Version 2.7.2'), 'index.html verTxt 2.7.2');
+    assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.2'"), 'app.js fallback version 2.7.2');
     assert.ok(!appSrc.includes("'2.5.2'"), 'no stale 2.5.2 fallback left in app.js');
   });
 

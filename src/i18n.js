@@ -745,6 +745,9 @@
       'cf.invalidAmount': 'No carried-forward balance is available to use',
       'cf.noLeftover': 'No leftover to carry forward',
       'cf.carryFrom': 'Carried forward from {name}',
+      /* v2.7.2 — one-time repair of v2.7.0 carry-funded campaigns */
+      'cf.repairDone': 'Carry-forward repair: fixed {n} campaign(s) — see Activity log',
+      'cf.repairNone': 'Carry-forward check: nothing to repair',
       /* v2.6.0 — alarm system */
       'alarm.title': 'Alarm',
       'alarm.setTitle': 'Set alarm',
@@ -763,6 +766,8 @@
       'alarm.saved': 'Alarm saved',
       'alarm.cancelled': 'Alarm turned off',
       'alarm.dismiss': 'Dismiss',
+      'alarm.channelName': 'Campaign alarm',
+      'alarm.channelDesc': 'Campaign reminders — rings with sound and vibration.',
       'alarm.snooze1': 'After 1 hour',
       'alarm.snooze2': 'After 2 hours',
       'alarm.snooze3': 'After 3 hours',
@@ -1514,6 +1519,9 @@
       'cf.invalidAmount': 'ব্যবহার করার মতো কোনো ক্যারি ফরওয়ার্ড ব্যালেন্স নেই',
       'cf.noLeftover': 'ক্যারি ফরওয়ার্ড করার মতো বাকি নেই',
       'cf.carryFrom': '{name} থেকে ক্যারি ফরওয়ার্ড',
+      /* v2.7.2 — v2.7.0-এর ক্যারি-ফান্ডেড ক্যাম্পেইনের একবারের মেরামত */
+      'cf.repairDone': 'ক্যারি ফরওয়ার্ড মেরামত: {n}টি ক্যাম্পেইন ঠিক করা হয়েছে — অ্যাক্টিভিটি লগ দেখুন',
+      'cf.repairNone': 'ক্যারি ফরওয়ার্ড যাচাই: মেরামতের কিছু নেই',
       /* v2.6.0 — অ্যালার্ম সিস্টেম */
       'alarm.title': 'অ্যালার্ম',
       'alarm.setTitle': 'অ্যালার্ম সেট করুন',
@@ -1532,6 +1540,8 @@
       'alarm.saved': 'অ্যালার্ম সংরক্ষিত হয়েছে',
       'alarm.cancelled': 'অ্যালার্ম বন্ধ করা হয়েছে',
       'alarm.dismiss': 'বন্ধ করুন',
+      'alarm.channelName': 'ক্যাম্পেইন অ্যালার্ম',
+      'alarm.channelDesc': 'ক্যাম্পেইনের অনুস্মারক — শব্দ ও ভাইব্রেশনসহ বাজে।',
       'alarm.snooze1': '১ ঘণ্টা পরে',
       'alarm.snooze2': '২ ঘণ্টা পরে',
       'alarm.snooze3': '৩ ঘণ্টা পরে',

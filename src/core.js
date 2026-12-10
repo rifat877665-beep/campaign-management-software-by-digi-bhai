@@ -219,6 +219,120 @@
     return { loaded, cost, used, remaining, avgRate, low };
   }
 
+  /* v2.7.2 (Item D) — ROOT CAUSE, first principles (user 10 Dec 2026
+     ~07:28: logical + critical thinking — the visible $60.73/$10 was
+     a SYMPTOM, not the bug).
+     FACTS. Carried money is the SAME money in two records: the source
+     tx's dollars still contain the leftover, and the new tx's dollars
+     contain it again. A customer summary that sums dollars over all
+     txs therefore counts each carried dollar TWICE until the source
+     is finalized (finalize rewrites the source's dollars to its used
+     dollars, so the carried part drops out of the source — only then
+     is the naive sum right). The v2.7.2-first-pass fix subtracted the
+     carried amount from the new tx, CAPPED at the new tx's own
+     dollars — which is wrong in general: the over-count lives in the
+     SOURCE's dollars, not the target's, and it is TRANSITIVE.
+     Counter-example (verified against this code before the fix):
+     A (fresh $100, used $60) -> B on v2.7.0 (carried $40) -> B
+     carried forward again on v2.7.1 (C created, B finalized to
+     dollars $10). The naive sum is $140; the true received is $100.
+     The capped fix deducted min($40, B's $10) = $10 from B and $0
+     from C (B is Completed) — received $130, still wrong by $30.
+     The $30 lives in C, whose chain runs through finalized B to
+     unfinalized A: it is STILL double-counted, and no per-tx cap on
+     the target can see it.
+     INVARIANT. For each tx, its dollars are either FRESH (a real
+     customer deposit — counted once) or CARRIED (money that arrived
+     from another tx). A carried dollar is double-counted exactly
+     while some tx on its provenance chain still counts it — i.e.
+     while any ancestor (following carriedFrom) is unfinalized (not
+     Completed): an unfinalized tx counts its FULL dollars, including
+     money that already moved on; a Completed tx counts only its used
+     dollars, so money that moved on is no longer counted there.
+     So: unfinalizedShare(tx) = the fraction of tx's dollars that are
+     still counted in an unfinalized tx — 1 if tx itself is
+     unfinalized, 0 if tx is fresh-funded and Completed, else (tx
+     Completed and carry-funded) the dollar-weighted mix of its
+     sources' shares (money is fungible). unfinalizedCarriedDollars
+     then returns THIS tx's own double-counted dollars: its current
+     dollars x the weighted share of its carriedFrom entries.
+     Charged per tx on its OWN current dollars, the deductions sum
+     to exactly the over-count in every case: one hop, clean chains
+     (all Completed -> 0, naive sum already right), mixed chains,
+     multi-source with mixed finalization, deleted sources (share 0 —
+     the new tx is the only record), a source flipped back to Running
+     (share 1 — still deducted). Received/paid/margin/remaining all
+     use the same dup: paid and margin proportionally to the tx's own
+     recorded paid/marginCost (exact — no recompute from rate), so a
+     v2.7.0 tx with paid 0 deducts 0 from paid (its paid was never
+     double-counted) while a repaired/finalized one deducts its full
+     share. Used/usedShown are real Meta spend — never deducted.
+     ASSUMPTIONS. carriedFrom always points at older txs (no cycles
+     — a corrupt cycle returns 0 for that branch, i.e. no deduction
+     on unprovable data, never a crash). A tx is either fresh-funded
+     or carry-funded (the form offers one deposit type, never both).
+     RISKS. This fix makes SUMMARIES right for every chain shape,
+     but it cannot fix a tx whose OWN dollars are wrong: a v2.7.0 tx
+     finalized by v2.7.1 keeps a stale carriedIn, so its dollars are
+     used + carriedIn (phantom Additional Profit, inflated usedShown)
+     — that is DATA, fixed by finalizeCarriedSources (deletes
+     carriedIn) and by the repair's second pattern, not here. */
+  function unfinalizedShare(db, tx, seen) {
+    if (!tx) return 0;
+    /* Unfinalized tx counts its FULL dollars — every dollar that
+       flowed through it, including money that already moved on. */
+    if (tx.status !== 'Completed') return 1;
+    /* Completed + fresh-funded: nothing it sent on is counted here
+       any more (its dollars are its used dollars only). */
+    if (!Array.isArray(tx.carriedFrom) || !tx.carriedFrom.length) return 0;
+    /* Completed + carry-funded: the money that moved on traces to
+       this tx's own sources, in proportion (fungible). `seen` is the
+       current chain (a fresh array per branch) — a cycle means
+       corrupt data, and that branch contributes 0, never a loop. */
+    const path = (seen || []).concat(tx.id);
+    let tot = 0, w = 0;
+    for (const s of tx.carriedFrom) {
+      const amt = +((s && s.amount) || 0);
+      if (!(amt > 0)) continue;
+      tot += amt;
+      const stx = (db.tx || []).find(x => x.id === (s && s.sourceTxId));
+      if (!stx || stx.customerId !== tx.customerId) continue;
+      if (path.includes(stx.id)) continue;
+      w += amt * unfinalizedShare(db, stx, path);
+    }
+    if (!(tot > 0)) return 0;
+    return w / tot;
+  }
+  function unfinalizedCarriedDollars(db, tx) {
+    if (!tx || !Array.isArray(tx.carriedFrom) || !tx.carriedFrom.length) return 0;
+    const dollars = calcTx(tx, db.settings).dollars;
+    if (!(dollars > 0)) return 0;
+    /* This tx's current dollars are a fungible mix of its carriedFrom
+       entries: the double-counted part is the share-weighted slice.
+       Entries whose source is missing or belongs to another customer
+       count in `tot` but not in `w` (share 0) — that money is only
+       recorded here, so it is NOT deducted. No cap against the tx's
+       own dollars is applied: dup IS a part of this tx's dollars
+       (share <= 1), and capping it was the original flaw — the
+       over-count lives upstream, this tx only reports its own part. */
+    let tot = 0, w = 0;
+    for (const s of tx.carriedFrom) {
+      const amt = +((s && s.amount) || 0);
+      if (!(amt > 0)) continue;
+      tot += amt;
+      const stx = (db.tx || []).find(x => x.id === (s && s.sourceTxId));
+      if (!stx || stx.customerId !== tx.customerId) continue;
+      w += amt * unfinalizedShare(db, stx, []);
+    }
+    if (!(tot > 0)) return 0;
+    /* Unrounded on purpose: the callers divide by the tx's own
+       (unrounded) dollars to get the paid/margin fraction — rounding
+       dup first would make that fraction slightly less than 1 and
+       leak float dust into paid (proven: 17727.05 instead of 17727).
+       Display rounds to 2dp; tests allow 0.005. */
+    return dollars * (w / tot);
+  }
+
   function customerSummary(db, c) {
     const txs = db.tx.filter(t => t.customerId === c.id);
     let paid = 0, received = 0, used = 0, usedShown = 0, margin = 0, running = 0, pending = 0, remaining = 0;
@@ -230,6 +344,22 @@
          গেছে), তাই সেটা আর বাকি হিসেবে গোনা হয় না। অমীমাংসিত
          লেনদেনের জন্য k.remaining = dollars − used, আগের মতোই। */
       remaining += k.remaining;
+      /* v2.7.2 (Item D) — carried ডলার কখনো দুইবার গোনা যাবে না:
+         unfinalizedCarriedDollars এই লেনদেনের নিজের double-counted
+         ডলার ফেরে (transitive — উপরের helper দেখুন)। received/
+         paid/margin/remaining থেকে সেই অংশ বাদ যায়; Used/UsedShown
+         আসল Meta খরচ — ছোঁয়া হয় না। dup <= এই লেনদেনের dollars
+         (একটি share) — তাই কোনো cap দরকার নেই, cap-ই আসল ভুল ছিল।
+         Paid/margin লেনদেনের নিজের রেকর্ড করা paid-এর আনুপাতিক
+         অংশ (paid 0 হলে বাদ 0 — v2.7.0-এর লেনদেনের paid কখনো
+         double-count হয়নি)। */
+      const dup = unfinalizedCarriedDollars(db, t);
+      if (dup > 0 && k.dollars > 0) {
+        const frac = Math.min(1, dup / k.dollars);
+        const paidDup = Math.round(k.paid * frac * 100) / 100;
+        const marginDup = Math.round(k.marginCost * frac * 100) / 100;
+        received -= dup; paid -= paidDup; margin -= marginDup; remaining -= dup;
+      }
       if (t.status === 'Running') running++;
       if (t.status === 'Pending') pending++;
     }
@@ -452,6 +582,28 @@
       sources
     };
   }
+  /* v2.7.2 (Item D) — carriedFrom উৎসগুলোর সংরক্ষিত rate/margin-এর
+     ডলার-ভারিত গড় (carryForwardSplit / repair-এর মতোই); উৎস না
+     থাকলে Settings ডিফল্ট। v2.7.0-এর লেনদেনের নিজের rate/margin 0
+     হলে তার টাকার আসল হার এটাই — Settings ডিফল্ট নয় (Priya
+     শিক্ষা: সংরক্ষিত মানই সত্য)। */
+  function carriedSourceRateMargin(db, tx) {
+    let tot = 0, rateW = 0, marginW = 0;
+    if (tx && Array.isArray(tx.carriedFrom)) {
+      for (const s of tx.carriedFrom) {
+        const amt = +((s && s.amount) || 0);
+        if (!(amt > 0)) continue;
+        const stx = (db.tx || []).find(x => x.id === (s && s.sourceTxId));
+        const r = +((stx && stx.rate) || 0) || +(((db.settings || {}).baseRate) || 0);
+        const m = +((stx && stx.marginPct) || 0) || +(((db.settings || {}).marginPct) || 0);
+        tot += amt; rateW += amt * r; marginW += amt * m;
+      }
+    }
+    if (!(tot > 0)) {
+      return { rate: +(((db.settings || {}).baseRate) || 0), marginPct: +(((db.settings || {}).marginPct) || 0) };
+    }
+    return { rate: Math.round((rateW / tot) * 100) / 100, marginPct: Math.round((marginW / tot) * 100) / 100 };
+  }
   /* held ডলার নতুন ক্যাম্পেইনে গেলে উৎস ক্যাম্পেইনগুলো AUTOMATICALLY
      Completed হয় — Received = Used (100%), Paid = ব্যবহৃত ডলারের
      টাকা। sources = consumeHeldEntry-এর ফেরত (বেছে নেওয়া উৎসটি পুরোপুরি
@@ -466,10 +618,138 @@
       const paid = bdtForDollars(db, tx, used);
       tx.status = 'Completed';
       tx.paid = paid;
+      /* v2.7.2 (Item D, root cause #2) — finalize হওয়া লেনদেনের
+         dollars তার paid থেকেই আসে (Received = Used)। v2.7.0-এর
+         লেনদেনে carriedIn থাকলে সেটা রেখে দিলে dollars = used +
+         carriedIn হয়ে যেত — ভুয়া Additional Profit + ফোলা
+         usedShown (প্রমাণ: মিশ্র চেইনে B-র dollars $50 দেখাত,
+         Additional Profit $40)। তাই carriedIn মুছে ফেলা হয় —
+         সাধারণ (v2.7.1) উৎসে carriedIn নেই, তখন no-op। একই কারণে
+         rate/margin 0 থাকলে carriedFrom উৎসের ভারিত গড় বসানো হয়
+         (নইলে calcTx Settings ডিফল্ট দিয়ে dollars বের করত)। */
+      delete tx.carriedIn;
+      if (((+tx.rate || 0) === 0 || (+tx.marginPct || 0) === 0) && Array.isArray(tx.carriedFrom) && tx.carriedFrom.length) {
+        const rm = carriedSourceRateMargin(db, tx);
+        if ((+tx.rate || 0) === 0 && rm.rate > 0) tx.rate = rm.rate;
+        if ((+tx.marginPct || 0) === 0 && rm.marginPct > 0) tx.marginPct = rm.marginPct;
+      }
       delete tx.carriedOut;
       finalized.push(tx);
     }
     return finalized;
+  }
+  /* v2.7.2 — ONE-TIME DATA REPAIR for carry-funded campaigns created
+     by v2.7.0 (user 10 Dec 2026, on her real phone — ground truth).
+     v2.7.0's new-transaction carry path wrote paid: 0, rate: 0,
+     marginPct: 0 and never finalized the source; v2.7.1 fixed the flow
+     for NEW actions only. v2.7.0 ALSO consumed the held entry (its
+     amount-based consume step removed it from the customer), so
+     carryForwardSplit — which reads the customer's HELD entries —
+     CANNOT repair these records: the split is recomputed from the new
+     tx's surviving carriedFrom (amount + sourceTxId) with each SOURCE
+     tx's STORED rate/margin, using the same bdtForDollars maths and
+     the same dollar-weighted-average rate/margin as carryForwardSplit;
+     the source is then finalized with finalizeCarriedSources (the same
+     call the v2.7.1 flow makes). Exact broken pattern — anything else
+     is left alone and reported in `skipped`:
+     carriedFrom present AND paid == 0 AND rate == 0 AND marginPct == 0
+     AND status Running/Active AND at least one carriedFrom source
+     still in 'Carry Forward' status. Only those sources are finalized.
+     carriedIn is DELETED from the repaired tx: after the repair the
+     dollars come from paid/rate/margin, so keeping carriedIn would
+     double-count them (calcTx adds carriedIn to net/rate). Any stale
+     held entry for a finalized source is removed — its dollars now
+     live in the new campaign and must not be usable a second time.
+     IDEMPOTENT: after a repair the new tx has paid > 0 and the source
+     is Completed, so the pattern no longer matches and a second run
+     changes nothing. Pure logic — no I/O; the caller saves the db,
+     writes one audit entry per repaired pair and toasts a summary.
+     v2.7.2 (Item D, chains) — NEWEST FIRST: db.tx is creation order,
+     so a two-hop v2.7.0 chain A -> B -> C must be repaired from C
+     backwards. In creation order the repair would fix B first (and
+     finalize A), then SKIP C ('source-not-carry-forward') — leaving a
+     LIVE campaign with Paid ৳0 (proven in the scratch proof). In
+     reverse order C repairs first (finalizing B, whose paid then
+     correctly becomes BDT(used)), B is already in its final state,
+     and A stays Carry Forward as an orphan — its money is fully
+     downstream and the defensive summary (unfinalizedCarriedDollars)
+     keeps every total exact, and its held entry was consumed long
+     ago so it can never be carried a second time.
+     SECOND PATTERN (`cleaned`): a v2.7.0 tx ALREADY finalized by the
+     v2.7.1 flow (B -> C on v2.7.1) keeps a stale carriedIn — its
+     dollars read used + carriedIn (phantom Additional Profit). It
+     matches Completed + carriedIn > 0 + paid > 0 + the paid, at the
+     tx's own (or its carriedFrom sources') stored rate/margin, is
+     exactly the BDT of its used dollars (within $0.05) — proof that
+     finalization already happened and carriedIn is stale, not live
+     money. Only then is carriedIn deleted (and a 0 rate/margin
+     restored from the sources). A Completed v2.7.0 tx with paid 0
+     (manually completed, never finalized) does NOT match — its
+     dollars legitimately come from carriedIn. Anything else is left
+     alone and reported in `skipped`. */
+  function repairV270Carried(db) {
+    const repaired = [], skipped = [], cleaned = [];
+    if (!db || !Array.isArray(db.tx)) return { repaired, skipped, cleaned };
+    const custNameOf = (id) => { const c = (db.customers || []).find(x => x.id === id); return (c && c.name) || ''; };
+    /* Newest first — see the chain note above. */
+    for (const tx of [...db.tx].reverse()) {
+      if (!tx || typeof tx !== 'object') continue;
+      if (!Array.isArray(tx.carriedFrom) || !tx.carriedFrom.length) continue;
+      const base = { txId: tx.id, customerId: tx.customerId, customerName: custNameOf(tx.customerId) };
+      /* Pattern 2 first: already-finalized v2.7.0 tx with stale
+         carriedIn (Completed + paid > 0). Pattern 1 needs paid 0, so
+         the two patterns never overlap. */
+      if (tx.status === 'Completed' && (+tx.carriedIn || 0) > 0 && (+tx.paid || 0) > 0) {
+        const own = { rate: +tx.rate || 0, marginPct: +tx.marginPct || 0 };
+        const rm = (own.rate > 0 && own.marginPct > 0) ? own : carriedSourceRateMargin(db, tx);
+        const paidDollars = (rm.rate > 0 && rm.marginPct < 100) ? (+tx.paid * (1 - rm.marginPct / 100) / rm.rate) : 0;
+        if (paidDollars > 0 && Math.abs(paidDollars - (+tx.used || 0)) <= 0.05) {
+          const stale = +tx.carriedIn || 0;
+          delete tx.carriedIn;
+          if ((+tx.rate || 0) === 0 && rm.rate > 0) tx.rate = rm.rate;
+          if ((+tx.marginPct || 0) === 0 && rm.marginPct > 0) tx.marginPct = rm.marginPct;
+          cleaned.push({ ...base, carriedIn: stale, paidDollars: Math.round(paidDollars * 100) / 100 });
+        } else {
+          skipped.push({ ...base, reason: 'completed-stale-carriedin-unproven' });
+        }
+        continue;
+      }
+      if (!((+tx.paid || 0) === 0 && (+tx.rate || 0) === 0 && (+tx.marginPct || 0) === 0)) { skipped.push({ ...base, reason: 'not-zero-paid-rate-margin' }); continue; }
+      if (!(tx.status === 'Running' || tx.status === 'Active')) { skipped.push({ ...base, reason: 'bad-status:' + tx.status }); continue; }
+      const sources = [];
+      for (const s of tx.carriedFrom) {
+        const amt = Math.round((+(s && s.amount) || 0) * 100) / 100;
+        if (!(amt > 0)) { skipped.push({ ...base, reason: 'zero-amount-source' }); continue; }
+        const stx = (db.tx || []).find(x => x.id === (s && s.sourceTxId));
+        if (!stx) { skipped.push({ ...base, reason: 'missing-source:' + (s && s.sourceTxId) }); continue; }
+        if (stx.status !== 'Carry Forward') { skipped.push({ ...base, reason: 'source-not-carry-forward:' + stx.id }); continue; }
+        sources.push({ amount: amt, sourceTxId: stx.id, sourceName: (s && s.sourceName) || custNameOf(stx.customerId), sourcePage: (s && s.sourcePage) || stx.page || '', date: (s && s.date) || '' });
+      }
+      if (!sources.length) continue;
+      let paid = 0, rateW = 0, marginW = 0, dollars = 0;
+      const sourceDetails = [];
+      for (const s of sources) {
+        const stx = db.tx.find(x => x.id === s.sourceTxId);
+        paid += bdtForDollars(db, stx, s.amount);
+        const r = +((stx && stx.rate) || 0) || +(((db.settings || {}).baseRate) || 0);
+        const m = +((stx && stx.marginPct) || 0) || +(((db.settings || {}).marginPct) || 0);
+        rateW += s.amount * r; marginW += s.amount * m; dollars += s.amount;
+        const used = Math.round((+stx.used || 0) * 100) / 100;
+        sourceDetails.push({ sourceTxId: s.sourceTxId, sourceName: s.sourceName, amount: s.amount, sourceUsed: used, sourcePaid: bdtForDollars(db, stx, used) });
+      }
+      dollars = Math.round(dollars * 100) / 100;
+      tx.paid = Math.round(paid);
+      tx.rate = dollars > 0 ? Math.round((rateW / dollars) * 100) / 100 : 0;
+      tx.marginPct = dollars > 0 ? Math.round((marginW / dollars) * 100) / 100 : 0;
+      delete tx.carriedIn;
+      const finalized = finalizeCarriedSources(db, sources);
+      for (const s of sources) {
+        const c = (db.customers || []).find(x => x.id === tx.customerId);
+        if (c && Array.isArray(c.carriedForward)) c.carriedForward = c.carriedForward.filter(e => !(e && e.sourceTxId === s.sourceTxId));
+      }
+      repaired.push({ ...base, dollars, paid: tx.paid, rate: tx.rate, marginPct: tx.marginPct, sources: sourceDetails, finalized: finalized.map(f => f.id) });
+    }
+    return { repaired, skipped, cleaned };
   }
   function voidCarryForward(db, tx) {
     /* v2.7.1 — the still-held dollars sourced from this campaign
@@ -586,6 +866,13 @@
     for (const t of txs) {
       const k = calcTx(t, db.settings);
       paid += k.paid; margin += k.marginCost; dollars += k.dollars; used += k.used; usedShown += k.usedShown;
+      /* v2.7.2 (Item D) — Dashboard/Reports-এর মোটেও carried ডলার
+         দুইবার গোনা যাবে না (customerSummary-এর মতোই, একই dup)। */
+      const dup = unfinalizedCarriedDollars(db, t);
+      if (dup > 0 && k.dollars > 0) {
+        const frac = Math.min(1, dup / k.dollars);
+        dollars -= dup; paid -= Math.round(k.paid * frac * 100) / 100; margin -= Math.round(k.marginCost * frac * 100) / 100;
+      }
     }
     const estCost = dollars * f.avgRate;
     /* v2.5.6 — `usedShown`: দেখানোর মোট Used (Completed = পুরো প্রাপ্ত
@@ -643,6 +930,6 @@
     calcTx, fundSummary, purchaseAvgRate, customerSummary, customerActiveSummary, txStatusRank, sortTxByStatus, custStatusRank, sortCustRows, profitOf, profitSummary, profitCreditSummary,
     profitLoadSuggestion, profitAppliedAmount, dbFingerprint, messageFor, waLink, campaignDateTime,
     heldEntries, heldCredit, carryForwardLeftover, applyCarryForward, voidCarryForward, consumeHeldEntry,
-    bdtForDollars, carryForwardSplit, finalizeCarriedSources,
+    bdtForDollars, carryForwardSplit, finalizeCarriedSources, repairV270Carried,
   };
 });

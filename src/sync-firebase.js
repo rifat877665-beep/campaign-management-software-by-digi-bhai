@@ -574,6 +574,55 @@
     return provider;
   }
 
+  /* v2.7.2 (Item A) — পপ-আপ সিরিয়াল + সঠিক পপ-আপ + এরর থেকে টোকেন।
+     দুটি আলাদা আসল বাগ একসঙ্গে bridge-কে মারছিল (ব্যবহারকারীর
+     রিপোর্ট, 10 Dec 2026 ~07:04: cycleSkipped not-linked —
+     auth/credential-already-in-use আর auth/cancelled-popup-request):
+     (1) Firebase একসঙ্গে একটাই পপ-আপ রাখে — দ্বিতীয় পপ-আপ প্রথমটাকে
+     auth/cancelled-popup-request দিয়ে বাতিল করে। বুটের স্বয়ংক্রিয়
+     চক্র + হাতে Command Check + 401-পরবর্তী recovery — তিনটি পথই
+     একই সময়ে পপ-আপ খুলতে পারত। runPopupAuth সব Firebase পপ-আপকে
+     এক লাইনে দাঁড় করায় (single-flight চেইন): দ্বিতীয় চেষ্টা
+     প্রথমটির শেষের জন্য অপেক্ষা করে, বাতিল করে না।
+     (2) সাইন-ইন করা ব্যবহারকারীর টোকেন তাজা করতে linkWithPopup
+     ভুল কল: Google অ্যাকাউন্ট আগেই লিঙ্ক থাকলে linkWithPopup
+     টোকেন না দিয়ে auth/credential-already-in-use বা
+     auth/provider-already-linked ছোড়ে — নীরব পথেও, interactive
+     পথেও, চিরকাল। সঠিক কল reauthenticateWithPopup (একই
+     ব্যবহারকারীকে আবার Google দিয়ে যাচাই — অন্য ব্যবহারকারীর
+     credential হলে কোনো user-switch ছাড়াই একই এরর আসে, টোকেন
+     ছাড়া)। SDK-তে reauthenticateWithPopup না থাকলে আগের
+     linkWithPopup পথেই ফেরা হয়।
+     (3) credential-already-in-use / provider-already-linked এররের
+     সঙ্গেই তাজা OAuth credential আসে (error.credential /
+     credentialFromError) — bridge-এর আসলে দরকার Drive টোকেনটাই,
+     লিঙ্কটা নয়। tokenFromAuthError সেখান থেকে accessToken বের করে
+     (না থাকলে null — তখন আসল এররই ওপরে যায়, ভুয়া টোকেন নয়)। */
+  let _popupChain = Promise.resolve();
+  function runPopupAuth(fn) {
+    const p = _popupChain.then(fn, fn);
+    _popupChain = p.catch(() => {});
+    return p;
+  }
+  function tokenFromAuthError(e) {
+    try {
+      let cred = null;
+      if (_authMod && _authMod.GoogleAuthProvider && typeof _authMod.GoogleAuthProvider.credentialFromError === 'function') cred = _authMod.GoogleAuthProvider.credentialFromError(e);
+      if (!cred && e && e.credential) cred = e.credential;
+      const tok = cred && cred.accessToken ? String(cred.accessToken) : null;
+      return tok || null;
+    } catch (_) { return null; }
+  }
+  async function popupReauthOrLink(user, provider) {
+    if (_authMod && typeof _authMod.reauthenticateWithPopup === 'function') {
+      return runPopupAuth(() => _authMod.reauthenticateWithPopup(user, provider));
+    }
+    if (!_authMod || !_authMod.linkWithPopup || typeof _authMod.linkWithPopup !== 'function') {
+      const e = new Error('operation-not-supported'); e.code = 'auth/operation-not-supported'; throw e;
+    }
+    return runPopupAuth(() => _authMod.linkWithPopup(user, provider));
+  }
+
   /* --- নেটিভ Google লগইন (v2.3.3, A) — Android/Capacitor-এ ডিভাইসের
      অ্যাকাউন্ট পিকার। ভেন্ডর করা প্লাগইন
      (@codetrix-studio/capacitor-google-auth@3.4.0-rc.4-এর fork,
@@ -771,7 +820,7 @@
         await _authMod.signInWithRedirect(a, provider);
         return { pendingRedirect: true };
       }
-      const cred = await _authMod.signInWithPopup(a, provider);
+      const cred = await runPopupAuth(() => _authMod.signInWithPopup(a, provider));
       captureGoogleToken(cred);
       return { uid: cred.user.uid, email: cred.user.email || '' };
     });
@@ -800,7 +849,7 @@
         await _authMod.linkWithRedirect(user, provider);
         return { pendingRedirect: true };
       }
-      const res = await _authMod.linkWithPopup(user, provider);
+      const res = await runPopupAuth(() => _authMod.linkWithPopup(user, provider));
       captureGoogleToken(res);
       return { uid: res.user.uid, email: res.user.email || '' };
     });
@@ -890,19 +939,26 @@
     }
     try {
       if (a.currentUser) {
-        if (!_authMod.linkWithPopup || typeof _authMod.linkWithPopup !== 'function') {
-          const e = new Error('operation-not-supported'); e.code = 'auth/operation-not-supported'; throw e;
-        }
-        const res = await _authMod.linkWithPopup(a.currentUser, provider);
+        /* v2.7.2 (Item A) — reauthenticateWithPopup: আগেই লিঙ্ক থাকা
+           Google অ্যাকাউন্টে linkWithPopup টোকেন দেয় না, এরর দেয়। */
+        const res = await popupReauthOrLink(a.currentUser, provider);
         captureGoogleToken(res);
         if (_googleAccessToken) { _driveTokenMissing = false; return _googleAccessToken; }
         throw noTokenError();
       }
-      const res = await _authMod.signInWithPopup(a, provider);
+      const res = await runPopupAuth(() => _authMod.signInWithPopup(a, provider));
       captureGoogleToken(res);
       if (_googleAccessToken) { _driveTokenMissing = false; return _googleAccessToken; }
       throw noTokenError();
     } catch (e) {
+      /* v2.7.2 (Item A) — credential-already-in-use /
+         provider-already-linked: Google অ্যাকাউন্ট আগেই লিঙ্ক আছে,
+         কিন্তু এররের সঙ্গেই তাজা OAuth টোকেন এসেছে — সেটাই Drive-এর
+         দরকার (লিঙ্ক নয়)। টোকেন না থাকলে আসল এররই ওপরে যায়। */
+      if (e && (e.code === 'auth/credential-already-in-use' || e.code === 'auth/provider-already-linked')) {
+        const tok = tokenFromAuthError(e);
+        if (tok) { _googleAccessToken = tok; _driveTokenMissing = false; return tok; }
+      }
       if (e && e.code === 'auth/account-exists-with-different-credential' && e.credential && a.currentUser) {
         await linkGoogleWithPendingCredential(e.credential, modules);
         if (_googleAccessToken) { _driveTokenMissing = false; return _googleAccessToken; }
@@ -929,16 +985,24 @@
     try {
       let res;
       if (a.currentUser) {
-        if (!_authMod.linkWithPopup || typeof _authMod.linkWithPopup !== 'function') return null;
-        res = await _authMod.linkWithPopup(a.currentUser, provider);
+        /* v2.7.2 (Item A) — নীরব পথেও reauthenticate: আগেই লিঙ্ক
+           থাকলে linkWithPopup এখানেও credential-already-in-use
+           ছুড়ত (v2.5.8-এর নীরব পথ তাই কখনো সফল হতে পারত না)। */
+        res = await popupReauthOrLink(a.currentUser, provider);
       } else {
         if (!_authMod.signInWithPopup || typeof _authMod.signInWithPopup !== 'function') return null;
-        res = await _authMod.signInWithPopup(a, provider);
+        res = await runPopupAuth(() => _authMod.signInWithPopup(a, provider));
       }
       const tok = captureGoogleToken(res);
       if (tok) { _driveTokenMissing = false; return tok; }
       return null;
     } catch (e) {
+      /* v2.7.2 (Item A) — নীরব পপ-আপেও already-linked এররের সঙ্গে
+         তাজা টোকেন এলে সেটা নেওয়া হয় (null ফেরানো নয়)। */
+      if (e && (e.code === 'auth/credential-already-in-use' || e.code === 'auth/provider-already-linked')) {
+        const tok = tokenFromAuthError(e);
+        if (tok) { _googleAccessToken = tok; _driveTokenMissing = false; return tok; }
+      }
       return null;
     }
   }

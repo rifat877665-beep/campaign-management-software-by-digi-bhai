@@ -263,12 +263,12 @@ check('NEW Spend buttons added unchanged to profile + PC customers row', () => {
 /* ---------- Versions ---------- */
 check('V1 version is 2.5.6 / code 29 everywhere', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '2.7.1');
+  assert.strictEqual(pkg.version, '2.7.2');
   const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-  assert.ok(gradle.includes('versionCode 35') && gradle.includes('versionName "2.7.1"'));
+  assert.ok(gradle.includes('versionCode 36') && gradle.includes('versionName "2.7.2"'));
   const main = fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8');
-  assert.ok(main.includes('error.html?v=2.7.1'));
-  assert.ok(htmlSrc.includes('Version 2.7.1'));
+  assert.ok(main.includes('error.html?v=2.7.2'));
+  assert.ok(htmlSrc.includes('Version 2.7.2'));
   assert.ok(!appSrc.includes("'2.5.2'"), 'no stale 2.5.2 fallback in app.js');
 });
 

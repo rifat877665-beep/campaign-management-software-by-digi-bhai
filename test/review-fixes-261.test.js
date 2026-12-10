@@ -1,5 +1,5 @@
 'use strict';
-/* CM Software v2.7.1 — অ্যালার্ম কাস্টম-নোট ফিক্স (integration checks)।
+/* CM Software v2.7.2 — অ্যালার্ম কাস্টম-নোট ফিক্স (integration checks)।
    ব্যবহারকারীর রিপোর্ট (ground truth): কাস্টম নোট লেখা যেত না — শুধু
    ৮টি চিপের নোট থাকত। প্রমাণিত কারণ (INVESTIGATION-261): ডায়ালগে
    নোটের input ছিল চিপের নিচে + ফোল্ডের নিচে (PC-তে sticky footer-এর
@@ -13,7 +13,7 @@
    - D7: settled → Completed মাইগ্রেশনে অ্যালার্ম বন্ধ (ফ্ল্যাগ মাত্র)।
    - D8: অব্যবহৃত `isDue` export তোলা; Core.ensure নোট 200-এ slice।
    - D1: NOT REPRODUCED — ব্যানারে কোনো ফিক্স নেই (ইচ্ছাকৃত)।
-   - ভার্সন স্ট্যাম্প: 2.7.1 / versionCode 35 সব জায়গায়।
+   - ভার্সন স্ট্যাম্প: 2.7.2 / versionCode 36 সব জায়গায়।
    - কোনো Portable উল্লেখ নেই; core.js-এর টাকার গণিত ছোঁয়া হয়নি। */
 const assert = require('assert');
 const fs = require('fs');
@@ -45,19 +45,19 @@ const pending = [];
 function chk(name, fn) { pending.push(check(name, fn)); }
 
 /* ---------- ভার্সন স্ট্যাম্প ---------- */
-chk('version: package.json 2.7.1', () => { assert.strictEqual(pkg.version, '2.7.1'); });
-chk('version: build.gradle versionCode 35 / versionName 2.7.1', () => {
-  assert.ok(/versionCode 35/.test(gradleSrc), 'versionCode 35');
-  assert.ok(/versionName "2.7.1"/.test(gradleSrc), 'versionName 2.7.1');
+chk('version: package.json 2.7.2', () => { assert.strictEqual(pkg.version, '2.7.2'); });
+chk('version: build.gradle versionCode 36 / versionName 2.7.2', () => {
+  assert.ok(/versionCode 36/.test(gradleSrc), 'versionCode 36');
+  assert.ok(/versionName "2.7.2"/.test(gradleSrc), 'versionName 2.7.2');
 });
-chk('version: app.js fallbacks + index.html verTxt 2.7.1', () => {
-  assert.ok(appSrc.includes("'2.7.1'"), 'app.js 2.7.1 fallback');
-  assert.ok(htmlSrc.includes('Version 2.7.1'), 'index.html Version 2.7.1');
-  assert.ok(mainJavaSrc.includes('?v=2.7.1'), 'MainActivity ?v=2.7.1');
+chk('version: app.js fallbacks + index.html verTxt 2.7.2', () => {
+  assert.ok(appSrc.includes("'2.7.2'"), 'app.js 2.7.2 fallback');
+  assert.ok(htmlSrc.includes('Version 2.7.2'), 'index.html Version 2.7.2');
+  assert.ok(mainJavaSrc.includes('?v=2.7.2'), 'MainActivity ?v=2.7.2');
 });
-chk('version: drive-updater APP_VERSION 2.7.1 / code 35', () => {
-  assert.ok(driveUpdaterSrc.includes("APP_VERSION = '2.7.1'"), 'APP_VERSION 2.7.1');
-  assert.ok(/APP_VERSION_CODE = 35/.test(driveUpdaterSrc), 'APP_VERSION_CODE 34');
+chk('version: drive-updater APP_VERSION 2.7.2 / code 36', () => {
+  assert.ok(driveUpdaterSrc.includes("APP_VERSION = '2.7.2'"), 'APP_VERSION 2.7.2');
+  assert.ok(/APP_VERSION_CODE = 36/.test(driveUpdaterSrc), 'APP_VERSION_CODE 34');
 });
 
 /* ---------- মূল ফিক্স: ডায়ালগে কাস্টম নোটের input চিপের ওপরে ---------- */

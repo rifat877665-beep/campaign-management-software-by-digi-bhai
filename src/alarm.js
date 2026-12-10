@@ -39,6 +39,19 @@
   ];
   var SNOOZE_HOURS = [1, 2, 3]; /* ১০ মিনিট নয় — ব্যবহারকারীর সিদ্ধান্ত */
   var ACTION_TYPE_ID = 'ALARM';
+  /* v2.7.2 (Item B) — অ্যালার্মের নিজস্ব নোটিফিকেশন চ্যানেল:
+     প্লাগইনের ডিফল্ট চ্যানেল IMPORTANCE_DEFAULT (৩) — শব্দ বাজে
+     ঠিকই, কিন্তু heads-up ছাড়া, সহজে চোখ এড়ায়। অ্যালার্মের চ্যানেল
+     IMPORTANCE_HIGH (৪): heads-up ব্যানার + শব্দ + ভাইব্রেশন।
+     চ্যানেল একবার তৈরি হলে Android তার importance/শব্দ/ভাইব্রেশন
+     আর বদলাতে দেয় না (অ্যাপ ডাটা না মুছলে) — তাই id/importance
+     এখানে স্থির। sound দেওয়া হয় না: sound না দিলে প্লাগইন
+     setSound ডাকে না, চ্যানেল Android-এর ডিফল্ট নোটিফিকেশন শব্দই
+     পায় (প্লাগইনের ডিফল্ট চ্যানেলও একইভাবে শব্দ পায়)।
+     ফুল-স্ক্রিন ringing অ্যালার্ম নয় — অনুমোদিত নকশা
+     (notification-style, শব্দ+ভাইব্রেশনসহ) একই আছে। */
+  var ALARM_CHANNEL_ID = 'cm-alarm';
+  var ALARM_CHANNEL_IMPORTANCE = 4;
   var MISSED_AFTER_MS = 5 * 60 * 1000; /* ফোনে ইন-অ্যাপ safety net:
     OS নোটিফিকেশন বাজার ৫ মিনিট পরেও অ্যালার্ম enabled থাকলে (সোয়াইপ
     করে সরিয়ে দেওয়া হয়েছে) অ্যাপ খুললে ব্যানার দেখাবে। */
@@ -159,6 +172,24 @@
   function isNativeAlarmAvailable() { return !!getPlugin(); }
 
   var actionTypesRegistered = false;
+  var alarmChannelRegistered = false;
+  async function ensureAlarmChannel(plugin, labels) {
+    if (alarmChannelRegistered) return true;
+    if (!plugin || typeof plugin.createChannel !== 'function') { alarmChannelRegistered = true; return false; }
+    var L = labels || {};
+    try {
+      await plugin.createChannel({
+        id: ALARM_CHANNEL_ID,
+        name: L.channelName || 'Campaign alarm',
+        description: L.channelDesc || 'Campaign reminders — rings with sound and vibration.',
+        importance: ALARM_CHANNEL_IMPORTANCE,
+        vibration: true,
+        lights: true
+      });
+    } catch (e) { /* চ্যানেল না হলে ডিফল্ট চ্যানেলেই শিডিউল হবে */ }
+    alarmChannelRegistered = true;
+    return true;
+  }
   async function ensureActionTypes(plugin, labels) {
     if (actionTypesRegistered) return true;
     var L = labels || {};
@@ -194,12 +225,14 @@
         if (!req || req.display !== 'granted') return { ok: false, reason: 'permission-denied' };
       }
       await ensureActionTypes(plugin, labels);
+      await ensureAlarmChannel(plugin, labels);
       var p = payload(tx, ownerName);
       await plugin.schedule({
         notifications: [{
           id: p.id,
           title: p.title,
           body: p.body,
+          channelId: ALARM_CHANNEL_ID,
           schedule: { at: new Date(a.fireAt), allowWhileIdle: true },
           actionTypeId: ACTION_TYPE_ID,
           extra: p.extra
@@ -288,6 +321,9 @@
     PRESET_NOTES: PRESET_NOTES,
     SNOOZE_HOURS: SNOOZE_HOURS,
     ACTION_TYPE_ID: ACTION_TYPE_ID,
+    ALARM_CHANNEL_ID: ALARM_CHANNEL_ID,
+    ALARM_CHANNEL_IMPORTANCE: ALARM_CHANNEL_IMPORTANCE,
+    ensureAlarmChannel: ensureAlarmChannel,
     MISSED_AFTER_MS: MISSED_AFTER_MS,
     formatFireTime: formatFireTime,
     normalizeAlarm: normalizeAlarm,

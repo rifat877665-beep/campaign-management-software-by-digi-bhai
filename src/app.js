@@ -54,6 +54,11 @@ let testUpdaterFetch = null, testUpdaterApiUrl = null;
 const t = (...a) => I18n.t(...a);
 const $ = (s, r = document) => r.querySelector(s);
 let db = null, meta = {}, view = 'dashboard';
+/* v2.7.2 — one-time carry-forward repair: the toast KEY + count are
+   stashed here during init (before the first render) and translated +
+   shown after render() — translating here would always be Bangla, since
+   this runs before applyLanguage(). */
+let pendingRepairToast272 = null;
 /* v2.2.0 Phase D — MCP: profileOpenId = প্রোফাইল মোডাল খোলা থাকলে সেই
    কাস্টমারের id (get_screen_state-এর selectedCustomer); 
    pendingExternalReload = বাইরে থেকে (MCP) ডাটা বদলেছে কিন্তু মোডাল
@@ -2990,11 +2995,11 @@ async function viewSettings(v, top) {
      ইমপোর্ট → WhatsApp টেমপ্লেট → Diagnostics (ভাঁজ করা) → Delete
      (একদম নিচে)। কিছুই মোছা হয়নি — শুধু সাজানো হয়েছে। */
   v.innerHTML = `<div class="set-stack">
-  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.1')}</span></div>
+  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.2')}</span></div>
     <div class="about-logo"><img src="assets/logo-full.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))}</p>
     <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
-    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.1')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint" style="margin-top:6px">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
+    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.2')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint" style="margin-top:6px">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
     ${updaterState.downloading ? `<div class="row" style="margin-top:8px;align-items:center;gap:8px"><progress id="updProgress" max="100" value="0" style="flex:1;height:14px"></progress><span id="updProgressTxt" class="muted">${esc(t('upd.downloading'))}</span></div>` : ''}
     <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
     ${updaterState.downloadedPath && String(updaterState.downloadedPath).startsWith('browser:') ? `<p class="hint">${esc(t('upd.browserDownloading'))}</p>` : (updaterState.downloadedPath ? `<p class="hint">${esc(t('upd.manualFile'))}: ${esc(updaterState.downloadedPath)}<br>${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : (updaterState.status === 'available' ? `<p class="hint">${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : ''))}
@@ -3254,6 +3259,18 @@ async function doRestore(res, label) {
   else await doBackupWeb();
   db = C.ensure(d);
   Store.ensureSyncMeta(db);
+  /* v2.7.2 — a restored backup may still hold v2.7.0-broken carry
+     records: repair them here too (same idempotent pattern match);
+     the commit() below saves + syncs them, one audit entry per pair. */
+  try {
+    const rep272 = C.repairV270Carried(db);
+    for (const rp of rep272.repaired) {
+      for (const s of rp.sources) audit('cf.repair', rp.customerName + ': v2.7.0 carry-forward repaired — new Paid ৳' + N(rp.paid) + ' for $' + rp.dollars.toFixed(2) + '; source Completed (Used $' + s.sourceUsed.toFixed(2) + ', Paid ৳' + N(s.sourcePaid) + ')');
+    }
+    for (const cl of (rep272.cleaned || [])) {
+      audit('cf.repair', cl.customerName + ': v2.7.0 carry-forward cleanup — stale carried-in $' + cl.carriedIn.toFixed(2) + ' removed from the finalized campaign');
+    }
+  } catch (e) { /* repair never blocks restore */ }
   /* রিস্টোর করা রেকর্ডও সিঙ্কে উঠতে হবে: সবাইকে outbox-এ তোলা হয়
      (updatedAt না বদলে) আর lastPulledAt শূন্য করা হয়, যাতে পরের সিঙ্ক
      পুরো push + পুরো pull করে। নইলে রিস্টোর করা ডাটা শুধু এই ডিভাইসেই
@@ -3625,7 +3642,7 @@ function showInvoice(custId) {
 const alarmBannerShownIds = new Set();
 let alarmCheckTimer = null;
 function alarmLabels() {
-  return { dismiss: t('alarm.dismiss'), snooze1: t('alarm.snooze1'), snooze2: t('alarm.snooze2'), snooze3: t('alarm.snooze3') };
+  return { dismiss: t('alarm.dismiss'), snooze1: t('alarm.snooze1'), snooze2: t('alarm.snooze2'), snooze3: t('alarm.snooze3'), channelName: t('alarm.channelName'), channelDesc: t('alarm.channelDesc') };
 }
 async function scheduleAlarmForTx(tx) {
   if (!Alarm || !tx) return { ok: false, reason: 'no-alarm-module' };
@@ -4716,6 +4733,53 @@ window.addEventListener('offline', () => updateSyncPill());
     const r = await Store.load(); meta = r;
     db = C.ensure(r.db);
     Store.ensureSyncMeta(db);
+    /* v2.7.2 — ONE-TIME REPAIR of carry-funded campaigns created by
+       v2.7.0 (paid ৳0 + source never finalized). Runs on every launch;
+       the pattern match in repairV270Carried makes it idempotent (a
+       second launch finds nothing to repair). Repaired records are
+       queued for sync so the fix reaches the other device, one audit
+       entry is written per repaired pair, and a short toast is shown
+       after the first render (stashed in pendingRepairToast272). On
+       the very first v2.7.2 launch with nothing broken the toast says
+       so once (flag _v272RepairChecked); later launches stay silent
+       when there is nothing to repair. A repair NEVER blocks launch:
+       any error here is swallowed and the app starts with the data
+       as loaded. */
+    try {
+      const rep272 = C.repairV270Carried(db);
+      const firstCheck272 = !db.settings._v272RepairChecked;
+      const fixed272 = rep272.repaired.length + (rep272.cleaned || []).length;
+      if (rep272.repaired.length) {
+        for (const rp of rep272.repaired) {
+          for (const s of rp.sources) audit('cf.repair', rp.customerName + ': v2.7.0 carry-forward repaired — new Paid ৳' + N(rp.paid) + ' for $' + rp.dollars.toFixed(2) + '; source Completed (Used $' + s.sourceUsed.toFixed(2) + ', Paid ৳' + N(s.sourcePaid) + ')');
+          Sync.markChanged(db, 'tx', rp.txId);
+          for (const s of rp.sources) Sync.markChanged(db, 'tx', s.sourceTxId);
+          Sync.markChanged(db, 'customers', rp.customerId);
+        }
+      }
+      /* v2.7.2 (Item D, chains) — already-finalized v2.7.0 txs whose
+         stale carriedIn was cleaned: same audit + sync treatment. */
+      for (const cl of (rep272.cleaned || [])) {
+        audit('cf.repair', cl.customerName + ': v2.7.0 carry-forward cleanup — stale carried-in $' + cl.carriedIn.toFixed(2) + ' removed from the finalized campaign');
+        Sync.markChanged(db, 'tx', cl.txId);
+        Sync.markChanged(db, 'customers', cl.customerId);
+      }
+      /* v2.7.2 — the toast TEXT is resolved at the show site below, not
+         here: this block runs before applyLanguage(), so t() here would
+         always use the I18n default (Bangla) even for English users
+         (caught by the headless smoke: the EN seed saw a Bangla toast).
+         Only the key + count are stashed; translation happens after
+         render(), when the user's language is applied. */
+      if (fixed272) {
+        pendingRepairToast272 = { key: 'cf.repairDone', n: fixed272 };
+      } else if (firstCheck272) {
+        pendingRepairToast272 = { key: 'cf.repairNone' };
+      }
+      if (firstCheck272 || fixed272) {
+        db.settings._v272RepairChecked = true;
+        await Store.save(db);
+      }
+    } catch (e) { /* repair never blocks launch */ }
     devicePlatform = (r && r.platform) || (window.Capacitor ? 'capacitor' : 'web');
     if (!db.settings.language) db.settings.language = 'bn';
     applyLanguage(db.settings.language);
@@ -4790,6 +4854,14 @@ window.addEventListener('offline', () => updateSyncPill());
     // লগইন হলেই adapter বসবে (onAuthChanged callback)।
   } catch (e) { /* সিঙ্ক ছাড়াই চলবে */ }
   render();
+  /* v2.7.2 — repair toast, shown once the UI is up (see init). The text
+     is translated HERE (after applyLanguage + render), not where it was
+     stashed — otherwise it would always be Bangla. */
+  if (pendingRepairToast272) {
+    const m272 = pendingRepairToast272;
+    toast(m272.key === 'cf.repairDone' ? t('cf.repairDone').replace('{n}', String(m272.n)) : t('cf.repairNone'), false, 6000);
+    pendingRepairToast272 = null;
+  }
   ensureDefaultLogoDataUrl(); /* v2.5.9 (item 47a): ডিফল্ট লোগো data URL হিসেবে preload — প্রথম রসিদ/PDF-এই লোগো থাকে */
   scheduleDailyReport(); /* v2.3.0 Phase 2 (H1): নির্ধারিত সময়ে দৈনিক ব্যালেন্স রিপোর্ট — শুধু অ্যাপ খোলা থাকলে */
   scheduleIntervalCheck(); /* v2.3.1 (H1): প্রতি ইন্টারভালে লোকাল ব্যালেন্স চেক + $৫ সতর্কতা — শুধু অ্যাপ খোলা থাকলে */

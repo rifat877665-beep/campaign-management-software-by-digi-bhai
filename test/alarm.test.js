@@ -164,6 +164,7 @@ function mockPlugin() {
     checkPermissions: async () => { calls.permCheck = (calls.permCheck || 0) + 1; return { display: 'granted' }; },
     requestPermissions: async () => ({ display: 'granted' }),
     registerActionTypes: async (opts) => { calls.actionTypes = opts; return {}; },
+    createChannel: async (opts) => { (calls.channels = calls.channels || []).push(opts); return {}; },
     schedule: async (opts) => { calls.schedule.push(opts); return { notifications: opts.notifications }; },
     cancel: async (opts) => { calls.cancel.push(opts); return {}; },
     checkExactNotificationSetting: async () => ({ status: 'granted' }),
@@ -182,6 +183,56 @@ async function withMock(fn) {
 (async () => {
   let n = 0;
   async function aok(name, fn) { await fn(); n++; console.log('  PASS ' + name); }
+
+  /* v2.7.2 (Item B) — alarm channel: fresh modules (the one-time
+     channel/action-type flags are module state; the shared module
+     below must stay pristine for the existing schedule checks). */
+  await aok('v2.7.2 alarm channel: schedule creates a HIGH-importance channel (id cm-alarm, importance 4, vibration on) and posts to it', async () => {
+    delete require.cache[require.resolve('../src/alarm.js')];
+    const AlarmFresh = require('../src/alarm.js');
+    await withMock(async (calls) => {
+      const tx = { id: 'tx-9', alarm: { enabled: true, fireAt: new Date(2026, 11, 10, 15, 0, 0).getTime(), note: 'খরচ চেক করতে হবে', mode: 'date' } };
+      const r = await AlarmFresh.schedule(tx, 'Aslam', { channelName: 'Campaign alarm', channelDesc: 'Campaign reminders' });
+      eq(r.ok, true);
+      eq(AlarmFresh.ALARM_CHANNEL_ID, 'cm-alarm');
+      eq(AlarmFresh.ALARM_CHANNEL_IMPORTANCE, 4);
+      eq((calls.channels || []).length, 1);
+      eq(calls.channels[0].id, 'cm-alarm');
+      eq(calls.channels[0].importance, 4);
+      eq(calls.channels[0].vibration, true);
+      eq(calls.channels[0].name, 'Campaign alarm');
+      const notif = calls.schedule[0].notifications[0];
+      eq(notif.channelId, 'cm-alarm');
+      /* Second schedule reuses the channel — createChannel runs once. */
+      const tx2 = { id: 'tx-10', alarm: { enabled: true, fireAt: new Date(2026, 11, 10, 16, 0, 0).getTime(), note: '', mode: 'date' } };
+      await AlarmFresh.schedule(tx2, 'Aslam');
+      eq((calls.channels || []).length, 1);
+      eq(calls.schedule[1].notifications[0].channelId, 'cm-alarm');
+    });
+  });
+  await aok('v2.7.2 alarm channel: plugin without createChannel (or a failing one) still schedules — the default channel is the fallback', async () => {
+    /* Fresh module: the one-time channel flag is module state, so a
+       fresh require is needed to exercise the no-createChannel path. */
+    delete require.cache[require.resolve('../src/alarm.js')];
+    const AlarmFresh = require('../src/alarm.js');
+    await withMock(async (calls) => {
+      delete global.window.Capacitor.Plugins.LocalNotifications.createChannel;
+      const tx = { id: 'tx-11', alarm: { enabled: true, fireAt: new Date(2026, 11, 10, 15, 0, 0).getTime(), note: '', mode: 'date' } };
+      const r = await AlarmFresh.schedule(tx, 'Aslam');
+      eq(r.ok, true);
+      eq(calls.schedule.length, 1);
+      eq(calls.schedule[0].notifications[0].channelId, 'cm-alarm');
+    });
+    delete require.cache[require.resolve('../src/alarm.js')];
+    const AlarmFresh2 = require('../src/alarm.js');
+    await withMock(async (calls) => {
+      global.window.Capacitor.Plugins.LocalNotifications.createChannel = async () => { throw new Error('no channel'); };
+      const tx = { id: 'tx-12', alarm: { enabled: true, fireAt: new Date(2026, 11, 10, 15, 0, 0).getTime(), note: '', mode: 'date' } };
+      const r = await AlarmFresh2.schedule(tx, 'Aslam');
+      eq(r.ok, true, 'a throwing createChannel never blocks the schedule');
+      eq(calls.schedule.length, 1);
+    });
+  });
 
   await aok('schedule: OS call carries id/title/body (name->note->time), at + allowWhileIdle, actionTypeId', async () => {
     await withMock(async (calls) => {

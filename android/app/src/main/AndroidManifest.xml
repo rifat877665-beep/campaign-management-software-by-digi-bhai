@@ -42,10 +42,13 @@
          RECEIVE_BOOT_COMPLETED (re-schedule alarms after a reboot),
          WAKE_LOCK (wake the device to post the alarm). The plugin's own
          manifest declares the first three except SCHEDULE_EXACT_ALARM,
-         which the app itself must declare (plugin docs). -->
+         which the app itself must declare (plugin docs).
+         v2.7.2 (Item B) — VIBRATE: the alarm channel vibrates; declaring
+         it is the standard permission for alarm vibration. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 </manifest>
