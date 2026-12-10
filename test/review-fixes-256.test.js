@@ -14,7 +14,7 @@
    the Reports monthly list; the .pr-name CSS conflict (nowrap/ellipsis
    vs -webkit-box line-clamp:2) is resolved to one single-line ellipsis
    rule. PC tables unchanged; settlement model, updater, login and fund
-   accounting untouched. Version 2.7.2 / versionCode 36. */
+   accounting untouched. Version 2.7.3 / versionCode 37. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -86,16 +86,16 @@ check('PC dashboard recent table unchanged (tablewrap, same columns + profile bu
   assert.ok(appSrc.includes('<td class="act"><button class="btn sm" data-act="profile" data-id="${tx.customerId}">'), 'PC table keeps the View Profile button');
 });
 
-/* ---------- 5. Version 2.7.2 / versionCode 36 everywhere ---------- */
-check('version 2.7.2 / versionCode 36 stamped everywhere; no Portable', () => {
-  assert.strictEqual(pkg.version, '2.7.2', 'package.json version');
-  assert.strictEqual(DU.APP_VERSION, '2.7.2', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 36, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 36\b/.test(gradle), 'build.gradle versionCode 36');
-  assert.ok(/versionName "2.7.2"/.test(gradle), 'build.gradle versionName 2.7.2');
-  assert.ok(htmlSrc.includes('Version 2.7.2'), 'index.html verTxt 2.5.6');
-  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.2'"), 'app.js fallback version 2.7.2');
-  assert.ok(mainJava.includes('?v=2.7.2'), 'MainActivity error.html ?v=2.7.2');
+/* ---------- 5. Version 2.7.3 / versionCode 37 everywhere ---------- */
+check('version 2.7.3 / versionCode 37 stamped everywhere; no Portable', () => {
+  assert.strictEqual(pkg.version, '2.7.3', 'package.json version');
+  assert.strictEqual(DU.APP_VERSION, '2.7.3', 'drive-updater APP_VERSION');
+  assert.strictEqual(DU.APP_VERSION_CODE, 37, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 37\b/.test(gradle), 'build.gradle versionCode 37');
+  assert.ok(/versionName "2.7.3"/.test(gradle), 'build.gradle versionName 2.7.3');
+  assert.ok(htmlSrc.includes('Version 2.7.3'), 'index.html verTxt 2.5.6');
+  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.3'"), 'app.js fallback version 2.7.3');
+  assert.ok(mainJava.includes('?v=2.7.3'), 'MainActivity error.html ?v=2.7.3');
   assert.ok(!/portable/i.test(JSON.stringify(pkg.scripts || {})), 'no Portable in package scripts');
 });
 

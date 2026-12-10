@@ -400,6 +400,10 @@ async function doSync(manual, opts) {
   try {
     const r = await Sync.syncNow(db, syncAdapter);
     if (r.ok) {
+      /* v2.7.3 — push-এ কোনো ফিল্ড মুছে দেওয়া হয়ে থাকলে (deleteField
+         সেন্টিনেল) সেটা অডিটে লেখা হয় — ভবিষ্যতে কোনো delete আবার না
+         পৌঁছালে এখানেই ধরা পড়বে। */
+      for (const fd of (r.fieldDeletions || [])) audit('sync.fieldDelete', fd.type + ' ' + fd.id + ': deleted field(s) propagated to cloud — ' + fd.fields.join(', '));
       if (db.settings) { try { await syncAdapter.pushSettings(db.settings); } catch (e) { /* settings sync best-effort */ } }
       await Store.save(db);
       /* v2.2.0 Phase C: সফল সিঙ্কে ডিভাইস-রেকর্ড লেখা (৫ মিনিটে ১ বার
@@ -2995,11 +2999,11 @@ async function viewSettings(v, top) {
      ইমপোর্ট → WhatsApp টেমপ্লেট → Diagnostics (ভাঁজ করা) → Delete
      (একদম নিচে)। কিছুই মোছা হয়নি — শুধু সাজানো হয়েছে। */
   v.innerHTML = `<div class="set-stack">
-  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.2')}</span></div>
+  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.3')}</span></div>
     <div class="about-logo"><img src="assets/logo-full.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))}</p>
     <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
-    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.2')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint" style="margin-top:6px">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
+    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.3')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint" style="margin-top:6px">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
     ${updaterState.downloading ? `<div class="row" style="margin-top:8px;align-items:center;gap:8px"><progress id="updProgress" max="100" value="0" style="flex:1;height:14px"></progress><span id="updProgressTxt" class="muted">${esc(t('upd.downloading'))}</span></div>` : ''}
     <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
     ${updaterState.downloadedPath && String(updaterState.downloadedPath).startsWith('browser:') ? `<p class="hint">${esc(t('upd.browserDownloading'))}</p>` : (updaterState.downloadedPath ? `<p class="hint">${esc(t('upd.manualFile'))}: ${esc(updaterState.downloadedPath)}<br>${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : (updaterState.status === 'available' ? `<p class="hint">${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : ''))}
@@ -3269,6 +3273,16 @@ async function doRestore(res, label) {
     }
     for (const cl of (rep272.cleaned || [])) {
       audit('cf.repair', cl.customerName + ': v2.7.0 carry-forward cleanup — stale carried-in $' + cl.carriedIn.toFixed(2) + ' removed from the finalized campaign');
+    }
+  } catch (e) { /* repair never blocks restore */ }
+  /* v2.7.3 — a restored backup may still hold the stale carriedIn the
+     v2.7.2 repair could not delete (merge push): fix it here too (same
+     idempotent pattern); the commit() below saves + syncs them, one
+     audit entry per tx. */
+  try {
+    const rep273 = C.repairV273CarriedIn(db);
+    for (const rp of rep273.repaired) {
+      audit('cf.repair273', rp.customerName + ': stale carried-in $' + rp.carriedIn.toFixed(2) + ' set to $0 (paid-derived $' + rp.paidDollars.toFixed(2) + ') — dollars now counted once');
     }
   } catch (e) { /* repair never blocks restore */ }
   /* রিস্টোর করা রেকর্ডও সিঙ্কে উঠতে হবে: সবাইকে outbox-এ তোলা হয়
@@ -4777,6 +4791,33 @@ window.addEventListener('offline', () => updateSyncPill());
       }
       if (firstCheck272 || fixed272) {
         db.settings._v272RepairChecked = true;
+        await Store.save(db);
+      }
+    } catch (e) { /* repair never blocks launch */ }
+    /* v2.7.3 — ONE-TIME REPAIR of the v2.7.2 repair's leftover: the 4
+       new carry-funded txs kept a stale carriedIn because the v2.7.2
+       repair's `delete` did not survive the merge push. This repair
+       sets carriedIn = 0 (a value change — the merge carries it).
+       Same idempotent pattern, same toast mechanism (its count is
+       added to the pending 272 toast — one toast, not two), one audit
+       entry 'cf.repair273' per tx. A repair NEVER blocks launch. */
+    try {
+      const rep273 = C.repairV273CarriedIn(db);
+      const firstCheck273 = !db.settings._v273RepairChecked;
+      const fixed273 = rep273.repaired.length;
+      if (fixed273) {
+        for (const rp of rep273.repaired) {
+          audit('cf.repair273', rp.customerName + ': stale carried-in $' + rp.carriedIn.toFixed(2) + ' set to $0 (paid-derived $' + rp.paidDollars.toFixed(2) + ') — dollars now counted once');
+          Sync.markChanged(db, 'tx', rp.txId);
+          Sync.markChanged(db, 'customers', rp.customerId);
+        }
+        if (pendingRepairToast272 && pendingRepairToast272.key === 'cf.repairDone') pendingRepairToast272.n += fixed273;
+        else pendingRepairToast272 = { key: 'cf.repairDone', n: fixed273 };
+      } else if (firstCheck273 && !pendingRepairToast272) {
+        pendingRepairToast272 = { key: 'cf.repairNone' };
+      }
+      if (firstCheck273 || fixed273) {
+        db.settings._v273RepairChecked = true;
         await Store.save(db);
       }
     } catch (e) { /* repair never blocks launch */ }

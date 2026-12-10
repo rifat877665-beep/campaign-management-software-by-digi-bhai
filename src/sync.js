@@ -33,16 +33,26 @@
     return true;
   }
 
-  /* একটি রেকর্ড বদলালে outbox-এ তোলা (ডিডুপ: একই রেকর্ড একবারই থাকে)। */
-  function markChanged(db, type, id) {
+  /* একটি রেকর্ড বদলালে outbox-এ তোলা (ডিডুপ: একই রেকর্ড একবারই থাকে)।
+     v2.7.3 — deletedFields (ঐচ্ছিক): যেসব ফিল্ড রেকর্ড থেকে মুছে ফেলা
+     হয়েছে, সেগুলোর নাম — outbox এন্ট্রিতে রাখা হয় (রেকর্ডে নয়), যাতে
+     push() সেগুলোর জন্য deleteField() সেন্টিনেল লিখতে পারে। সাধারণ
+     `delete rec.field` Firestore-এর {merge:true} push-এ কখনো পৌঁছায়
+     না (লেখা ডকুমেন্টে ফিল্ডটি নেই বলে merge আগের মানই রেখে দেয় —
+     carriedIn বাগ, 10 Dec 2026)। */
+  function markChanged(db, type, id, deletedFields) {
     if (!db.syncMeta) db.syncMeta = { deviceId: '', outbox: [], tombstones: [], lastSyncAt: null, lastPulledAt: null };
     const m = db.syncMeta;
     if (!Array.isArray(m.outbox)) m.outbox = [];
     const rec = (db[type] || []).find(r => r.id === id);
     if (rec) rec.updatedAt = nowISO();
     const at = (rec && rec.updatedAt) || nowISO();
-    const ex = m.outbox.find(o => o.type === type && o.id === id);
-    if (ex) ex.updatedAt = at; else m.outbox.push({ type, id, updatedAt: at });
+    let ex = m.outbox.find(o => o.type === type && o.id === id);
+    if (ex) ex.updatedAt = at; else { ex = { type, id, updatedAt: at }; m.outbox.push(ex); }
+    if (Array.isArray(deletedFields) && deletedFields.length) {
+      if (!Array.isArray(ex.deletedFields)) ex.deletedFields = [];
+      for (const f of deletedFields) if (typeof f === 'string' && f && !ex.deletedFields.includes(f)) ex.deletedFields.push(f);
+    }
     return m.outbox.length;
   }
 
@@ -104,13 +114,19 @@
     return out;
   }
 
-  /* outbox থেকে push-এর জন্য বদলানো রেকর্ডগুলো তোলা। */
+  /* outbox থেকে push-এর জন্য বদলানো রেকর্ডগুলো তোলা। v2.7.3 —
+     deletedFields থাকলে চেঞ্জে বয়ে নেওয়া হয় (push সেগুলোকে
+     deleteField() সেন্টিনেলে বদলায়)। */
   function pendingChanges(db) {
     const m = db.syncMeta || {};
     const out = [];
     for (const o of (m.outbox || [])) {
       const rec = (db[o.type] || []).find(r => r.id === o.id);
-      if (rec) out.push({ type: o.type, record: rec });
+      if (rec) {
+        const ch = { type: o.type, record: rec };
+        if (Array.isArray(o.deletedFields) && o.deletedFields.length) ch.deletedFields = o.deletedFields.slice();
+        out.push(ch);
+      }
     }
     return { changes: out, tombstones: (m.tombstones || []).slice() };
   }
@@ -193,8 +209,9 @@
     }
     const since = m.lastPulledAt || null;
     const pending = pendingChanges(db);
+    let pushRes = null;
     if (pending.changes.length || pending.tombstones.length) {
-      await adapter.push(pending.changes, pending.tombstones);
+      pushRes = await adapter.push(pending.changes, pending.tombstones);
       clearOutbox(db, pending.changes.map(c => ({ type: c.type, id: c.record.id })));
     }
     const remote = await adapter.pull(since);
@@ -203,7 +220,9 @@
     }
     const now = nowISO();
     m.lastSyncAt = now; m.lastPulledAt = now;
-    return { ok: true, pulled: !!(remote && (remote.customers || []).length + (remote.tx || []).length + (remote.fund || []).length) };
+    /* v2.7.3 — push-এ ফিল্ড মুছে দেওয়া হয়ে থাকলে (deleteField
+       সেন্টিনেল) সেটা ফেরত দেওয়া হয়, যাতে কলার অডিট করতে পারে। */
+    return { ok: true, pulled: !!(remote && (remote.customers || []).length + (remote.tx || []).length + (remote.fund || []).length), fieldDeletions: (pushRes && pushRes.fieldDeletions) || [] };
   }
 
   return {

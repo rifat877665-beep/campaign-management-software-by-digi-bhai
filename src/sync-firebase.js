@@ -290,8 +290,28 @@
 
     async function push(changes, tombstones) {
       await init();
+      /* v2.7.3 — ফিল্ড মুছে ফেলা আসলেই ক্লাউডে পৌঁছাতে হবে: সাধারণ
+         `delete rec.field` {merge:true} push-এ কখনো পৌঁছায় না —
+         লেখা ডকুমেন্টে ফিল্ডটি নেই বলে merge আগের মানই রেখে দেয়
+         (carriedIn বাগ, 10 Dec 2026: repair-এর delete ফিরে এসে
+         ডলার দুইবার গুনেছে)। চেঞ্জে deletedFields থাকলে (Sync.
+         markChanged-এর ৪র্থ আর্গুমেন্ট) সেসব ফিল্ডে deleteField()
+         সেন্টিনেল লেখা হয় — merge সেটা প্রয়োগ করে, ফিল্ডটি মুছে
+         যায়। SDK-তে deleteField না থাকলে (পুরনো মক) মুছে ফেলা
+         সম্ভব নয় — তখন জোরে সতর্ক করা হয়, ভান করা হয় না।
+         ফেরত: { pushed, fieldDeletions } — কলার অডিট করতে পারে। */
+      const fieldDeletions = [];
       for (const c of (changes || [])) {
         const rec = { ...c.record, _syncedAt: new Date().toISOString() };
+        const del = (Array.isArray(c.deletedFields) ? c.deletedFields : []).filter(f => typeof f === 'string' && f);
+        if (del.length) {
+          if (fns && typeof fns.deleteField === 'function') {
+            for (const f of del) rec[f] = fns.deleteField();
+            fieldDeletions.push({ type: c.type, id: String(c.record.id), fields: del.slice() });
+          } else {
+            console.warn('[sync] deleteField() unavailable — field deletion will NOT propagate:', c.type, c.record.id, del);
+          }
+        }
         await fns.setDoc(fns.doc(col(c.type), String(c.record.id)), rec, { merge: true });
       }
       for (const t of (tombstones || [])) {
@@ -313,6 +333,7 @@
         }
         await fns.setDoc(ref, { tombstones: Array.from(seen.values()), _updatedAt: new Date().toISOString() });
       }
+      return { pushed: (changes || []).length, fieldDeletions };
     }
 
     async function pull(since) {

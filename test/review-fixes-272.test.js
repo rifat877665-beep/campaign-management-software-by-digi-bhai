@@ -90,7 +90,7 @@ chk('272-1 Abul Bashar (real case): new Paid 966 for $5.45, old Completed Paid 8
   assert.strictEqual(newTx.paid, 966, 'new Paid 966');
   assert.strictEqual(newTx.rate, 136.5, 'rate from source');
   assert.strictEqual(newTx.marginPct, 23, 'margin from source');
-  assert.strictEqual(newTx.carriedIn, undefined, 'carriedIn deleted — dollars must not double-count');
+  assert.strictEqual(newTx.carriedIn, 0, 'v2.7.3: carriedIn set to 0, not deleted — a delete does not survive the merge push');
   approx(C.calcTx(newTx, db.settings).dollars, 5.45, 'new Received still $5.45 after repair');
   assert.strictEqual(oldTx.status, 'Completed', 'source Completed');
   assert.strictEqual(oldTx.paid, 8834, 'source Paid 8834');
@@ -235,7 +235,8 @@ chk('272-10 multi-source new tx: both sources finalize, rate/margin are dollar-w
 chk('272-11 wiring: repair runs on launch + restore, audits per pair, EN/BN toast keys exist', () => {
   assert.ok(coreSrc.includes('function repairV270Carried(db)'), 'core has repairV270Carried');
   assert.ok(coreSrc.includes('repairV270Carried,'), 'repair is exported');
-  assert.ok(coreSrc.includes('delete tx.carriedIn'), 'repair deletes carriedIn (no double-count)');
+  assert.ok(coreSrc.includes('tx.carriedIn = 0'), 'v2.7.3: repair sets carriedIn to 0 (no double-count)');
+  assert.ok(!coreSrc.includes('delete tx.carriedIn;'), 'v2.7.3: no delete tx.carriedIn statement remains — a delete does not survive the merge push');
   assert.ok(appSrc.includes('C.repairV270Carried(db)'), 'app.js calls the repair');
   assert.ok(appSrc.includes("audit('cf.repair'"), 'one audit entry per repaired pair');
   assert.ok(appSrc.includes("t('cf.repairDone')"), 'repaired toast key used');
@@ -376,11 +377,13 @@ chk('272-17 NO DATA LOSS: full-dataset snapshot — only the 8 intended tx recor
   for (const ch of changed) {
     const keysBefore = Object.keys(ch.before).sort();
     const keysAfter = Object.keys(ch.after).sort();
-    const diffKeys = keysBefore.filter(k => k !== 'carriedIn' && JSON.stringify(ch.before[k]) !== JSON.stringify(ch.after[k]));
+    /* v2.7.3: carriedIn is SET TO 0, not deleted — the key stays, only
+       its value changes (a delete does not survive the merge push). */
+    const diffKeys = keysBefore.filter(k => JSON.stringify(ch.before[k]) !== JSON.stringify(ch.after[k]));
     if (ch.after.id.startsWith('tx-new-')) {
-      assert.deepStrictEqual(diffKeys, ['marginPct', 'paid', 'rate'], 'new tx changes ONLY paid/rate/marginPct: ' + ch.after.id);
-      assert.ok(!('carriedIn' in ch.after) && ('carriedIn' in ch.before), 'new tx: carriedIn deleted, nothing else removed');
-      assert.deepStrictEqual(keysAfter, keysBefore.filter(k => k !== 'carriedIn'), 'new tx: no other key added/removed');
+      assert.deepStrictEqual(diffKeys, ['carriedIn', 'marginPct', 'paid', 'rate'], 'new tx changes ONLY paid/rate/marginPct + carriedIn value: ' + ch.after.id);
+      assert.strictEqual(ch.after.carriedIn, 0, 'new tx: carriedIn set to 0 (not deleted), nothing else removed');
+      assert.deepStrictEqual(keysAfter, keysBefore, 'new tx: no key added/removed');
     } else {
       assert.deepStrictEqual(diffKeys, ['paid', 'status'], 'source tx changes ONLY paid/status: ' + ch.after.id);
       assert.deepStrictEqual(keysAfter, keysBefore, 'source tx: no key added/removed');
@@ -483,15 +486,15 @@ chk('272-20 Item D edges: source deleted -> counted once; source flipped back to
   approx(s3.remaining, 55.25, 'mixed sources: remaining is the new campaign unspent $55.25');
 });
 
-chk('272-12 version is 2.7.2 / code 36 everywhere it matters', () => {
+chk('272-12 version is 2.7.3 / code 37 everywhere it matters (v2.7.3 bump)', () => {
   const DriveUpdater = require('../src/drive-updater.js');
-  assert.strictEqual(DriveUpdater.APP_VERSION, '2.7.2');
-  assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 36);
+  assert.strictEqual(DriveUpdater.APP_VERSION, '2.7.3');
+  assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 37);
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '2.7.2');
+  assert.strictEqual(pkg.version, '2.7.3');
   const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-  assert.ok(gradle.includes('versionCode 36'), 'gradle versionCode 36');
-  assert.ok(gradle.includes('versionName "2.7.2"'), 'gradle versionName 2.7.2');
+  assert.ok(gradle.includes('versionCode 37'), 'gradle versionCode 37');
+  assert.ok(gradle.includes('versionName "2.7.3"'), 'gradle versionName 2.7.3');
 });
 
 /* v2.7.2 (Item D) — ROOT-CAUSE REVISION (user 10 Dec 2026 ~07:28:
@@ -545,7 +548,7 @@ chk('272-21 Item D (a) MIXED chain A->B(v2.7.0)->C(v2.7.1): pre-repair the summa
   assert.strictEqual(r.repaired.length, 0, 'no pattern-1 repair here (C is already correct)');
   assert.strictEqual(r.cleaned.length, 1, 'one stale carriedIn cleaned');
   assert.strictEqual(r.cleaned[0].txId, 'tx-b', 'cleaned tx is B');
-  assert.strictEqual(txB.carriedIn, undefined, 'stale carriedIn deleted');
+  assert.strictEqual(txB.carriedIn, 0, 'v2.7.3: stale carriedIn set to 0 (not deleted)');
   assert.strictEqual(txB.rate, 136.5, 'B rate restored from its source');
   assert.strictEqual(txB.marginPct, 23, 'B margin restored from its source');
   approx(C.calcTx(txB, db.settings).dollars, 10, 'B dollars now exactly its used $10');
@@ -584,10 +587,10 @@ chk('272-22 Item D (a) TWO-HOP v2.7.0 chain A->B->C: repair runs newest-first �
   assert.strictEqual(txC.paid, 5318, 'C Paid ৳5,318 for $30');
   assert.strictEqual(txC.rate, 136.5, 'C rate from source');
   assert.strictEqual(txC.marginPct, 23, 'C margin from source');
-  assert.strictEqual(txC.carriedIn, undefined, 'C carriedIn deleted');
+  assert.strictEqual(txC.carriedIn, 0, 'v2.7.3: C carriedIn set to 0 (not deleted)');
   assert.strictEqual(txB.status, 'Completed', 'B finalized by the C repair');
   assert.strictEqual(txB.paid, 1773, 'B Paid = BDT(used $10)');
-  assert.strictEqual(txB.carriedIn, undefined, 'B stale carriedIn deleted by finalization');
+  assert.strictEqual(txB.carriedIn, 0, 'v2.7.3: B stale carriedIn set to 0 by finalization');
   assert.strictEqual(txB.rate, 136.5, 'B rate restored from its source');
   assert.strictEqual(txA.status, 'Carry Forward', 'A stays Carry Forward (orphan — its money is fully downstream; its held entry was consumed long ago, so it can never be carried a second time)');
   const s = C.customerSummary(db, db.customers[0]);
@@ -716,7 +719,7 @@ chk('272-27 finalizeCarriedSources deletes a stale carriedIn (and restores rate/
   assert.strictEqual(fin.length, 1, 'one source finalized');
   assert.strictEqual(txB.status, 'Completed', 'B Completed');
   assert.strictEqual(txB.paid, 1773, 'B Paid = BDT(used $10)');
-  assert.strictEqual(txB.carriedIn, undefined, 'stale carriedIn deleted at finalization');
+  assert.strictEqual(txB.carriedIn, 0, 'v2.7.3: stale carriedIn set to 0 at finalization');
   assert.strictEqual(txB.rate, 136.5, 'B rate restored from its source');
   assert.strictEqual(txB.marginPct, 23, 'B margin restored from its source');
   approx(C.calcTx(txB, db.settings).dollars, 10, 'B dollars now exactly $10 (no phantom profit)');

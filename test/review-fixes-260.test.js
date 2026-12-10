@@ -1,6 +1,6 @@
 'use strict';
 /* CM Software v2.7.2 — অ্যালার্ম সিস্টেম (integration checks)।
-   - ভার্সন স্ট্যাম্প: 2.7.2 / versionCode 36 সব জায়গায়।
+   - ভার্সন স্ট্যাম্প: 2.7.3 / versionCode 37 সব জায়গায়।
    - AndroidManifest: POST_NOTIFICATIONS + SCHEDULE_EXACT_ALARM +
      RECEIVE_BOOT_COMPLETED + WAKE_LOCK।
    - LocalNotifications প্লাগইন রেজিস্টার্ড (capacitor.plugins.json)
@@ -44,19 +44,19 @@ const pending = [];
 function chk(name, fn) { pending.push(check(name, fn)); }
 
 /* ---------- ভার্সন স্ট্যাম্প ---------- */
-chk('version: package.json 2.7.2', () => { assert.strictEqual(pkg.version, '2.7.2'); });
-chk('version: build.gradle versionCode 36 / versionName 2.7.2', () => {
-  assert.ok(/versionCode 36/.test(gradleSrc), 'versionCode 36');
-  assert.ok(/versionName "2.7.2"/.test(gradleSrc), 'versionName 2.7.2');
+chk('version: package.json 2.7.3', () => { assert.strictEqual(pkg.version, '2.7.3'); });
+chk('version: build.gradle versionCode 37 / versionName 2.7.3', () => {
+  assert.ok(/versionCode 37/.test(gradleSrc), 'versionCode 37');
+  assert.ok(/versionName "2.7.3"/.test(gradleSrc), 'versionName 2.7.3');
 });
-chk('version: app.js fallbacks + index.html verTxt 2.7.2', () => {
-  assert.ok(appSrc.includes("'2.7.2'"), 'app.js 2.7.2 fallback');
-  assert.ok(htmlSrc.includes('Version 2.7.2'), 'index.html Version 2.7.2');
-  assert.ok(mainJavaSrc.includes('?v=2.7.2'), 'MainActivity ?v=2.7.2');
+chk('version: app.js fallbacks + index.html verTxt 2.7.3', () => {
+  assert.ok(appSrc.includes("'2.7.3'"), 'app.js 2.7.3 fallback');
+  assert.ok(htmlSrc.includes('Version 2.7.3'), 'index.html Version 2.7.3');
+  assert.ok(mainJavaSrc.includes('?v=2.7.3'), 'MainActivity ?v=2.7.3');
 });
-chk('version: drive-updater APP_VERSION 2.7.2 / code 36', () => {
-  assert.ok(driveUpdaterSrc.includes("APP_VERSION = '2.7.2'"), 'APP_VERSION 2.7.2');
-  assert.ok(/APP_VERSION_CODE = 36/.test(driveUpdaterSrc), 'APP_VERSION_CODE 34');
+chk('version: drive-updater APP_VERSION 2.7.3 / code 37', () => {
+  assert.ok(driveUpdaterSrc.includes("APP_VERSION = '2.7.3'"), 'APP_VERSION 2.7.3');
+  assert.ok(/APP_VERSION_CODE = 37/.test(driveUpdaterSrc), 'APP_VERSION_CODE 37');
 });
 
 /* ---------- Android: পারমিশন + প্লাগইন ---------- */

@@ -168,9 +168,19 @@
        ছোঁয়া হয় না। v2.7.1 থেকে নতুন carry-ক্যাম্পেইনে আর
        carriedIn বসে না — তার paid/rate/margin-ই ডলার দেয়
        (carriedFrom শুধু উৎসের প্রমাণ); এই লাইনটি শুধু v2.7.0-এর
-       পুরনো লেনদেনের backward compat-এর জন্য। */
+       পুরনো লেনদেনের backward compat-এর জন্য।
+       v2.7.3 — DEFENCE-IN-DEPTH (carriedIn merge bug, 10 Dec 2026):
+       paid > 0 AND সংরক্ষিত rate > 0 থাকলে ডলার পুরোপুরি
+       paid/rate/margin থেকেই আসে — তখন carriedIn শুধুই বাসি
+       ডুপ্লিকেট হতে পারে (v2.7.2-র repair-এর delete merge push-এ
+       বাঁচেনি, তাই ফিরে এসে ডলার দুইবার গুনছিল), তাই হিসাবে ধরা
+       হয় না। v2.7.0-র পুরনো লেনদেনে paid 0 / rate 0 — সেগুলোর
+       ডলার আগের মতোই carriedIn থেকেই আসে, অপরিবর্তিত। ফেরত
+       দেওয়া carriedIn ফিল্ডে সংরক্ষিত মানই থাকে — শুধু dollars-এর
+       হিসাব থেকে বাদ যায় (অন্য কোনো সূত্র ছোঁয়া হয়নি)। */
     const carriedIn = +tx.carriedIn || 0;
-    const dollars = (rate > 0 ? net / rate : 0) + carriedIn;
+    const carriedInEff = (paid > 0 && (+tx.rate || 0) > 0) ? 0 : carriedIn;
+    const dollars = (rate > 0 ? net / rate : 0) + carriedInEff;
     const used = +tx.used || 0;
     const complete = tx.status === 'Completed';
     /* v2.7.1 (carry forward CORRECTION, user 10 Dec 2026) — ৫ম
@@ -623,11 +633,18 @@
          লেনদেনে carriedIn থাকলে সেটা রেখে দিলে dollars = used +
          carriedIn হয়ে যেত — ভুয়া Additional Profit + ফোলা
          usedShown (প্রমাণ: মিশ্র চেইনে B-র dollars $50 দেখাত,
-         Additional Profit $40)। তাই carriedIn মুছে ফেলা হয় —
-         সাধারণ (v2.7.1) উৎসে carriedIn নেই, তখন no-op। একই কারণে
-         rate/margin 0 থাকলে carriedFrom উৎসের ভারিত গড় বসানো হয়
-         (নইলে calcTx Settings ডিফল্ট দিয়ে dollars বের করত)। */
-      delete tx.carriedIn;
+         Additional Profit $40)।
+         v2.7.3 — carriedIn মুছে ফেলা হয় না, 0 বসানো হয়: Firestore
+         push {merge:true} — লেখা ডকুমেন্টে যে ফিল্ড নেই সেটা merge
+         মুছে না, আগের মানই রেখে দেয় — তাই v2.7.2-র `delete` ক্লাউডে
+         পৌঁছায়নি, carriedIn ফিরে এসে ডলার আবার দুইবার গুনেছে
+         (10 Dec 2026, live get_data)। 0 বসানো VALUE-পরিবর্তন —
+         merge সেটা ঠিকমতো বয়ে নেয়। সাধারণ (v2.7.1) উৎসে
+         carriedIn নেই, তখন no-op — ফিল্ড না থাকলে যোগও করা হয়
+         না (`in` চেক), যাতে রেকর্ডের আকার না বদলায়। একই কারণে rate/margin 0 থাকলে
+         carriedFrom উৎসের ভারিত গড় বসানো হয় (নইলে calcTx
+         Settings ডিফল্ট দিয়ে dollars বের করত)। */
+      if ('carriedIn' in tx) tx.carriedIn = 0;
       if (((+tx.rate || 0) === 0 || (+tx.marginPct || 0) === 0) && Array.isArray(tx.carriedFrom) && tx.carriedFrom.length) {
         const rm = carriedSourceRateMargin(db, tx);
         if ((+tx.rate || 0) === 0 && rm.rate > 0) tx.rate = rm.rate;
@@ -655,9 +672,12 @@
      carriedFrom present AND paid == 0 AND rate == 0 AND marginPct == 0
      AND status Running/Active AND at least one carriedFrom source
      still in 'Carry Forward' status. Only those sources are finalized.
-     carriedIn is DELETED from the repaired tx: after the repair the
-     dollars come from paid/rate/margin, so keeping carriedIn would
-     double-count them (calcTx adds carriedIn to net/rate). Any stale
+     carriedIn is set to 0 on the repaired tx (v2.7.3 — NOT deleted:
+     the v2.7.2 `delete` did not survive the {merge:true} push and the
+     stale carriedIn came back, double-counting the dollars): after
+     the repair the dollars come from paid/rate/margin, so keeping
+     carriedIn would double-count them (calcTx adds carriedIn to
+     net/rate). Any stale
      held entry for a finalized source is removed — its dollars now
      live in the new campaign and must not be usable a second time.
      IDEMPOTENT: after a repair the new tx has paid > 0 and the source
@@ -682,8 +702,9 @@
      tx's own (or its carriedFrom sources') stored rate/margin, is
      exactly the BDT of its used dollars (within $0.05) — proof that
      finalization already happened and carriedIn is stale, not live
-     money. Only then is carriedIn deleted (and a 0 rate/margin
-     restored from the sources). A Completed v2.7.0 tx with paid 0
+     money. Only then is carriedIn set to 0 (v2.7.3 — a delete does
+     not survive the {merge:true} push) and a 0 rate/margin
+     restored from the sources. A Completed v2.7.0 tx with paid 0
      (manually completed, never finalized) does NOT match — its
      dollars legitimately come from carriedIn. Anything else is left
      alone and reported in `skipped`. */
@@ -705,7 +726,10 @@
         const paidDollars = (rm.rate > 0 && rm.marginPct < 100) ? (+tx.paid * (1 - rm.marginPct / 100) / rm.rate) : 0;
         if (paidDollars > 0 && Math.abs(paidDollars - (+tx.used || 0)) <= 0.05) {
           const stale = +tx.carriedIn || 0;
-          delete tx.carriedIn;
+          /* v2.7.3 — delete নয়, 0: merge push-এ delete বাঁচে না।
+             ফিল্ড থাকলেই 0 বসে (এখানে সবসময়ই থাকে — প্যাটার্নে
+             carriedIn > 0 লাগে)। */
+          tx.carriedIn = 0;
           if ((+tx.rate || 0) === 0 && rm.rate > 0) tx.rate = rm.rate;
           if ((+tx.marginPct || 0) === 0 && rm.marginPct > 0) tx.marginPct = rm.marginPct;
           cleaned.push({ ...base, carriedIn: stale, paidDollars: Math.round(paidDollars * 100) / 100 });
@@ -741,7 +765,10 @@
       tx.paid = Math.round(paid);
       tx.rate = dollars > 0 ? Math.round((rateW / dollars) * 100) / 100 : 0;
       tx.marginPct = dollars > 0 ? Math.round((marginW / dollars) * 100) / 100 : 0;
-      delete tx.carriedIn;
+      /* v2.7.3 — delete নয়, 0: merge push-এ delete বাঁচে না
+         (10 Dec 2026, live get_data — এই delete-ই ফিরে এসেছিল)।
+         ফিল্ড না থাকলে যোগ করা হয় না, যাতে রেকর্ডের আকার না বদলায়। */
+      if ('carriedIn' in tx) tx.carriedIn = 0;
       const finalized = finalizeCarriedSources(db, sources);
       for (const s of sources) {
         const c = (db.customers || []).find(x => x.id === tx.customerId);
@@ -750,6 +777,54 @@
       repaired.push({ ...base, dollars, paid: tx.paid, rate: tx.rate, marginPct: tx.marginPct, sources: sourceDetails, finalized: finalized.map(f => f.id) });
     }
     return { repaired, skipped, cleaned };
+  }
+  /* v2.7.3 — ONE-TIME DATA REPAIR for the v2.7.2 repair's own leftover
+     (user 10 Dec 2026, live get_data — ground truth). The v2.7.2 repair
+     DID set paid/rate/margin on the 4 new carry-funded txs and DID
+     finalize their sources, but its `delete tx.carriedIn` did NOT
+     survive the Firestore merge push ({merge:true} keeps a field that
+     is absent from the written document), so the 4 txs still carry a
+     stale carriedIn and calcTx doubles their dollars — Abul $9.88 not
+     $4.43, Priya $98.38 not $48.06, Aslam $13.65 not $5.95, Israt
+     $22.29 not $10.20. The same stale $75.56 also made "More reserve
+     needed" read $112 instead of the correct ~$37.
+     Exact pattern — anything else is left alone and reported in
+     `skipped`: carriedFrom present AND carriedIn > 0 AND paid > 0 AND
+     stored rate > 0 AND status NOT Completed AND the paid-derived
+     dollars equal carriedIn within $0.05 — proof the carriedIn is a
+     stale duplicate of the dollars the paid already gives, not live
+     money. The fix sets carriedIn = 0 — a VALUE change, which the
+     merge push DOES carry (unlike delete). IDEMPOTENT: after the
+     repair carriedIn = 0, so the pattern no longer matches and a
+     second run changes nothing. Completed txs with stale carriedIn
+     are NOT matched here — the (now =0, v2.7.3) Pattern 2 of
+     repairV270Carried handles those. Pure logic — no I/O; the caller
+     saves the db, writes one audit entry per repaired tx and toasts. */
+  function repairV273CarriedIn(db) {
+    const repaired = [], skipped = [];
+    if (!db || !Array.isArray(db.tx)) return { repaired, skipped };
+    const custNameOf = (id) => { const c = (db.customers || []).find(x => x.id === id); return (c && c.name) || ''; };
+    for (const tx of db.tx) {
+      if (!tx || typeof tx !== 'object') continue;
+      if (!Array.isArray(tx.carriedFrom) || !tx.carriedFrom.length) continue;
+      if (!((+tx.carriedIn || 0) > 0)) continue;
+      const base = { txId: tx.id, customerId: tx.customerId, customerName: custNameOf(tx.customerId) };
+      if (tx.status === 'Completed') { skipped.push({ ...base, reason: 'completed-see-repair272-pattern2' }); continue; }
+      if (!((+tx.paid || 0) > 0)) { skipped.push({ ...base, reason: 'zero-paid' }); continue; }
+      const rate = +tx.rate || 0;
+      if (!(rate > 0)) { skipped.push({ ...base, reason: 'zero-rate' }); continue; }
+      const marginPct = (+tx.marginPct || 0) || (db.settings ? (+db.settings.marginPct || 0) : 0);
+      if (marginPct >= 100) { skipped.push({ ...base, reason: 'bad-margin' }); continue; }
+      const paidDollars = (+tx.paid * (1 - marginPct / 100)) / rate;
+      if (!(paidDollars > 0) || Math.abs(paidDollars - (+tx.carriedIn || 0)) > 0.05) {
+        skipped.push({ ...base, reason: 'carriedin-not-duplicate', paidDollars: Math.round(paidDollars * 100) / 100 });
+        continue;
+      }
+      const stale = +tx.carriedIn || 0;
+      tx.carriedIn = 0;
+      repaired.push({ ...base, carriedIn: stale, paidDollars: Math.round(paidDollars * 100) / 100 });
+    }
+    return { repaired, skipped };
   }
   function voidCarryForward(db, tx) {
     /* v2.7.1 — the still-held dollars sourced from this campaign
@@ -930,6 +1005,6 @@
     calcTx, fundSummary, purchaseAvgRate, customerSummary, customerActiveSummary, txStatusRank, sortTxByStatus, custStatusRank, sortCustRows, profitOf, profitSummary, profitCreditSummary,
     profitLoadSuggestion, profitAppliedAmount, dbFingerprint, messageFor, waLink, campaignDateTime,
     heldEntries, heldCredit, carryForwardLeftover, applyCarryForward, voidCarryForward, consumeHeldEntry,
-    bdtForDollars, carryForwardSplit, finalizeCarriedSources, repairV270Carried,
+    bdtForDollars, carryForwardSplit, finalizeCarriedSources, repairV270Carried, repairV273CarriedIn,
   };
 });

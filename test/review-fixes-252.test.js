@@ -24,7 +24,7 @@
       (.apk) -> browser download -> clear next-step messaging; an
       available release with no installer for this device now explains
       itself instead of showing an update with no download button.
-   11. Version 2.7.2 / versionCode 36 everywhere; no Portable. */
+   11. Version 2.7.3 / versionCode 37 everywhere; no Portable. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -273,15 +273,15 @@ check('no Portable anywhere in the build config', () => {
   assert.ok(pkg.build.win.signAndEditExecutable === true, 'signAndEditExecutable stays true');
 });
 
-/* ---------- 12. Version 2.7.2 / versionCode 36 everywhere ---------- */
-check('version 2.7.2 / versionCode 36 stamped everywhere', () => {
-  assert.strictEqual(pkg.version, '2.7.2', 'package.json version');
-  assert.strictEqual(DU.APP_VERSION, '2.7.2', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 36, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 36\b/.test(gradle), 'build.gradle versionCode 36');
-  assert.ok(/versionName "2.7.2"/.test(gradle), 'build.gradle versionName 2.7.2');
-  assert.ok(mainActivity.includes('?v=2.7.2'), 'MainActivity error.html ?v=2.7.2');
-  assert.ok(htmlSrc.includes('Version 2.7.2'), 'index.html verTxt 2.5.5');
+/* ---------- 12. Version 2.7.3 / versionCode 37 everywhere ---------- */
+check('version 2.7.3 / versionCode 37 stamped everywhere', () => {
+  assert.strictEqual(pkg.version, '2.7.3', 'package.json version');
+  assert.strictEqual(DU.APP_VERSION, '2.7.3', 'drive-updater APP_VERSION');
+  assert.strictEqual(DU.APP_VERSION_CODE, 37, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 37\b/.test(gradle), 'build.gradle versionCode 37');
+  assert.ok(/versionName "2.7.3"/.test(gradle), 'build.gradle versionName 2.7.3');
+  assert.ok(mainActivity.includes('?v=2.7.3'), 'MainActivity error.html ?v=2.7.3');
+  assert.ok(htmlSrc.includes('Version 2.7.3'), 'index.html verTxt 2.5.5');
   assert.ok(!/2\.5\.2/.test(appSrc.replace(/v2\.5\.2/g, '')), 'no bare 2.5.2 version stamp left in app.js (comments aside)');
 });
 
