@@ -1,3 +1,38 @@
+# CHANGELOG_FIXES.md — v2.7.3 (v2.7.2-র মেরামতের বাকি বাসি carriedIn ঠিক + merge-এ ফিল্ড মুছে ফেলার দুর্বলতা ঠিক + calcTx সুরক্ষা)
+
+> **শাখা:** `dev/v2.7.3` (ভিত্তি v2.7.2 `c068ceb`)। **সংস্করণ সর্বত্র:** 2.7.3 / Android versionCode 37। **GitHub-এ push করা হয়নি, Release বানানো হয়নি** — ব্যবহারকারীর অনুমতি ছাড়া হবে না।
+
+## ১. মূল কারণ — `delete` merge push-এ বাঁচে না (live get_data দিয়ে প্রমাণিত, 10 Dec 2026)
+
+v2.7.2-র মেরামত চলেছিল (audit `cf.repair` 15:51), পুরনো ৪টি ক্যাম্পেইন ঠিকমতো Completed হয়েছিল (Paid ৳8,834 / ৳5,542 / ৳4,575 / ৳2,858), নতুন ৪টির paid/rate/margin-ও ঠিক ছিল — কিন্তু নতুন tx-গুলোর `carriedIn` ফিল্ড মুছে যায়নি। কারণ: Firestore push `setDoc(..., {merge:true})` (`src/sync-firebase.js:295`) — merge শুধু লেখা ডকুমেন্টের ফিল্ডগুলোই মেলায়, যে ফিল্ড লেখা হয়নি সেটা আগের মানই রেখে দেয়। JS-এ `delete tx.carriedIn` করলে লোকাল অবজেক্ট থেকে ফিল্ড যায়, push-এর ডকুমেন্টে সেটা থাকে না, তাই merge ক্লাউডের পুরনো `carriedIn` রেখে দেয়; পরের pull-এ সেটা ফিরে আসে আর `calcTx` (dollars = net/rate + carriedIn) ডলার দুইবার গোনে। মেরামত দুইবারও চলেছিল (09:51:35Z + 09:57:00Z) — একই কারণে দুইবারই delete ব্যর্থ। value-পরিবর্তন (paid/rate/margin/status) ঠিকমতো গেছে, শুধু deletion যায়নি।
+
+## ২. একবারের মেরামত — `Core.repairV273CarriedIn(db)` (`src/core.js`)
+
+নতুন প্যাটার্ন (কঠোর প্রমাণসহ — অন্য কিছু ছোঁয়া হয় না): `carriedFrom` আছে + `carriedIn > 0` + `paid > 0` + সংরক্ষিত `rate > 0` + status Completed নয় + paid থেকে বের করা ডলার (`paid×(1−margin%)/rate`) carriedIn-এর সমান ($0.05-এর মধ্যে) — প্রমাণ যে carriedIn বাসি ডুপ্লিকেট, আসল টাকা নয়। ঠিক: `carriedIn = 0` বসানো (VALUE-পরিবর্তন — merge সেটা বয়ে নেয়, delete নয়)। Idempotent (দ্বিতীয় চালুতে কিছুই মেরামত করে না)। Completed tx-এর বাসি carriedIn এখানে ধরা হয় না — সেটা repairV270Carried-এর প্যাটার্ন ২-ই দেখে (এখন =0, §৩)। প্রতিটি tx-এ একটা `cf.repair273` audit এন্ট্রি; টোস্টের সংখ্যায় যোগ হয় (আলাদা টোস্ট নয়)। launch + restore দুই জায়গাতেই চলে।
+
+**মেরামতের ফল (আসল চার tx, live get_data 16:23):** Abul `mxguh5v495m60u` carriedIn $5.45 → 0 (বাকি $9.88 → **$4.43**) · Priya `mxguf7qicy457v` $50.32 → 0 (বাকি $98.38 → **$48.06**) · Aslam `mxgugiiveggrjs` $7.70 → 0 (বাকি $13.65 → **$5.95**) · Israt `mxgotw8kzrlowe` $12.09 → 0 (বাকি $22.29 → **$10.20**)। মোট বাসি $75.56। "More reserve needed" $112.31 → $36.75 (একই $75.56 — আলাদা সমস্যা নয়); ফান্ডে কোনো লোড বাদ যায়নি (ফজলে রাব্বির ৳6,870 → $38.75 একই দিনের $48.13 লোডে কভার); আসল ঘাটতি ~$37 — স্বাভাবিক, পরে লোড করলেই হবে।
+
+## ৩. `delete` → `= 0` — repairV270Carried + finalizeCarriedSources (`src/core.js`)
+
+দুই জায়গার `delete tx.carriedIn` এখন `tx.carriedIn = 0` (প্যাটার্ন ১, প্যাটার্ন ২, finalize) — একই merge কারণে। `carriedOut`-এর delete রাখা হয়েছে — calcTx সংরক্ষিত carriedOut দেখে না (সবসময় 0 ফেরায়), তাই সেটা ফিরে এলেও হিসাবে কিছু বদলায় না।
+
+## ৪. calcTx সুরক্ষা (`src/core.js`)
+
+paid > 0 AND সংরক্ষিত rate > 0 থাকলে carriedIn হিসাবে ধরা হয় না (`carriedInEff = 0`) — ডলার তখন পুরোপুরি paid/rate/margin থেকেই আসে। ফেরত দেওয়া `carriedIn` ফিল্ডে সংরক্ষিত মানই থাকে। অপরিবর্তিত থাকার প্রমাণ (টেস্ট 273-5): v2.7.0-র পুরনো tx (paid 0 / rate 0) আগের মতোই carriedIn থেকে ডলার পায়; fresh tx-এ carriedIn নেই বলে কিছু বদলায় না; paid > 0 কিন্তু সংরক্ষিত rate 0 থাকলে carriedIn আগের মতোই গোনা হয় (রক্ষণশীল — প্রমাণ ছাড়া বদলানো হয়নি)।
+
+## ৫. সিঙ্ক স্তর — ফিল্ড মুছে ফেলা এখন আসলেই পৌঁছায় (`src/sync.js`, `src/sync-firebase.js`, `src/app.js`)
+
+- `Sync.markChanged(db, type, id, deletedFields)` — মুছে ফেলা ফিল্ডের নাম outbox এন্ট্রিতে রাখা হয় (রেকর্ডে নয়); `pendingChanges` সেটা চেঞ্জে বয়ে নেয়।
+- `FirebaseSync.push` — চেঞ্জে `deletedFields` থাকলে সেসব ফিল্ডে `deleteField()` সেন্টিনেল লেখা হয় (merge সেটা প্রয়োগ করে, ফিল্ড মুছে যায়); SDK-তে `deleteField` না থাকলে জোরে console সতর্কতা (ভান নয়)। ফেরত দেয় `{ pushed, fieldDeletions }`।
+- `Sync.syncNow` ফেরতে `fieldDeletions` যোগ করে; `doSync` সফল সিঙ্কে প্রতিটি `sync.fieldDelete` audit এন্ট্রি লেখে — ভবিষ্যতে কোনো delete আবার না পৌঁছালে এখানেই ধরা পড়বে।
+- v2.7.3-এ এই মেকানিজমের কোনো লাইভ প্রডিউসার নেই — ডিজাইন অনুযায়ী (সব বর্তমান deletion =0-তে বদলে দেওয়া হয়েছে); রিগ্রেশন টেস্ট (273-9/273-10) মক অ্যাডাপ্টার দিয়ে প্রমাণ করে যে মেকানিজমটি কাজ করে।
+
+## ৬. পরীক্ষা
+
+`test/review-fixes-273.test.js` — ১২টি চেক (273-1…273-12), সব PASS: লাইভ ৪ tx-এর মেরামত + সঠিক বাকি ($4.43/$48.06/$5.95/$10.20) · idempotency · না-মেলা রেকর্ড অপরিবর্তিত · পুরো-ডাটাসেট স্ন্যাপশট (শুধু ৪টি tx বদলায়) · calcTx গার্ড (মেরামতের আগেও ডলার ঠিক; পুরনো আকৃতি অপরিবর্তিত) · merge-push রাউন্ড-ট্রিপ সিমুলেশন (repair → merge → pull-এ carriedIn ফিরে আসে না; পুরনো delete-পথে ফিরে আসে — প্রমাণ) · finalizeCarriedSources =0 · repairV270Carried প্যাটার্ন ২ =0 · সিঙ্ক স্তর (markChanged/pendingChanges/push deleteField সেন্টিনেল + fallback সতর্কতা + syncNow fieldDeletions) · app.js ওয়্যারিং (init + restore, cf.repair273 audit, টোস্ট)। `npm test` মোট ৪৩৬ PASS, ০ FAIL; headless smoke ২৬৫/২৬৫ × ২।
+
+---
+
 # CHANGELOG_FIXES.md — v2.7.2 (v2.7.0 carry-করা ক্যাম্পেইনের একবারের মেরামত + ক্লায়েন্ট মেসেজ দুইবার-গোনা ঠিক + Drive টোকেন re-auth + অ্যালার্ম চ্যানেল + margin অপরিবর্তিত + মেরামত-টোস্টের ভাষা)
 
 > **শাখা:** `dev/v2.7.2` (ভিত্তি v2.7.1 `f3818a1`)। **কোড কমিট:** `2c7fb5b` (৩০টি ফাইল, +1651/−167)। **সংস্করণ সর্বত্র:** 2.7.2 / Android versionCode 36। **GitHub-এ push করা হয়নি, Release বানানো হয়নি** — ব্যবহারকারীর অনুমতি ছাড়া হবে না।
