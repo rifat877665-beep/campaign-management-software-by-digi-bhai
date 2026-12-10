@@ -43,7 +43,7 @@ carry-তে নতুন tx-এর `marginPct` সোর্সেরটাই �
 - **Headless smoke (src রান): ২৫৩/২৫৩ PASS, exit 0, ০ JS console এরর** — PC 1280px + ফোন 360px/320px; GATE (v2.7.1 CF প্রবাহ, (i)–(vi)) PASS; অ্যালার্ম চ্যানেল PASS; মেরামত (i)–(vii) PASS — Abul ৳966/৳8,834, Israt ৳2,143/৳2,858, Aslam ৳1,365/৳4,575, Priya ৳9,158/৳5,542 (25%), দুই-হপ + মিক্সড চেইন, Abul মেসেজ $55.28/$49.83/$5.45, ৬টি `cf.repair` audit, no-data-loss (শুধু ১১টি রেকর্ড), reconciliation (ভূত Additional Profit $40 গেছে, remaining −$15 → $25), idempotency। রিগ্রেশন: v2.5.8 আইটেম ১–৪৪, v2.5.9 আইটেম ৪৫–৪৯, v2.6.0 অ্যালার্ম, v2.7.0 CF, v2.7.1 CF সংশোধন — কোনো রিগ্রেশন নেই।
 - **Smoke-এ ধরা ৪টি সমস্যা, সব ঠিক:** (ii) টোস্ট সবসময় বাংলা (§৬-এর আসল বাগ) + চেকের ভাষা; (iii) Abul-এর বাসি held এন্ট্রি না মোছা — **আসলে অ্যাপের বাগ নয়, আমার smoke ফিক্সচারের টাইপো ছিল** (held এন্ট্রির `sourceTxId` ভুল: 'tx-old-abul272' বনাম আসল 'tx-old-c-abul272' — মেরামত সঠিকভাবে শুধু আসল সোর্সের সঙ্গে মেলা এন্ট্রিই মোছে; Node-এ আসল `.bak` ডাটাবেস দিয়ে প্রমাণিত); (iv) no-data-loss ডিফে `Core.ensure`-এর `carriedForward: []` যোগ করা — চেক নরমালাইজ করা হয়েছে; (v) Israt ভাগের রাউন্ডিং (5001 বনাম 5000) — চেকের tolerance paid ±৳2, margin ±৳0.5।
 - **আসল `data.json` ছোঁয়া হয়নি** — hash আগে/পরে একই (`a2d2cc8a…e9325`)।
-- **asar রান:** বিল্ডের পর — ফলাফল এখানে আপডেট হবে।
+- **Headless smoke (asar রান): ২৫৩/২৫৩ PASS, exit 0, ০ JS console এরর** — প্যাকেজ করা `dist/win-unpacked/resources/app.asar` থেকে চালানো; মেরামতের স্ক্রিনশট src রানের সঙ্গে byte-identical (repair-after, Abul profile); GATE, অ্যালার্ম চ্যানেল, মেরামত (i)–(vii), রিগ্রেশন — সব PASS।
 
 ## ৮. স্ক্রিনশট পড়া হয়েছে (শুধু ধরা হয়নি)
 
