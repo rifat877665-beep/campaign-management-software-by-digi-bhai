@@ -137,7 +137,7 @@ check('invoice: buildInvoice + view + Settings (text/logo) + profile Print opens
 });
 
 /* ---------- 7. Bridge full plan ---------- */
-check('bridge: 22 kinds (Phase 2 + v2.8.0 migration_preview/migration_apply), confirm-required deletes, tombstones reach sync', () => {
+check('bridge: 22 kinds (Phase 2 + v2.8.1 migration_preview/migration_apply), confirm-required deletes, tombstones reach sync', () => {
   const kinds = ['add_daily_spend', 'add_customer', 'update_setting', 'get_state',
     'update_customer', 'add_transaction', 'update_transaction', 'delete_transaction',
     'delete_customer', 'add_fund', 'update_fund', 'delete_fund', 'set_total_spend', 'get_data',

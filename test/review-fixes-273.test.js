@@ -421,17 +421,17 @@ chk('273-11 wiring: 273 repair runs on launch + restore, audits cf.repair273, sy
   assert.ok(syncFirebaseSrc.includes('fieldDeletions'), 'sync-firebase.js returns the field-deletion summary');
 });
 
-chk('273-12 version is 2.8.0 / code 42 everywhere it matters + changelogs carry the v2.7.4 section', () => {
+chk('273-12 version is 2.8.1 / code 43 everywhere it matters + changelogs carry the v2.7.4 section', () => {
   const DriveUpdater = require('../src/drive-updater.js');
-  assert.strictEqual(DriveUpdater.APP_VERSION, '2.8.0');
-  assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 42);
+  assert.strictEqual(DriveUpdater.APP_VERSION, '2.8.1');
+  assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 43);
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '2.8.0');
+  assert.strictEqual(pkg.version, '2.8.1');
   const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-  assert.ok(gradle.includes('versionCode 42'), 'gradle versionCode 42');
-  assert.ok(gradle.includes('versionName "2.8.0"'), 'gradle versionName 2.8.0');
+  assert.ok(gradle.includes('versionCode 43'), 'gradle versionCode 43');
+  assert.ok(gradle.includes('versionName "2.8.1"'), 'gradle versionName 2.8.1');
   const html = fs.readFileSync(path.join(SRC, 'index.html'), 'utf8');
-  assert.ok(html.includes('Version 2.8.0'), 'index.html version text 2.7.4');
+  assert.ok(html.includes('Version 2.8.1'), 'index.html version text 2.7.4');
   const changelog = fs.readFileSync(path.join(REPO, 'CHANGELOG.md'), 'utf8');
   assert.ok(changelog.includes('## v2.7.3'), 'CHANGELOG.md has a v2.7.3 section');
   const fixes = fs.readFileSync(path.join(REPO, 'CHANGELOG_FIXES.md'), 'utf8');

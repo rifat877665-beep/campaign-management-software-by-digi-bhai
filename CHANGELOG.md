@@ -4,6 +4,17 @@
 
 ---
 
+## v2.8.1 — Sync আটকে যাওয়া ঠিক + সব ট্যাবে UI ঠিক (12 Dec 2026)
+
+**আগের সংস্করণ:** v2.8.0। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.8.1 / Android versionCode 43 / BUILD_MARKER `fix`।
+
+- **Sync আটকে যাওয়া ঠিক:** PC ও ফোন একই Bridge কমান্ড চালালে তৈরি হওয়া একই রেকর্ড এখন দ্বন্দ্ব হিসেবে পুরো batch আটকে দেয় না; প্রতিটি রেকর্ড আলাদাভাবে পাঠানো হয়, একটার সমস্যায় বাকিগুলো আটকায় না। ব্যর্থ হলে নিজে থেকে আবার চেষ্টা (auto-retry) হয় এবং আসল কারণ Settings-এ দেখা যায়। Bridge কমান্ড এখন একটাই ডিভাইস চালায় (claim), দুটো একসঙ্গে নয়। আপডেটের পর আটকে থাকা pending নিজে থেকেই পরিষ্কার হওয়ার কথা — Repair sync চাপার দরকার নেই।
+- **সব ট্যাবে UI ঠিক:** Campaigns টেবিলে Name বামে আটকে থাকে (sticky), কলামের ক্রম সহজ, Page নাম ছোট করে দেখায়, Margin এখন View-তে; Date/Name/Campaign/Left $/Status হেডারে চাপ দিলে sort হয়। একটাই scrollbar, 1280px-এ পাশে scroll ছাড়াই আঁটে। Settings নিজে নিজে উপরে লাফ দেয় না; About লোগো ছোট, অপ্রয়োজনীয় বাটন লুকানো, ভাষা General-এ। ফোনে (360/320px) পাশে scroll নেই।
+- **হিসাব বদলায়নি:** `src/core.js`-এর গণিত, ব্যালেন্স, Customer/Campaign ID ও migrationId (`v280-final-migration`) আগের মতোই। Add Spend / Set Total Spend আগের মতোই। Portable build নেই।
+- **আপডেটের পর একবার আবার লগইন (শুধু ফোন):** versionCode বদলানোয় প্রথমবার খুললে একবার আবার লগইন চাইতে পারে — ডেটা মোছা হয় না।
+
+---
+
 ## v2.8.0 — Customer/Campaign ID চূড়ান্ত কাঠামো + অনুমোদিত মাইগ্রেশন (12 Dec 2026)
 
 **আগের সংস্করণ:** v2.7.5। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.8.0 / Android versionCode 42 / BUILD_MARKER `final`।
