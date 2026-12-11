@@ -82,7 +82,11 @@ let marginVisible = false, profitVisible = false, profitExpanded = false, lastVi
 /* v2.7.4 — Fund view sub-section: 'loads' (ফান্ড লোড) or 'credit'
    (ক্রেডিট খরচ). Module state like marginVisible — never persisted. */
 let fundSubTab = 'loads';
-let syncAdapter = null, syncing = false, lastSyncError = null;
+let syncAdapter = null, syncing = false, lastSyncError = null, lastSyncErrorAt = null;
+/* v2.8.1 — auto-retry after a failed/partial sync (backoff in
+   Sync.nextSyncRetryDelay: 30s/1m/2m/5m cap). Attempt resets only
+   on a completed push+pull cycle with an empty outbox. */
+let syncRetryTimer = null, syncRetryAttempt = 0, testSyncRetryDelayMs = null;
 let syncKind = null, lastSave = null;
 let authUser = null;
 /* v2.3.0 (Google লগইন ঠিক করা) — ধরে রাখা Google credential:
@@ -439,6 +443,32 @@ function scheduleSync() {
   clearTimeout(syncTimer);
   syncTimer = setTimeout(() => { trySync().catch(() => {}); }, 1500);
 }
+/* v2.8.1 — sync error state + auto-retry. The real reason is kept
+   with its time (pill honesty: Sync.getStatus shows the error only
+   while pending > 0 or no completed cycle postdates it) and mirrored
+   into db.syncMeta.lastSyncError by syncNow, so Settings/state.json
+   show the same reason after a restart. */
+function setSyncError(message) {
+  lastSyncError = message ? String(message) : null;
+  lastSyncErrorAt = lastSyncError ? new Date().toISOString() : null;
+}
+function clearSyncError() {
+  lastSyncError = null; lastSyncErrorAt = null;
+  syncRetryAttempt = 0;
+  if (syncRetryTimer) { clearTimeout(syncRetryTimer); syncRetryTimer = null; }
+}
+function scheduleSyncRetry() {
+  if (!syncAdapter || syncRetryTimer) return;
+  const delay = testSyncRetryDelayMs != null
+    ? testSyncRetryDelayMs
+    : (Sync.nextSyncRetryDelay ? Sync.nextSyncRetryDelay(syncRetryAttempt) : 30000);
+  syncRetryAttempt++;
+  syncRetryTimer = setTimeout(() => {
+    syncRetryTimer = null;
+    if (!Sync.isOnline()) { scheduleSyncRetry(); return; }
+    doSync(false, { quiet: true }).catch(() => {});
+  }, delay);
+}
 /* ---------- v2.5.8 (item 44) — লোকাল এডিট → state.json ----------
    commit()/সফল Firestore সিঙ্কের পর ডিবাউন্সড state.json রিফ্রেশ,
    যাতে Mumax লোকাল এডিট দেখতে পায় — ২ ঘণ্টার bridge চক্রের
@@ -502,7 +532,7 @@ async function doSync(manual, opts) {
     return { ok: false, reason: !syncAdapter ? 'cloud-off' : 'busy', pushed: 0, pulled: false };
   }
   if (!Sync.isOnline()) { updateSyncPill(); return { ok: false, reason: 'offline', pushed: 0, pulled: false }; }
-  syncing = true; lastSyncError = null; updateSyncPill();
+  syncing = true; updateSyncPill(); /* v2.8.1: error clears only on a completed cycle (clearSyncError below), never at start */
   const pendingBefore = ((db.syncMeta || {}).outbox || []).length;
   /* v2.7.5 — সিঙ্কের আগে fingerprint: ডাটা আসলে না বদলালে
      (শুধু নিজের লেখা push হয়েছে) পুরো ভিউ re-render নয় —
@@ -510,7 +540,7 @@ async function doSync(manual, opts) {
   const beforeFp = C.dbFingerprint(db);
   try {
     const r = await Sync.syncNow(db, syncAdapter);
-    if (r.ok) {
+    if (r.ok || r.partial) {
       /* v2.7.3 — push-এ কোনো ফিল্ড মুছে দেওয়া হয়ে থাকলে (deleteField
          সেন্টিনেল) সেটা অডিটে লেখা হয় — ভবিষ্যতে কোনো delete আবার না
          পৌঁছালে এখানেই ধরা পড়বে। */
@@ -523,7 +553,19 @@ async function doSync(manual, opts) {
          (গেটের আড়ালে থাকে)। */
       await maybeRegisterDevice(false);
       await checkOwnDeviceRecord();
-      if (manual && !quiet) toast(t('sync.done'));
+      if (r.ok) {
+        /* Completed push+pull, outbox empty, no error: only now may
+           the pill say Synced and the retry backoff reset. */
+        clearSyncError();
+        if (manual && !quiet) toast(t('sync.done'));
+      } else {
+        /* Partial (v2.8.1 per-record isolation): the rest synced and
+           is saved above; the conflicting/failed records stay
+           pending with the real reason shown + auto-retry armed. */
+        setSyncError(r.error || r.reason || 'sync incomplete');
+        scheduleSyncRetry();
+        if (manual && !quiet) toast(t('sync.failed'), true);
+      }
       /* v2.2.0 Phase E: সফল সিঙ্কের পর Drive অটো-ব্যাকআপ (থ্রটলড:
          ১ ঘণ্টায় সর্বোচ্চ ১ বার; Google লিংকড না থাকলে কিছু হয় না)।
          fire-and-forget — সিঙ্কের ফলাফল এর ওপর নির্ভর করে না। */
@@ -538,12 +580,14 @@ async function doSync(manual, opts) {
          এই ডিভাইসে শিডিউল করতে হবে (PC-তে সেট করা অ্যালার্ম
          ফোনে বাজবে, উল্টোটাও)। */
       reconcileAlarms().catch(() => {});
-      return { ok: true, pushed: pendingBefore, pulled: !!r.pulled };
+      return { ok: !!r.ok, partial: !!r.partial, reason: r.reason, error: r.error, pending: r.pending, pushed: pendingBefore, pulled: !!r.pulled };
     }
     if (manual && !quiet) toast(r.reason === 'cloud-off' ? t('sync.noCloud') : t('sync.failed'), true);
     return { ok: false, reason: r.reason || 'failed', pushed: 0, pulled: false };
   } catch (e) {
-    lastSyncError = e.message;
+    setSyncError(e.message);
+    scheduleSyncRetry();
+    try { await Store.save(db); } catch (e2) { /* error state still in memory + pill */ }
     if (manual && !quiet) toast(t('sync.failed'), true);
     return { ok: false, reason: 'failed', error: e.message, pushed: 0, pulled: false };
   } finally { syncing = false; updateSyncPill(); }
@@ -565,7 +609,7 @@ async function repairSync() {
   else toast(t('sync.failed'), true);
 }
 function syncStatusText() {
-  const st = Sync.getStatus(db, syncAdapter, syncing, lastSyncError);
+  const st = Sync.getStatus(db, syncAdapter, syncing, lastSyncError ? { message: lastSyncError, at: lastSyncErrorAt } : null);
   switch (st.state) {
     case 'cloud-off':
       if (syncKind === 'firebase') return t('auth.loginNeeded');
@@ -803,13 +847,19 @@ async function handleRemoteRows(rows) {
      আগে প্রতিটি echo-তে পুরো ভিউ re-render হয়ে স্ক্রল লাফ দিত। */
   const beforeFp = C.dbFingerprint(db);
   Sync.mergeDb(db, remote);
-  if (C.dbFingerprint(db) === beforeFp) return;
+  /* v2.8.1 (Bug 1): realtime merge is not a push+pull cycle, so it
+     never clears a sync error by itself — but the pill/Settings
+     line must still refresh (a stale error must not stick), and a
+     pending outbox with a recorded error keeps its auto-retry. */
+  if (((db.syncMeta || {}).outbox || []).length > 0 && lastSyncError) scheduleSyncRetry();
+  if (C.dbFingerprint(db) === beforeFp) { updateSyncPill(); return; }
   await Store.save(db);
+  updateSyncPill();
   backgroundRender();
 }
 function updateSyncPill() {
   const pill = $('#syncPill'); if (!pill || !db) return;
-  const st = Sync.getStatus(db, syncAdapter, syncing, lastSyncError);
+  const st = Sync.getStatus(db, syncAdapter, syncing, lastSyncError ? { message: lastSyncError, at: lastSyncErrorAt } : null);
   pill.textContent = syncStatusText();
   pill.className = 'sync-pill st-' + (st.state.startsWith('pending') ? 'pending' : st.state);
   pill.title = st.lastSyncAt ? t('sync.lastSynced') + ': ' + new Date(st.lastSyncAt).toLocaleString() : t('sync.lastSynced') + ': ' + t('sync.never');
@@ -821,6 +871,18 @@ function updateSyncPill() {
      পিল "synced" দেখাত (v2.1.3-এর অসঙ্গতি)। দুটো সবসময় একই লেখা দেখাবে। */
   const settingsLine = $('#settingsSyncStatus');
   if (settingsLine) settingsLine.textContent = syncStatusText();
+  /* v2.8.1: pending count + real error reason ride along with the
+     pill so Settings never shows a stale sync state. */
+  const pendingLine = $('#settingsSyncPending');
+  if (pendingLine) pendingLine.textContent = String(st.pending);
+  const errorLine = $('#settingsSyncError');
+  if (errorLine) errorLine.textContent = lastSyncError || '';
+  const errorRow = $('#settingsSyncErrorRow');
+  if (errorRow) errorRow.style.display = lastSyncError ? '' : 'none';
+  const conflictLine = $('#settingsSyncConflicts');
+  if (conflictLine) conflictLine.textContent = String(st.appendOnlyConflicts || 0);
+  const conflictRow = $('#settingsSyncConflictsRow');
+  if (conflictRow) conflictRow.style.display = st.appendOnlyConflicts ? '' : 'none';
   /* v2.2.2 (অডিট ফিক্স): অ্যাকাউন্ট লাইনটাও পিলের সঙ্গে একই সময়ে
      আপডেট করা হয় — পিল আর লাইন কখনো আলাদা কথা বলতে পারবে না। */
   const authLine = $('#authStatus');
@@ -1572,7 +1634,7 @@ function dataUrlToBytes(dataUrl) {
 async function buildBridgeStateText() {
   let auditEntries = [];
   try { if (Audit) auditEntries = await Audit.list(20); } catch (e) { auditEntries = []; }
-  const st = Sync.getStatus(db, syncAdapter, syncing, lastSyncError);
+  const st = Sync.getStatus(db, syncAdapter, syncing, lastSyncError ? { message: lastSyncError, at: lastSyncErrorAt } : null);
   const f = C.fundSummary(db);
   const customers = db.customers.map(c => {
     const s = C.customerSummary(db, c);
@@ -1592,7 +1654,7 @@ async function buildBridgeStateText() {
     settings: db.settings,
     fund: f,
     customers,
-    sync: { state: st.state, pending: st.pending, lastSyncAt: st.lastSyncAt || null, online: !!st.online },
+    sync: { state: st.state, pending: st.pending, lastSyncAt: st.lastSyncAt || null, online: !!st.online, error: lastSyncError || null, errorAt: lastSyncErrorAt || null, appendOnlyConflicts: st.appendOnlyConflicts || 0 },
     audit: auditEntries,
     profit
   }), null, 2);
@@ -1891,6 +1953,25 @@ async function processBridgeCommandFile(client, folderId, file) {
     await consumeBridgeCommand(client, file.id);
     return 'duplicate';
   }
+  /* v2.8.1 single-executor claim: PC + phone polling the same
+     Drive folder must not both execute. Firestore transaction
+     claim (sync-firebase claimBridgeCommand); the loser leaves the
+     command file untouched — the owner writes the result and
+     deletes it. Fail OPEN on claim error / no adapter / no device
+     id: the bridge must keep working exactly as before, and dual
+     execution is sync-safe now (deterministic idempotency). */
+  if (syncAdapter && syncAdapter.claimBridgeCommand && ownDeviceId()) {
+    try {
+      const claim = await syncAdapter.claimBridgeCommand(cmd.id, ownDeviceId());
+      if (claim && claim.claimed === false) {
+        audit('bridge.claimedElsewhere', cmd.id + ' (' + cmd.kind + ') — claimed by another device at ' + (claim.claimedAt || '?') + ', skipped here');
+        return 'claimed';
+      }
+      if (claim && claim.takeover) audit('bridge.claimTakeover', cmd.id + ' (' + cmd.kind + ') — stale claim taken over');
+    } catch (e) {
+      audit('bridge.claimFailed', cmd.id + ' (' + cmd.kind + ') — claim failed, executing anyway: ' + ((e && e.message) || e));
+    }
+  }
   let out;
   try {
     let migrationFirestoreSeeded = false;
@@ -2023,7 +2104,7 @@ async function runBridgeCycle(opts) {
        refresh। চলা কমান্ড executed-id স্মৃতিতে থাকে, তাই আবার
        চালানো চক্রে সেগুলো ডুপ্লিকেট-বাদ হয় — দুইবার চলে না। */
     for (let attempt = 0; attempt < 2; attempt++) {
-      const summary = { received: 0, executed: 0, rejected: 0, duplicates: 0, errors: 0, refreshed: false };
+      const summary = { received: 0, executed: 0, rejected: 0, duplicates: 0, claimed: 0, errors: 0, refreshed: false };
       const cycleBeforeFp = C.dbFingerprint(db);
       try {
         const client = driveClient();
@@ -2036,6 +2117,7 @@ async function runBridgeCycle(opts) {
           if (r === 'executed') summary.executed++;
           else if (r === 'rejected') summary.rejected++;
           else if (r === 'duplicate') summary.duplicates++;
+          else if (r === 'claimed') summary.claimed++;
           else summary.errors++;
         }
         if (bridgeAutoRefreshEnabled()) summary.refreshed = await refreshBridgeStateFile({ silent: true });
@@ -3341,7 +3423,7 @@ function viewReports(v, top) {
 async function viewSettings(v, top) {
   top.innerHTML = '';
   const s = db.settings;
-  const st = Sync.getStatus(db, syncAdapter, syncing, lastSyncError);
+  const st = Sync.getStatus(db, syncAdapter, syncing, lastSyncError ? { message: lastSyncError, at: lastSyncErrorAt } : null);
   const lang = I18n.getLanguage();
   const devId = (db.syncMeta || {}).deviceId || '';
   const shortDevId = devId.length > 14 ? devId.slice(0, 7) + '…' + devId.slice(-4) : devId;
@@ -3387,6 +3469,9 @@ async function viewSettings(v, top) {
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('sync.desc'))}</p>
     <div class="list">
       <div class="it"><span>${esc(t('sync.title'))}</span><b id="settingsSyncStatus">${esc(syncStatusText())}</b></div>
+      <div class="it"><span>${esc(t('sync.pendingLabel'))}</span><b id="settingsSyncPending">${esc(String(st.pending))}</b></div>
+      <div class="it" id="settingsSyncErrorRow" style="${lastSyncError ? '' : 'display:none'}"><span>${esc(t('sync.errorReason'))}</span><span id="settingsSyncError" style="text-align:right;word-break:break-word">${esc(lastSyncError || '')}</span></div>
+      <div class="it" id="settingsSyncConflictsRow" style="${st.appendOnlyConflicts ? '' : 'display:none'}"><span>${esc(t('sync.conflictsLabel'))}</span><b id="settingsSyncConflicts">${esc(String(st.appendOnlyConflicts || 0))}</b></div>
       <div class="it"><span>${esc(t('sync.lastSynced'))}</span><button class="btn sm" id="syncLastRel" data-act="toggleSyncExact" data-exact="${esc(st.lastSyncAt ? new Date(st.lastSyncAt).toLocaleString() : t('sync.never'))}" title="${esc(t('sync.showExact'))}">${esc(relTime(st.lastSyncAt))}</button></div>
       <div class="it"><span>${esc(t('sync.device'))}</span><b>${esc(s.deviceName || devId)}</b></div>
       <div class="it"><span>Device ID</span><span><code>${esc(shortDevId)}</code> <button class="btn sm" data-act="copyDeviceId">${esc(t('set.copyId'))}</button></span></div>
@@ -5062,7 +5147,7 @@ $('#alarmBanner').addEventListener('click', e => { const a = e.target.closest('[
    টোস্টে দেখায় (টাচে title/hover কখনো দেখা যায় না)। সিঙ্ক চালাতে
    Settings → "এখনই সিঙ্ক করুন" বোতাম। */
 $('#syncPill').addEventListener('click', () => {
-  const st = Sync.getStatus(db, syncAdapter, syncing, lastSyncError);
+  const st = Sync.getStatus(db, syncAdapter, syncing, lastSyncError ? { message: lastSyncError, at: lastSyncErrorAt } : null);
   const last = st.lastSyncAt ? new Date(st.lastSyncAt).toLocaleString() : t('sync.never');
   toast(syncStatusText() + ' · ' + t('sync.lastSynced') + ': ' + last);
 });
@@ -5127,6 +5212,9 @@ window.__CMSDB_TEST__ = {
   scheduleBridgeStateRefresh: () => scheduleBridgeStateRefresh(),
   setBridgeStateDelayForTest: (ms) => { testBridgeStateDelayMs = (ms == null ? null : Number(ms)); },
   doSync: (manual, opts) => doSync(manual, opts),
+  /* v2.8.1 — sync auto-retry smoke hook. */
+  getSyncRetryState: () => ({ attempt: syncRetryAttempt, armed: !!syncRetryTimer, error: lastSyncError, errorAt: lastSyncErrorAt }),
+  setSyncRetryDelayForTest: (ms) => { testSyncRetryDelayMs = (ms == null ? null : Number(ms)); },
   /* v2.7.5 — auto-scroll smoke হুক: render/backgroundRender সরাসরি। */
   renderForTest: () => render(),
   backgroundRenderForTest: () => backgroundRender(),
@@ -5196,6 +5284,13 @@ window.addEventListener('offline', () => updateSyncPill());
     const r = await Store.load(); meta = r;
     db = C.ensure(r.db);
     Store.ensureSyncMeta(db);
+    /* v2.8.1: restore the persisted sync error so the pill/Settings
+       show the real reason + pending after a restart (never a fake
+       Synced); the first completed cycle clears it. */
+    if (db.syncMeta && db.syncMeta.lastSyncError && db.syncMeta.lastSyncError.message) {
+      lastSyncError = String(db.syncMeta.lastSyncError.message);
+      lastSyncErrorAt = db.syncMeta.lastSyncError.at || null;
+    }
     /* v2.7.2 — ONE-TIME REPAIR of carry-funded campaigns created by
        v2.7.0 (paid ৳0 + source never finalized). Runs on every launch;
        the pattern match in repairV270Carried makes it idempotent (a

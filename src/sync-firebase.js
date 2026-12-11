@@ -327,35 +327,60 @@
         }
       }
       await init();
-      /* Phase 2 append-only pre-read: if the cloud already holds the
-         same id with different money content, pushing would silently
-         overwrite history — refuse the whole batch before writing
-         anything (the conflict surfaces in sync error + merge). The
-         allowed status transitions (unmatched resolution, deposit
-         supersession) push normally; a stale pending/active copy
-         never overwrites a resolved/superseded cloud copy — it is
-         skipped and reported, and the next pull brings the newer
-         state down. */
+      /* Phase 2 append-only pre-read, v2.8.1 per-record isolation:
+         if the cloud already holds the same id with genuinely
+         different money content, pushing would silently overwrite
+         history — that ONE record is refused and reported in
+         `conflicts` (it stays in the caller's outbox for review);
+         every other record in the batch still pushes. One bad
+         record must never block the rest (the v2.8.0 whole-batch
+         throw stuck the outbox at 32 pending forever).
+         The same deterministic record executed on both devices
+         (same id + idempotencyKey + payloadHash, or content-equal
+         ignoring createdAt/at/actor — Sync.appendOnlyMergeDecision
+         'same') is skipped as skippedSame: the cloud already holds
+         it, the caller clears it from the outbox, nothing throws.
+         The allowed status transitions (unmatched resolution,
+         deposit supersession) push normally; a stale pending/active
+         copy never overwrites a resolved/superseded cloud copy — it
+         is skipped and reported, and the next pull brings the newer
+         state down. A pre-read failure isolates that record into
+         `failed` (never write blind over append-only history). */
       const skippedStale = [];
+      const skippedSame = [];
+      const conflicts = [];
+      const failed = [];
       const skipKeys = new Set();
       const mergedRecords = new Map();
       for (const c of changeList) {
         if (!isAppendOnlyCollection(c.type)) continue;
-        const ref = fns.doc(col(c.type), String(c.record.id));
-        const snap = await fns.getDoc(ref);
-        if (!snap.exists()) continue;
-        const existing = { id: String(c.record.id), ...snap.data() };
+        let existing;
+        try {
+          const ref = fns.doc(col(c.type), String(c.record.id));
+          const snap = await fns.getDoc(ref);
+          if (!snap.exists()) continue;
+          existing = { id: String(c.record.id), ...snap.data() };
+        } catch (e) {
+          failed.push({ type: c.type, id: String(c.record.id), error: String((e && e.message) || e || 'pre-read-failed') });
+          skipKeys.add(c.type + ':' + c.record.id);
+          continue;
+        }
         const decision = (Sync && typeof Sync.appendOnlyMergeDecision === 'function')
           ? Sync.appendOnlyMergeDecision(c.type, existing, c.record)
           : null;
         if (!decision) continue; // no Sync module: merge layer still guards on pull
         if (decision.action === 'conflict') {
-          throw codedError('append-only-push-conflict',
-            'append-only-push-conflict: ' + c.type + '/' + c.record.id +
-            ' already exists in the cloud with different content; nothing was pushed',
-            { type: c.type, id: c.record.id, existing, incoming: { ...c.record } });
-        }
-        if (decision.action === 'transition' && decision.kept === 'local') {
+          conflicts.push({
+            type: c.type, id: String(c.record.id),
+            error: 'append-only-push-conflict: ' + c.type + '/' + c.record.id +
+              ' already exists in the cloud with different content; this record was not pushed and stays pending for review',
+            existing, incoming: { ...c.record }
+          });
+          skipKeys.add(c.type + ':' + c.record.id);
+        } else if (decision.action === 'same') {
+          skippedSame.push({ type: c.type, id: String(c.record.id) });
+          skipKeys.add(c.type + ':' + c.record.id);
+        } else if (decision.action === 'transition' && decision.kept === 'local') {
           /* decision local = existing cloud copy is the progressed one */
           skippedStale.push({ type: c.type, id: String(c.record.id) });
           skipKeys.add(c.type + ':' + c.record.id);
@@ -372,7 +397,9 @@
          সেন্টিনেল লেখা হয় — merge সেটা প্রয়োগ করে, ফিল্ডটি মুছে
          যায়। SDK-তে deleteField না থাকলে (পুরনো মক) মুছে ফেলা
          সম্ভব নয় — তখন জোরে সতর্ক করা হয়, ভান করা হয় না।
-         ফেরত: { pushed, fieldDeletions, skippedStale }। */
+         ফেরত: { pushed, fieldDeletions, skippedStale, skippedSame,
+         conflicts, failed } (v2.8.1: per-record isolation — a failed
+         write lands in `failed` and stays pending; the rest push). */
       const fieldDeletions = [];
       let pushed = 0;
       for (const c of changeList) {
@@ -388,13 +415,23 @@
             console.warn('[sync] deleteField() unavailable — field deletion will NOT propagate:', c.type, c.record.id, del);
           }
         }
-        await fns.setDoc(fns.doc(col(c.type), String(c.record.id)), rec, { merge: true });
-        pushed++;
+        try {
+          await fns.setDoc(fns.doc(col(c.type), String(c.record.id)), rec, { merge: true });
+          pushed++;
+        } catch (e) {
+          failed.push({ type: c.type, id: String(c.record.id), error: String((e && e.message) || e || 'push-failed') });
+        }
       }
+      const doneTombstones = [];
       for (const t of tombList) {
-        await fns.deleteDoc(fns.doc(col(t.type), String(t.id)));
+        try {
+          await fns.deleteDoc(fns.doc(col(t.type), String(t.id)));
+          doneTombstones.push(t);
+        } catch (e) {
+          failed.push({ type: t.type, id: String(t.id), error: String((e && e.message) || e || 'delete-failed') });
+        }
       }
-      if (tombList.length) {
+      if (doneTombstones.length) {
         // মুছে ফেলার চিহ্ন (tombstone) ক্লাউডেও লেখা হয়, যাতে অন্য ডিভাইসেও
         // রেকর্ডটি মুছে যায়। আগের tombstone-এর সঙ্গে মিলিয়ে (union) লেখা হয়,
         // যাতে অন্য ডিভাইসের মুছে ফেলার তথ্য হারিয়ে না যায়।
@@ -404,13 +441,13 @@
         if (prev.exists() && Array.isArray(prev.data().tombstones)) {
           for (const t of prev.data().tombstones) seen.set(t.type + ':' + t.id, t);
         }
-        for (const t of tombList) {
+        for (const t of doneTombstones) {
           const k = t.type + ':' + t.id;
           if (!seen.has(k) || (t.deletedAt || '') > (seen.get(k).deletedAt || '')) seen.set(k, t);
         }
         await fns.setDoc(ref, { tombstones: Array.from(seen.values()), _updatedAt: new Date().toISOString() });
       }
-      return { pushed, fieldDeletions, skippedStale };
+      return { pushed, fieldDeletions, skippedStale, skippedSame, conflicts, failed };
     }
 
     async function pull(since) {
@@ -864,7 +901,52 @@
       });
     }
 
-    return { isConfigured, push, pull, pushSettings, subscribe, registerDevice, listDevices, getDevice, removeDevice, reserveNumber, seedMigrationNumbering, getNumbering, listRetiredNumbers, retireNumber, _init: init };
+    /* v2.8.1 bridge single-executor claim: PC + phone both polling
+       the Drive command folder executed the same commands twice
+       (duplicate result files; deterministic records then collided
+       in sync). Drive has no atomic claim, Firestore does: one
+       transaction on users/{uid}/bridgeClaims/{commandId} — first
+       device wins, the other skips the file entirely (owner writes
+       the result and deletes it). Same-device re-claim is a
+       duplicate (result-write retry path). A claim older than the
+       TTL (default 15 min — owner crashed mid-command) may be taken
+       over so a command can never stick forever; executed-id memory
+       + deterministic idempotency still guard that path. The caller
+       (app.js) fails OPEN if the claim itself errors (Firestore
+       unreachable while Drive works must not break the bridge) —
+       dual execution is now sync-safe, the claim is prevention,
+       not a correctness crutch. */
+    async function claimBridgeCommand(commandId, deviceId, opts) {
+      const o = opts || {};
+      const id = validateDocIdSegment(commandId, 'command-id');
+      const dev = String(deviceId || '');
+      if (!dev) throw codedError('invalid-device-id', 'invalid-device-id: claim needs a deviceId');
+      const nowMs = o.now ? new Date(o.now).getTime() : Date.now();
+      const ttlMs = Number.isFinite(+o.ttlMs) && +o.ttlMs > 0 ? +o.ttlMs : 15 * 60 * 1000;
+      const claimedAt = new Date(nowMs).toISOString();
+      await init();
+      requireRunTransaction();
+      const ref = fns.doc(db, 'users', uid, 'bridgeClaims', id);
+      return fns.runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        if (snap.exists()) {
+          const ex = snap.data() || {};
+          if (String(ex.deviceId || '') === dev) {
+            return { claimed: true, duplicate: true, takeover: false, commandId: id, deviceId: dev, claimedAt: ex.claimedAt || claimedAt };
+          }
+          const exMs = ex.claimedAt ? new Date(ex.claimedAt).getTime() : NaN;
+          if (Number.isFinite(exMs) && (nowMs - exMs) < ttlMs) {
+            return { claimed: false, duplicate: false, takeover: false, commandId: id, ownerDeviceId: String(ex.deviceId || ''), claimedAt: ex.claimedAt || '' };
+          }
+          tx.set(ref, { commandId: id, deviceId: dev, claimedAt, updatedAt: claimedAt, takeoverFrom: String(ex.deviceId || '') });
+          return { claimed: true, duplicate: false, takeover: true, commandId: id, deviceId: dev, claimedAt };
+        }
+        tx.set(ref, { commandId: id, deviceId: dev, claimedAt, updatedAt: claimedAt });
+        return { claimed: true, duplicate: false, takeover: false, commandId: id, deviceId: dev, claimedAt };
+      });
+    }
+
+    return { isConfigured, push, pull, pushSettings, subscribe, registerDevice, listDevices, getDevice, removeDevice, reserveNumber, seedMigrationNumbering, getNumbering, listRetiredNumbers, retireNumber, claimBridgeCommand, _init: init };
   }
 
   /* --- Auth: Email + Password + Google (v2.2.0 Phase C-তে Google যোগ) --- */

@@ -482,7 +482,8 @@ check('item 43: banner appears immediately on auto-cycle failure (no render() ne
 });
 check('item 44: doSync returns detail, trySync stays a boolean wrapper (repairSync safe)', () => {
   assert.ok(appSrc.includes('async function doSync(manual, opts)'), 'doSync(manual, opts) exists');
-  assert.ok(appSrc.includes('return { ok: true, pushed: pendingBefore, pulled: !!r.pulled }'), 'doSync reports pushed count + pulled flag on success');
+  assert.ok(appSrc.includes('pushed: pendingBefore, pulled: !!r.pulled'), 'doSync reports pushed count + pulled flag on success');
+  assert.ok(appSrc.includes('partial: !!r.partial'), 'v2.8.1: doSync reports partial sync (per-record isolation)');
   assert.ok(appSrc.includes("return { ok: false, reason: !syncAdapter ? 'cloud-off' : 'busy'"), 'doSync reports cloud-off/busy reasons');
   assert.ok(appSrc.includes('async function trySync(manual) { return (await doSync(manual)).ok; }'), 'trySync is a boolean wrapper over doSync');
   assert.ok(appSrc.includes('const ok = await trySync(false);'), 'repairSync still uses the boolean trySync');

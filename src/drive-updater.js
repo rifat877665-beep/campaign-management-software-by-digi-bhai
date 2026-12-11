@@ -511,7 +511,12 @@
       state: String(sy.state || ''),
       pending: num(sy.pending),
       lastSyncAt: sy.lastSyncAt ? String(sy.lastSyncAt) : null,
-      online: !!sy.online
+      online: !!sy.online,
+      /* v2.8.1: real sync error reason + review count in state.json
+         (plain diagnostic text only — never a secret). */
+      error: sy.error ? String(sy.error).slice(0, 500) : null,
+      errorAt: sy.errorAt ? String(sy.errorAt) : null,
+      appendOnlyConflicts: num(sy.appendOnlyConflicts)
     };
     const audit = Array.isArray(i.audit) ? i.audit.slice(0, 20).map(e => ({
       ts: String((e && e.ts) || ''),

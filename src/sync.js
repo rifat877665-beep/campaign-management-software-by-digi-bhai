@@ -45,6 +45,25 @@
     unmatchedExpenses: ['status', 'assignedCampaignId', 'assignedExpenseEventId', 'resolvedAt', 'resolvedBy', 'resolutionNote', 'auditEventIds']
   };
   const VOLATILE_FIELDS = ['updatedAt', '_syncedAt'];
+  /* v2.8.1 sync regression: PC + phone both executed the same bridge
+     commands. Deterministic append-only ids (from idempotencyKey)
+     were identical, but the creation stamp and the executing device
+     differed per device, so the push pre-read saw "different
+     content" and refused the WHOLE batch — the outbox stuck forever.
+     For an idempotency-keyed (deterministic) record, createdAt / at /
+     receivedAt (its creation stamp) and actor (which device happened
+     to execute it) are execution metadata, not money content: they
+     are volatile for identity. Unkeyed records keep them as content
+     (a random-id record's stamp/actor are part of who it is). */
+  const DETERMINISTIC_VOLATILE_FIELDS = ['createdAt', 'at', 'receivedAt', 'actor'];
+  /* Auto-retry backoff after a failed/partial sync (v2.8.1): the pill
+     must recover by itself once the cause clears — 30s, 1m, 2m, then
+     5m cap. Pure so app.js and tests share one schedule. */
+  const SYNC_RETRY_DELAYS_MS = [30 * 1000, 60 * 1000, 2 * 60 * 1000, 5 * 60 * 1000];
+  function nextSyncRetryDelay(attempt) {
+    const i = Math.max(0, Math.floor(+attempt || 0));
+    return SYNC_RETRY_DELAYS_MS[Math.min(i, SYNC_RETRY_DELAYS_MS.length - 1)];
+  }
 
   function nowISO() { return new Date().toISOString(); }
   function isAppendOnly(type) { return APPEND_ONLY_COLLECTIONS.includes(type); }
@@ -63,12 +82,34 @@
       .map(k => JSON.stringify(k) + ':' + stableStringify(v[k])).join(',') + '}';
   }
   /* Content identity of an append-only record: everything except the
-     volatile sync stamps (and, when asked, the transition fields). */
+     volatile sync stamps (and, when asked, the transition fields).
+     v2.8.1: an idempotency-keyed record also omits its creation stamp
+     and actor (see DETERMINISTIC_VOLATILE_FIELDS) — the same bridge
+     command executed on PC and phone is the SAME record. The
+     idempotencyKey itself stays in the key, so a same-id record with
+     a different key still differs and conflicts. */
   function appendOnlyContentKey(rec, omitFields) {
     const omit = new Set([...VOLATILE_FIELDS, ...(omitFields || [])]);
+    if (rec && typeof rec.idempotencyKey === 'string' && rec.idempotencyKey) {
+      for (const f of DETERMINISTIC_VOLATILE_FIELDS) omit.add(f);
+    }
     const copy = {};
     for (const k of Object.keys(rec || {})) if (!omit.has(k)) copy[k] = rec[k];
     return stableStringify(copy);
+  }
+  /* Same deterministic record? Same non-empty idempotencyKey AND same
+     non-empty payloadHash: the payload hash covers the money fields
+     (campaign/kind/amount/date for expense/deposit/allocation/
+     unmatched; action/old/new/reason for audit), so equality means
+     the same financial event even if a non-payload metadata field
+     (e.g. lotSequence, totalBeforeUsd) diverged between the two
+     executing devices. A differing hash is a genuine conflict. */
+  function sameIdempotentRecord(a, b) {
+    return !!(a && b &&
+      typeof a.idempotencyKey === 'string' && a.idempotencyKey &&
+      a.idempotencyKey === b.idempotencyKey &&
+      typeof a.payloadHash === 'string' && a.payloadHash &&
+      a.payloadHash === b.payloadHash);
   }
   function transitionRank(type, rec) {
     if (type === 'deposits') return (rec.status && rec.status !== 'active') ? 1 : 0;
@@ -105,14 +146,45 @@
         return { action: 'transition', record, kept: winner === remote ? 'remote' : 'local' };
       }
       /* Same rank: an unmatched record whose only difference is the
-         audit-id list is still the same receipt — union the ids. */
+         audit-id list is still the same receipt — union the ids.
+         v2.8.1: resolvedAt/resolvedBy are also execution metadata
+         when BOTH devices resolved the same receipt the same way
+         (same status + assignment) — that is one resolution, not a
+         divergent one. A different status/assignment still conflicts
+         below. */
       if (type === 'unmatchedExpenses' &&
-          appendOnlyContentKey(local, [...tFields, 'auditEventIds']) === appendOnlyContentKey(remote, [...tFields, 'auditEventIds']) &&
-          TRANSITION_FIELDS.unmatchedExpenses.filter(f => f !== 'auditEventIds')
+          ['status', 'assignedCampaignId', 'assignedExpenseEventId', 'resolutionNote']
             .every(f => stableStringify(local[f]) === stableStringify(remote[f]))) {
         const record = { ...newer, auditEventIds: unionIds(local.auditEventIds, remote.auditEventIds) };
         return { action: 'transition', record, kept: newer === remote ? 'remote' : 'local' };
       }
+    }
+    /* v2.8.1: same id + same idempotencyKey + same payloadHash is the
+       same financial event executed twice (PC + phone bridge) even
+       if non-payload metadata diverged — never a conflict, never
+       blocks sync. The winner keeps the progressed transition state
+       first (a stale pending/active copy must not un-resolve), then
+       the newer stamp. Checked AFTER the transition rules so a clean
+       resolution/supersession still merges as a transition. */
+    /* …but the payload hash is the CREATION payload: it does not
+       cover the transition outcome. Two different resolutions of
+       the same receipt (same rank, different status/assignment) or
+       two different supersessions are genuine conflicts even with
+       the same key+hash — never let the hash override them. */
+    const outcomeFields = type === 'deposits' ? ['status', 'supersededByDepositId']
+      : type === 'unmatchedExpenses' ? ['status', 'assignedCampaignId', 'assignedExpenseEventId'] : [];
+    const divergentOutcome = outcomeFields.length &&
+      transitionRank(type, local) === transitionRank(type, remote) &&
+      outcomeFields.some(f => stableStringify(local[f]) !== stableStringify(remote[f]));
+    if (!divergentOutcome && sameIdempotentRecord(local, remote)) {
+      const lr = transitionRank(type, local), rr = transitionRank(type, remote);
+      const winner = lr !== rr ? (rr > lr ? remote : local) : newer;
+      const record = { ...winner, updatedAt: lt > rt ? lt : rt };
+      if (type === 'unmatchedExpenses') record.auditEventIds = unionIds(local.auditEventIds, remote.auditEventIds);
+      /* Rank differs = one side progressed: report 'transition' so
+         the push layer writes the progressed copy (or skips the
+         stale one) instead of skipping both as already-synced. */
+      return { action: lr !== rr ? 'transition' : 'same', record, kept: winner === remote ? 'remote' : 'local' };
     }
     /* Deterministic winner (smaller content key) so every device
        displays the same record while the conflict stays visible. */
@@ -375,7 +447,19 @@
       return { state: STATUS.CLOUD_OFF, pending, appendOnlyConflicts, lastSyncAt: m.lastSyncAt || null, online: isOnline() };
     }
     if (syncing) return { state: STATUS.SYNCING, pending, appendOnlyConflicts, lastSyncAt: m.lastSyncAt || null, online: isOnline() };
-    if (lastError) return { state: STATUS.ERROR, pending, appendOnlyConflicts, lastSyncAt: m.lastSyncAt || null, online: isOnline(), error: lastError };
+    /* Bug 1 (v2.8.1): a stale error must not stick on the pill after
+       recovery. lastError may be a string (legacy) or { message, at }.
+       The error state shows only while it is still true: records are
+       still pending, or no successful cycle has completed after the
+       error. Pending 0 + a lastSyncAt newer than the error means a
+       push+pull cycle really finished — the pill clears by itself.
+       This is not fake-synced: lastSyncAt is only stamped by a
+       completed cycle with an empty outbox (see syncNow). */
+    const errMsg = lastError ? String(typeof lastError === 'object' ? (lastError.message || '') : lastError) : '';
+    const errAt = (lastError && typeof lastError === 'object') ? String(lastError.at || '') : '';
+    if (errMsg && (pending > 0 || !m.lastSyncAt || !errAt || m.lastSyncAt <= errAt)) {
+      return { state: STATUS.ERROR, pending, appendOnlyConflicts, lastSyncAt: m.lastSyncAt || null, online: isOnline(), error: errMsg, errorAt: errAt || null };
+    }
     if (!isOnline()) return { state: STATUS.OFFLINE, pending, appendOnlyConflicts, lastSyncAt: m.lastSyncAt || null, online: false };
     if (pending > 0) return { state: 'pending-' + pending, pending, appendOnlyConflicts, lastSyncAt: m.lastSyncAt || null, online: true };
     /* কঠোর নিয়ম (v2.1.4): "সিঙ্ক হয়েছে" শুধু তখনই, যখন একটি সিঙ্ক চক্র
@@ -419,16 +503,84 @@
     const since = m.lastPulledAt || null;
     const pending = pendingChanges(db);
     let pushRes = null;
-    if (pending.changes.length || pending.tombstones.length) {
-      pushRes = await adapter.push(pending.changes, pending.tombstones);
-      clearOutbox(db, pending.changes.map(c => ({ type: c.type, id: c.record.id })));
-    }
-    const remote = await adapter.pull(since);
-    if (hasRemoteData(remote)) {
-      mergeDb(db, remote);
+    let remote = null;
+    try {
+      if (pending.changes.length || pending.tombstones.length) {
+        pushRes = await adapter.push(pending.changes, pending.tombstones);
+        /* v2.8.1 per-record isolation: a genuinely conflicting or
+           failed record stays in the outbox (with its error recorded
+           below) and NEVER blocks the rest of the batch. Same-record
+           skips (skippedSame — the other device already pushed the
+           identical deterministic record) and stale-transition skips
+           clear like a successful push: the cloud already holds the
+           record, so there is nothing left to send. */
+        const keep = new Set([
+          ...((pushRes && pushRes.conflicts) || []),
+          ...((pushRes && pushRes.failed) || [])
+        ].map(x => x.type + ':' + x.id));
+        clearOutbox(db, pending.changes
+          .filter(c => !keep.has(c.type + ':' + c.record.id))
+          .map(c => ({ type: c.type, id: c.record.id })));
+        /* Surface push conflicts for human review even if the pull
+           below does not re-deliver the cloud copy (its updatedAt may
+           predate `since`). Deduped by conflictKey like merge ones. */
+        const pushConflicts = (pushRes && pushRes.conflicts) || [];
+        if (pushConflicts.length) {
+          if (!Array.isArray(m.appendOnlyConflicts)) m.appendOnlyConflicts = [];
+          const byKey = new Map(m.appendOnlyConflicts.map(c => [conflictKey(c), c]));
+          for (const pc of pushConflicts) {
+            const entry = {
+              type: pc.type, id: pc.id, reason: 'append-only-content-conflict',
+              kept: 'remote', local: { ...(pc.incoming || {}) }, remote: { ...(pc.existing || {}) },
+              detectedAt: nowISO()
+            };
+            if (!byKey.has(conflictKey(entry))) { byKey.set(conflictKey(entry), entry); m.appendOnlyConflicts.push(entry); }
+          }
+        }
+      }
+      remote = await adapter.pull(since);
+      if (hasRemoteData(remote)) {
+        mergeDb(db, remote);
+        pruneOutbox(db);
+        /* A push-conflicted record stays pending for human review:
+           the pull merge's deterministic display winner must not
+           silently replace the local copy and let the next retry
+           clear it as "same". Restore the local copy (the conflict
+           entry above preserves both sides); it keeps conflicting
+           — isolated — until a human resolves it. */
+        for (const pc of ((pushRes && pushRes.conflicts) || [])) {
+          const colArr = db[pc.type] || [];
+          const idx = colArr.findIndex(r => r.id === pc.id);
+          if (idx >= 0 && pc.incoming) colArr[idx] = { ...pc.incoming };
+        }
+      }
+    } catch (e) {
+      /* Persist the real reason (Settings + state.json read it after
+         a restart too); the caller still sees the throw. */
+      m.lastSyncError = { message: String((e && e.message) || e || 'sync-failed'), at: nowISO(), pending: (m.outbox || []).length };
+      throw e;
     }
     const now = nowISO();
-    m.lastSyncAt = now; m.lastPulledAt = now;
+    m.lastPulledAt = now;
+    const pendingAfter = (m.outbox || []).length;
+    const pushConflicts = (pushRes && pushRes.conflicts) || [];
+    const pushFailed = (pushRes && pushRes.failed) || [];
+    const complete = pendingAfter === 0 && !pushConflicts.length && !pushFailed.length;
+    /* No fake synced: lastSyncAt stamps ONLY a completed push+pull
+       cycle with an empty outbox and no error. A partial cycle keeps
+       the old lastSyncAt, records the real error + pending count,
+       and returns ok:false so the caller schedules the backoff
+       retry — while the records that did sync stay synced. */
+    let error = '';
+    if (complete) {
+      m.lastSyncAt = now;
+      m.lastSyncError = null;
+    } else {
+      const first = pushConflicts[0] || pushFailed[0] || {};
+      error = String(first.error || first.message ||
+        ('sync incomplete: ' + pendingAfter + ' record(s) still pending'));
+      m.lastSyncError = { message: error, at: now, pending: pendingAfter };
+    }
     /* v2.7.3 — push-এ ফিল্ড মুছে দেওয়া হয়ে থাকলে (deleteField
        সেন্টিনেল) সেটা ফেরত দেওয়া হয়, যাতে কলার অডিট করতে পারে।
        Phase 2 — newly detected append-only conflicts are returned too,
@@ -436,8 +588,13 @@
     const newConflicts = (Array.isArray(m.appendOnlyConflicts) ? m.appendOnlyConflicts : [])
       .filter(c => !conflictsBefore.has(conflictKey(c)));
     return {
-      ok: true, pulled: remoteRowCount(remote) > 0, pulledCount: remoteRowCount(remote),
+      ok: complete, partial: !complete,
+      reason: complete ? undefined : (pushConflicts.length ? 'append-only-conflict' : 'push-incomplete'),
+      error: error || undefined, pending: pendingAfter,
+      pulled: remoteRowCount(remote) > 0, pulledCount: remoteRowCount(remote),
       conflicts: newConflicts,
+      pushConflicts, failed: pushFailed,
+      skippedSame: (pushRes && pushRes.skippedSame) || [],
       skippedStale: (pushRes && pushRes.skippedStale) || [],
       fieldDeletions: (pushRes && pushRes.fieldDeletions) || []
     };
@@ -447,6 +604,7 @@
     COLLECTIONS, APPEND_ONLY_COLLECTIONS, STATUS, nowISO, isOnline, isAppendOnly,
     markChanged, markDeleted,
     mergeCollection, mergeDb, pendingChanges, clearOutbox, queueAll, pruneOutbox, getStatus, syncNow,
-    appendOnlyMergeDecision, appendOnlyContentKey, remoteRowCount
+    appendOnlyMergeDecision, appendOnlyContentKey, sameIdempotentRecord, remoteRowCount,
+    SYNC_RETRY_DELAYS_MS, nextSyncRetryDelay
   };
 });

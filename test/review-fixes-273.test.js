@@ -354,7 +354,7 @@ chk('273-9 sync layer: markChanged records deletedFields, pendingChanges carries
   assert.strictEqual(written[0].data.alarm, sentinel, 'alarm written as the deleteField sentinel');
   assert.strictEqual(written[0].options.merge, true, 'still a merge push');
   assert.strictEqual(written[0].data.paid, 966, 'the rest of the record is untouched');
-  assert.deepStrictEqual(res, { pushed: 1, fieldDeletions: [{ type: 'tx', id: 't1', fields: ['carriedIn', 'alarm'] }], skippedStale: [] }, 'push returns the field-deletion summary for auditing');
+  assert.deepStrictEqual(res, { pushed: 1, fieldDeletions: [{ type: 'tx', id: 't1', fields: ['carriedIn', 'alarm'] }], skippedStale: [], skippedSame: [], conflicts: [], failed: [] }, 'push returns the field-deletion summary for auditing');
   /* push without deletedFields: no sentinel, empty summary. */
   const m2 = makeMockAdapter();
   const res2 = await m2.adapter.push([{ type: 'tx', record: { id: 't2', paid: 100 } }], []);

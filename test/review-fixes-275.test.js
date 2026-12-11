@@ -41,7 +41,7 @@ check('275.1 doSync renders only when fingerprint changed, via backgroundRender'
 check('275.2 handleRemoteRows has fundCredit + fingerprint guard', () => {
   const b = fnBody(appSrc, 'async function handleRemoteRows');
   assert.ok(b.includes('fundCredit: []'));
-  assert.ok(b.includes('if (C.dbFingerprint(db) === beforeFp) return;'));
+  assert.ok(b.includes('if (C.dbFingerprint(db) === beforeFp) { updateSyncPill(); return; }'), 'v2.8.1: echo still refreshes the pill (Bug 1)');
   assert.ok(b.includes('backgroundRender()'));
 });
 check('275.3 backgroundRender defers behind modal; closeModal flushes', () => {

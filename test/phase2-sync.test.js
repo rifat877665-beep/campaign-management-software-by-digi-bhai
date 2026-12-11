@@ -410,12 +410,18 @@ async function firebaseTests() {
   eq(received.length, 1); eq(received[0].type, 'deposits'); eq(received[0].record.id, 'd2');
   stop();
 
-  /* push-side overwrite refusal: whole batch, nothing written */
-  await rejectsCode(adapter.push([
+  /* push-side overwrite refusal, v2.8.1 per-record isolation: the
+     conflicting record is refused + reported, the rest of the batch
+     still pushes (the v2.8.0 whole-batch throw stuck the outbox). */
+  const conflictRes = await adapter.push([
     { type: 'customers', record: { id: 'c-new', name: 'New', updatedAt: '2026-12-02T00:00:00.000Z' } },
     { type: 'deposits', record: deposit('d1', 1500) }
-  ], []), 'append-only-push-conflict', 'same-id different content push refused');
-  eq(mock.get(U + 'customers/c-new'), undefined, 'refused batch wrote nothing (no partial push)');
+  ], []);
+  eq(conflictRes.conflicts.length, 1, 'same-id different content reported as one conflict, not thrown');
+  eq(conflictRes.conflicts[0].type, 'deposits'); eq(conflictRes.conflicts[0].id, 'd1');
+  ok(/append-only-push-conflict/.test(conflictRes.conflicts[0].error), 'conflict carries the real reason');
+  eq(conflictRes.pushed, 1, 'non-conflicting record in the same batch still pushed');
+  ok(mock.get(U + 'customers/c-new'), 'batch isolation: customer written despite deposit conflict');
   eq(mock.get(U + 'deposits/d1').paidBdt, 1000, 'cloud history not overwritten');
 
   /* tombstone + field-delete push refusal */
