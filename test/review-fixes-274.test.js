@@ -337,10 +337,12 @@ check('receipt assets: bundled logo + seal exist, are real PNGs, right sizes', (
   assert.strictEqual(logo.height, 155, 'receipt logo is 155px tall');
   assert.strictEqual(logo.colorType, 6, 'receipt logo is RGBA');
   const seal = readPng(path.join(SRC, 'assets/receipt-seal.png'));
-  assert.strictEqual(seal.width, seal.height, 'receipt seal is square');
-  assert.strictEqual(seal.width, 757, 'receipt seal is 757px (fitted circle)');
-  assert.strictEqual(seal.colorType, 6, 'receipt seal is RGBA (transparent background)');
-  assert.ok(seal.bytes > 100000 && seal.bytes < 500000, 'seal file is a plausible size, got ' + seal.bytes);
+  /* v2.7.5 — seal asset replaced by user-supplied Sil.png
+     (signature + seal together, 400x178). */
+  assert.strictEqual(seal.width, 400, 'receipt seal is Sil.png 400px wide');
+  assert.strictEqual(seal.height, 178, 'receipt seal is Sil.png 178px tall');
+  assert.strictEqual(seal.colorType, 6, 'receipt seal is RGBA');
+  assert.ok(seal.bytes > 10000 && seal.bytes < 500000, 'seal file is a plausible size, got ' + seal.bytes);
   // Both are bundled by the build: Electron packs src/**, Capacitor syncs webDir=src.
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
   assert.ok((pkg.build.files || []).includes('src/**/*'), 'electron-builder packs src/** (assets included)');
@@ -364,7 +366,7 @@ check('receipt logo default is the bundled DigiBhai wordmark (not the CAS app lo
 check('receipt seal default is the bundled seal; none hides it; a custom upload wins', () => {
   assert.ok(appSrc.includes('function ensureDefaultSealDataUrl()'), 'seal preload helper exists');
   assert.ok(appSrc.includes("fetch('assets/receipt-seal.png')"), 'seal preload fetches the bundled seal');
-  assert.ok(appSrc.includes('downscaleDataUrl(dataUrl, 320)'), 'seal data URL is downscaled to 320px (PDF size guard)');
+  assert.ok(appSrc.includes('downscaleDataUrl(dataUrl, 480)'), 'seal data URL is downscaled to 480px (PDF size guard)');
   assert.ok(appSrc.includes('function defaultSealSrc(v)'), 'seal resolver exists');
   const resolver = fnBody(appSrc, 'function defaultSealSrc(v)');
   assert.ok(resolver.includes("if (v === 'none') return '';"), "'none' hides the seal");

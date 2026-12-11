@@ -603,7 +603,7 @@ body.gated .app{display:none}
 .rc-tot div{display:flex;justify-content:space-between;gap:12px;padding:4px 0;border-bottom:1px solid var(--line)}
 .rc-tot .t{font-weight:800;font-size:16px;border-bottom:none}
 .rc-sign{margin-top:22px;display:flex;flex-direction:column;gap:10px;align-items:flex-start}
-.rc-sign img{max-height:64px;max-width:200px}
+.rc-sign img{max-height:92px;max-width:264px}
 .rc-foot{margin-top:22px;border-top:1px solid var(--line);padding-top:10px;font-size:13.5px}
 .rc-foot p{margin:4px 0;white-space:pre-wrap}
 .rc-foot-date{margin-top:8px}
@@ -688,4 +688,32 @@ body.gated .app{display:none}
 @media (max-width:820px){
   .alarm-banner{flex-direction:column}
   .ab-actions{justify-content:flex-start}
+}
+
+/* ---------- v2.7.5: Fund ট্যাব + Debit/Credit segmented control ----------
+   প্রিমিয়াম segmented ডিজাইন (navy/blue/violet গ্র্যাডিয়েন্ট):
+   ফোনে বড় ট্যাপ-জায়গা (≥52px), স্পষ্ট active অবস্থা। */
+.fund-tabs{display:flex;gap:6px;background:var(--grad-soft);border:1px solid var(--line);border-radius:16px;padding:6px;margin:14px 0 14px;box-shadow:var(--shadow)}
+.fund-tab{all:unset;box-sizing:border-box;flex:1;display:flex;align-items:center;justify-content:center;gap:8px;min-height:52px;padding:10px 8px;border-radius:12px;cursor:pointer;font:inherit;font-weight:700;font-size:15px;color:var(--muted);text-align:center;transition:background .18s ease,color .18s ease,box-shadow .18s ease,transform .08s ease}
+.fund-tab:active{transform:scale(.985)}
+.fund-tab.on{background:var(--grad);color:#fff;box-shadow:0 6px 18px rgba(0,108,255,.35)}
+.fund-tab-ic{width:24px;height:24px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;background:rgba(0,108,255,.14);color:var(--brand);font-weight:800;font-size:15px;line-height:1}
+.fund-tab.on .fund-tab-ic{background:rgba(255,255,255,.25);color:#fff}
+.fund-tab-count{min-width:24px;padding:1px 7px;border-radius:99px;background:rgba(0,108,255,.14);color:var(--brand);font-size:12.5px;font-weight:800}
+.fund-tab.on .fund-tab-count{background:rgba(255,255,255,.28);color:#fff}
+.fund-tab:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.seg{display:flex;gap:6px;background:var(--grad-soft);border:1px solid var(--line);border-radius:16px;padding:6px;margin-top:6px}
+.seg-opt{flex:1;cursor:pointer;margin:0}
+.seg-opt input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+.seg-face{display:flex;align-items:center;justify-content:center;gap:9px;min-height:54px;padding:10px 8px;border-radius:12px;font-weight:700;font-size:15px;color:var(--muted);text-align:center;transition:background .18s ease,color .18s ease,box-shadow .18s ease,transform .08s ease}
+.seg-opt:active .seg-face{transform:scale(.985)}
+.seg-opt input:checked + .seg-face{background:var(--grad);color:#fff;box-shadow:0 6px 18px rgba(0,108,255,.35)}
+.seg-opt input:focus-visible + .seg-face{outline:2px solid var(--brand);outline-offset:2px}
+.seg-ic{width:26px;height:26px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;font-weight:800;font-size:16px;line-height:1}
+.seg-plus{background:rgba(18,161,80,.16);color:var(--ok)}
+.seg-minus{background:rgba(217,45,32,.13);color:var(--bad)}
+.seg-opt input:checked + .seg-face .seg-ic{background:rgba(255,255,255,.25);color:#fff}
+@media (max-width:820px){
+  .fund-tab{font-size:14px;min-height:54px}
+  .seg-face{font-size:14px;min-height:56px}
 }

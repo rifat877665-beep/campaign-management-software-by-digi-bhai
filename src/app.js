@@ -64,6 +64,15 @@ let pendingRepairToast272 = null;
    pendingExternalReload = বাইরে থেকে (MCP) ডাটা বদলেছে কিন্তু মোডাল
    খোলা থাকায় এখনো reload হয়নি। */
 let profileOpenId = null, pendingExternalReload = false;
+/* v2.7.5 — background (sync/bridge/realtime) render পিছিয়ে দেওয়া:
+   মোডাল খোলা থাকলে background render হয় না (ফর্মের লেখা/স্ক্রল
+   নষ্ট হবে); মোডাল বন্ধ হলে একবার render হয়। */
+let pendingBackgroundRender = false;
+function modalOpen() { const ov = document.getElementById('overlay'); return !!(ov && !ov.classList.contains('hidden')); }
+function backgroundRender() {
+  if (modalOpen()) { pendingBackgroundRender = true; return; }
+  render();
+}
 /* Margin privacy: profit figure is hidden by default on every load.
    marginVisible is never persisted; it resets whenever the view changes.
    profitVisible is the same pattern for the Dashboard Additional Profit
@@ -326,7 +335,11 @@ async function refreshAuditSection() {
     const entries = await Audit.list(50);
     const countEl = $('#auditCountLine');
     if (countEl) countEl.textContent = entries.length ? '· ' + entries.length + ' ' + t('audit.entries') : '';
+    /* v2.7.5 — তালিকার স্ক্রল ধরে রাখা: প্রতিটি অডিট এন্ট্রিতে
+       innerHTML বদলালে স্ক্রল ওপরে লাফ দিত। */
+    const keepTop = list.scrollTop;
     list.innerHTML = entries.length ? entries.map(auditEntryHtml).join('') : '<div class="audit-empty"><b>' + esc(t('audit.emptyTitle')) + '</b><br><span class="muted">' + esc(t('audit.empty')) + '</span></div>';
+    list.scrollTop = keepTop;
   } catch (e) { list.innerHTML = '<span class="muted">' + esc(e.message) + '</span>'; }
 }
 let syncTimer = null;
@@ -400,6 +413,10 @@ async function doSync(manual, opts) {
   if (!Sync.isOnline()) { updateSyncPill(); return { ok: false, reason: 'offline', pushed: 0, pulled: false }; }
   syncing = true; lastSyncError = null; updateSyncPill();
   const pendingBefore = ((db.syncMeta || {}).outbox || []).length;
+  /* v2.7.5 — সিঙ্কের আগে fingerprint: ডাটা আসলে না বদলালে
+     (শুধু নিজের লেখা push হয়েছে) পুরো ভিউ re-render নয় —
+     নইলে প্রতিটি bridge কমান্ড/commit-এর পর পর্দা লাফ দিত। */
+  const beforeFp = C.dbFingerprint(db);
   try {
     const r = await Sync.syncNow(db, syncAdapter);
     if (r.ok) {
@@ -423,7 +440,8 @@ async function doSync(manual, opts) {
       /* v2.5.8 (item 44) — অন্য ডিভাইস থেকে আসা (pull) এডিটও
          state.json-এ যাবে, যাতে Mumax দেখতে পায়। */
       scheduleBridgeStateRefresh();
-      render();
+      if (C.dbFingerprint(db) !== beforeFp) backgroundRender();
+      else { updateSyncPill(); updateBridgeHeader(); }
       /* v2.6.0 (alarm) — অন্য ডিভাইস থেকে আসা (pull) অ্যালার্মও
          এই ডিভাইসে শিডিউল করতে হবে (PC-তে সেট করা অ্যালার্ম
          ফোনে বাজবে, উল্টোটাও)। */
@@ -680,14 +698,22 @@ function subscribeToAdapter() {
   } catch (e) { /* লাইভ আপডেট ছাড়াই চলবে; হাতে/সময়মতো সিঙ্ক কাজ করবে */ }
 }
 async function handleRemoteRows(rows) {
-  const remote = { customers: [], tx: [], fund: [], dollarPurchases: [], syncMeta: { tombstones: [] } };
+  /* v2.7.5 — fundCredit যোগ: আগে এই তালিকায় ছিল না, তাই
+     Credit এন্ট্রির realtime echo এলে remote['fundCredit']
+     undefined-এ push হয়ে throw করত। অজানা type নিরাপদে বাদ। */
+  const remote = { customers: [], tx: [], fund: [], fundCredit: [], dollarPurchases: [], syncMeta: { tombstones: [] } };
   for (const row of rows) {
     if (row.deleted) remote.syncMeta.tombstones.push({ type: row.type, id: row.id, deletedAt: new Date().toISOString() });
-    else remote[row.type].push(row.record);
+    else if (Array.isArray(remote[row.type])) remote[row.type].push(row.record);
   }
+  /* v2.7.5 — নিজের লেখার echo-তে ডাটা বদলায় না (merge
+     idempotent): fingerprint একই থাকলে save/render কিছুই নয়।
+     আগে প্রতিটি echo-তে পুরো ভিউ re-render হয়ে স্ক্রল লাফ দিত। */
+  const beforeFp = C.dbFingerprint(db);
   Sync.mergeDb(db, remote);
+  if (C.dbFingerprint(db) === beforeFp) return;
   await Store.save(db);
-  render();
+  backgroundRender();
 }
 function updateSyncPill() {
   const pill = $('#syncPill'); if (!pill || !db) return;
@@ -731,6 +757,8 @@ function closeModal() {
   profileOpenId = null;
   /* বাইরের বদল মোডাল খোলা থাকায় আটকে ছিল — এখন reload করা যায়। */
   if (pendingExternalReload) { pendingExternalReload = false; handleExternalDbChange(); }
+  /* v2.7.5 — modal খোলা থাকায় পিছিয়ে যাওয়া background render। */
+  if (pendingBackgroundRender) { pendingBackgroundRender = false; render(); }
 }
 function modal({ title, body, saveLabel, onSave, wide, noFooter, onOpen, extraFooter = '', sheet, confirm }) {
   const ov = $('#overlay'); ov.oninput = null;
@@ -744,7 +772,10 @@ function modal({ title, body, saveLabel, onSave, wide, noFooter, onOpen, extraFo
   ov._downOnBackdrop = false;
   ov.onmousedown = e => { ov._downOnBackdrop = (e.target === ov); };
   const save = async () => {
-    const data = {}; ov.querySelectorAll('[name]').forEach(el => { data[el.name] = el.value; });
+    /* v2.7.5 — unchecked radio বাদ: আগে দুটো radio-র value-ই
+       বসত, শেষেরটা (credit/relative) সবসময় জিতত — Debit
+       সেভ Credit হয়ে যেত। এখন শুধু checked radio-র value যায়। */
+    const data = {}; ov.querySelectorAll('[name]').forEach(el => { if (el.type === 'radio' && !el.checked) return; data[el.name] = el.value; });
     if (onSave && (await onSave(data)) === false) return;
     closeModal();
   };
@@ -830,13 +861,29 @@ function render() {
      restored, and re-applied once the async proof badges resolve —
      a badge-driven height change must not shift the view. */
   const scrollTop = v.scrollTop, scrollLeft = v.scrollLeft;
+  /* v2.7.5 — ভেতরের স্ক্রলারগুলোর (.tablewrap / .list-scroll /
+     .recent-scroll) স্ক্রলও সংরক্ষণ: আগে শুধু #view রাখা হতো,
+     তাই প্রতিটি background render-এ টেবিল/তালিকা লাফ দিয়ে
+     ওপরে ফিরে যেত — ব্যবহারকারীর চোখে "নিজে নিজে স্ক্রল হয়"।
+     class + ক্রম দিয়ে মিলিয়ে restore করা হয়। */
+  const innerScroll = [];
+  v.querySelectorAll('.tablewrap,.list-scroll,.recent-scroll').forEach((el, i) => {
+    innerScroll.push({ key: el.className + '#' + i, top: el.scrollTop, left: el.scrollLeft });
+  });
+  const restoreScroll = () => {
+    v.scrollTop = scrollTop; v.scrollLeft = scrollLeft;
+    v.querySelectorAll('.tablewrap,.list-scroll,.recent-scroll').forEach((el, i) => {
+      const s = innerScroll[i];
+      if (s && s.key === el.className + '#' + i) { el.scrollTop = s.top; el.scrollLeft = s.left; }
+    });
+  };
   ({ dashboard: viewDashboard, customers: viewCustomers, tx: viewTx, fund: viewFund, reports: viewReports, settings: viewSettings })[view](v, top);
-  v.scrollTop = scrollTop; v.scrollLeft = scrollLeft;
+  restoreScroll();
   updateSyncPill();
   updateBridgeHeader();
   renderBridgeBanner(); // v2.5.8 (item 43) — টোকেন মেয়াদোত্তীর্ণের স্থায়ী ব্যানার
   updateFab();
-  refreshProofBadges().then(() => { v.scrollTop = scrollTop; v.scrollLeft = scrollLeft; }).catch(() => {});
+  refreshProofBadges().then(restoreScroll).catch(() => {});
 }
 /* v2.5.2 — FAB (phone-only): ভিউ অনুযায়ী প্রধান তৈরি-অ্যাকশন।
    ড্যাশবোর্ড/লেনদেন → নতুন লেনদেন; কাস্টমার → নতুন কাস্টমার;
@@ -921,7 +968,7 @@ async function runIntervalCheck() {
     try { await runBridgeCycle({ manual: false }); } catch (e) { /* চক্র নিজেই অডিট করে */ }
     const ov = $('#overlay');
     if (!ov || ov.classList.contains('hidden')) {
-      if (C.dbFingerprint(db) !== beforeFp) render();
+      if (C.dbFingerprint(db) !== beforeFp) backgroundRender();
       else { updateSyncPill(); updateBridgeHeader(); }
     }
   } catch (e) { /* চেক ব্যর্থ হলেও অ্যাপ চলবে; পরের চক্রে আবার হবে */ }
@@ -1699,7 +1746,14 @@ async function writeBridgeResult(client, folderId, id, ok, payload) {
    চালাবে না, শুধু ফল আবার লিখে মুছতে চেষ্টা করবে। */
 async function consumeBridgeCommand(client, fileId) {
   try { await client.deleteFile(fileId); return true; }
-  catch (e) { audit('bridge.cycleFailed', 'command file could not be deleted — ' + driveErrorText(e)); return false; }
+  catch (e) {
+    /* v2.7.5 — 404 = ফাইল ইতিমধ্যে মোছা (PC + ফোন দুটোই একই
+       queue দেখে; অন্য ডিভাইস আগে মুছে ফেলেছে)। এটা ব্যর্থতা
+       নয় — cycleFailed অডিট/শব্দ নয়, queue-ও আটকায় না। */
+    const msg = driveErrorText(e);
+    if (Number(e && e.status) === 404 || /404|notFound|File not found/i.test(msg)) return true;
+    audit('bridge.cycleFailed', 'command file could not be deleted — ' + msg); return false;
+  }
 }
 /* একটা কমান্ড ফাইল: ডাউনলোড → যাচাই → (ডুপ্লিকেট হলে বাদ) →
    চালানো → ফল লেখা → মুছে ফেলা। ফেরত: 'executed' | 'rejected' |
@@ -1859,6 +1913,7 @@ async function runBridgeCycle(opts) {
        চালানো চক্রে সেগুলো ডুপ্লিকেট-বাদ হয় — দুইবার চলে না। */
     for (let attempt = 0; attempt < 2; attempt++) {
       const summary = { received: 0, executed: 0, rejected: 0, duplicates: 0, errors: 0, refreshed: false };
+      const cycleBeforeFp = C.dbFingerprint(db);
       try {
         const client = driveClient();
         if (!client) return { ok: false, reason: 'unavailable' };
@@ -1882,10 +1937,9 @@ async function runBridgeCycle(opts) {
            সংখ্যাই থেকে যায় (যেমন Completed-এর নীল বার দেখা যেত না)।
            মোডাল খোলা থাকলে (ফর্ম ভরছেন) রি-রেন্ডার নয় — পরের
            নেভিগেশনে নতুন তথ্য আসবে। */
-        if (summary.executed > 0) {
-          const ov = document.getElementById('overlay');
-          if (!ov || ov.classList.contains('hidden')) render();
-        }
+        /* v2.7.5 — শুধু ডাটা আসলে বদলালেই render (duplicate/
+           get_state-এ নয়), আর modal খোলা থাকলে পিছিয়ে যায়। */
+        if (summary.executed > 0 && C.dbFingerprint(db) !== cycleBeforeFp) backgroundRender();
         return { ok: true, ...summary };
       } catch (e) {
         if (attempt === 0 && await tryRecoverDriveAuth(e, !!(opts && opts.manual))) continue;
@@ -2133,12 +2187,15 @@ function viewDashboard(v, top) {
   const psAll = ps.entries.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
   const sums = db.customers.map(c => ({ c, s: C.customerSummary(db, c) }));
   const dueUsd = sums.reduce((a, x) => a + (x.s.remaining < -C.EPS ? -x.s.remaining : 0), 0);
-  /* v2.1.5: ফান্ডের তিন অবস্থা — লোড করা ডলার বনাম ক্লায়েন্টদের দেওয়া
-     মোট ডলার। loaded > received → বাড়তি; loaded < received → দরকার;
-     প্রায় সমান (১ সেন্টের মধ্যে) → সম্পূর্ণ ব্যালান্স। আগের
-     max(0, received − loaded) শুধু ০.০০ দেখাত, বাড়তি লুকিয়ে যেত। */
-  const fundDiff = f.loaded - all.dollars;
-  const fundState = Math.abs(fundDiff) < 0.01 ? 'balanced' : (fundDiff > 0 ? 'extra' : 'needed');
+  /* v2.7.5 — Dashboard আর Fund পাতায় একই Need/Extra হিসাব:
+     fundNeedExtra (customerRemaining − fund.remaining, যেখানে
+     remaining = loaded − used − credit)। আগে Dashboard পুরনো
+     loaded − মোট দেওয়া ডলার সূত্র ব্যবহার করত, তাই খরচ (Credit)/
+     Additional Profit থাকলে দুই পাতায় দুই সংখ্যা দেখাত
+     (ব্যবহারকারীর রিপোর্ট: Dashboard $20, Fund $24.91)। */
+  const fne = C.fundNeedExtra(db);
+  const fundDiff = fne.extra - fne.need;
+  const fundState = fne.need > 0.005 ? 'needed' : fne.extra > 0.005 ? 'extra' : 'balanced';
   const st = { Running: 0, Completed: 0, Pending: 0, Due: 0, 'Carry Forward': 0 };
   db.tx.forEach(tx => { const k = K(tx); if (k.status === 'Due') st.Due++; else if (tx.status in st) st[tx.status]++; else st.Running++; });
   const dues = sums.filter(x => x.s.remaining < -C.EPS).sort((a, b) => a.s.remaining - b.s.remaining);
@@ -2834,7 +2891,9 @@ function viewFund(v, top) {
   const creditSub = f.credit > 0 ? `<div class="sub">${esc(t('fund.creditTotal'))} −${usd(f.credit)}</div>` : '';
   /* v2.7.4 — Credit ফান্ড ট্যাবের ভেতরেই: নিচে নতুন ট্যাব নেই (ফোনে
      ৫টাই থাকে)। একই টগল ফোন + PC দুই জায়গাতেই চলে। */
-  const subToggle = `<div class="row" style="margin-bottom:12px"><button class="btn sm ${fundSubTab === 'loads' ? 'pri' : ''}" data-act="fundSubTab" data-tab="loads">${esc(t('fund.loadsSection'))}</button><button class="btn sm ${fundSubTab === 'credit' ? 'pri' : ''}" data-act="fundSubTab" data-tab="credit">${esc(t('fund.creditSection'))} (${credits.length})</button></div>`;
+  /* v2.7.5 — স্পষ্ট বড় ট্যাব (ফোন + PC): আগের ছোট বোতাম
+     ফোনে চোখেই পড়ত না ("UI বদলায়নি" মনে হতো)। */
+  const subToggle = `<div class="fund-tabs" role="tablist"><button role="tab" aria-selected="${fundSubTab === 'loads'}" class="fund-tab ${fundSubTab === 'loads' ? 'on' : ''}" data-act="fundSubTab" data-tab="loads"><span class="fund-tab-ic">＋</span>${esc(t('fund.loadsSection'))}<span class="fund-tab-count">${rows.length}</span></button><button role="tab" aria-selected="${fundSubTab === 'credit'}" class="fund-tab ${fundSubTab === 'credit' ? 'on' : ''}" data-act="fundSubTab" data-tab="credit"><span class="fund-tab-ic">−</span>${esc(t('fund.creditSection'))}<span class="fund-tab-count">${credits.length}</span></button></div>`;
   const loadsHtml = `<div class="tablewrap">${rows.length ? `<table><thead><tr><th>${esc(t('common.date'))}</th><th>${esc(t('fund.source'))}</th><th class="r">${esc(t('tx.rateCol'))} ৳</th><th class="r">${esc(t('fund.totalLoaded'))} $</th><th class="r">${esc(t('fund.totalCost'))}</th><th>${esc(t('common.note'))}</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td>${fdate(r.date)}</td><td>${esc(r.source)}</td><td class="r">${N(r.rate)}</td><td class="r">${usd(r.usd)}</td><td class="r">${bdt(r.rate * r.usd)}</td><td>${esc(r.note)}</td><td class="act"><button class="btn sm" data-act="viewFund" data-id="${r.id}">${ic('eye')} ${esc(t('common.view'))}</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">' + esc(t('fund.empty')) + '</div>'}</div>
   <div class="phone-cards">${rows.length ? rows.map(r => `<article class="pcard"><div class="pc-row1"><div class="pr-main"><div class="pr-date">${fdate(r.date)}</div><div class="pc-source">${esc(r.source)}${r.note ? ` <span class="muted">— ${esc(r.note)}</span>` : ''}</div></div><div class="pc-remaining"><b class="amt">${usd(r.usd)}</b><br><small class="muted">${bdt(r.rate * r.usd)} · ${esc(t('tx.rateCol'))} ${N(r.rate)}</small></div></div><div class="pc-actions"><button class="btn" data-act="viewFund" data-id="${r.id}">${ic('eye')} ${esc(t('common.view'))}</button><button class="btn" data-act="editFund" data-id="${r.id}">${ic('edit')} ${esc(t('common.edit'))}</button></div></article>`).join('') : '<div class="empty">' + esc(t('fund.empty')) + '</div>'}</div>`;
   const creditHtml = `<div class="row" style="margin-bottom:12px"><button class="btn pri sm" data-act="newCredit">+ ${esc(t('fund.txnCredit'))}</button><span class="sp"></span><span class="muted">${esc(t('fund.creditTotal'))}: <b class="neg">−${usd(f.credit)}</b></span></div>
@@ -2875,7 +2934,7 @@ function fundTxnForm(r, opts) {
     title: r ? (isCredit ? t('fund.creditEdit') : t('fund.edit')) : t('fund.new'),
     extraFooter: r ? `<button class="btn sm danger icon-only" data-act="${isCredit ? 'delCreditForm' : 'delFundForm'}" data-id="${r.id}" title="${esc(t(isCredit ? 'fund.deleteCredit' : 'fund.deleteFund'))}" aria-label="${esc(t(isCredit ? 'fund.deleteCredit' : 'fund.deleteFund'))}">🗑</button>` : '',
     body: `<div class="form">
-    ${locked ? '' : `<div class="full"><label>${esc(t('fund.txnType'))}</label><div class="row"><label><input type="radio" name="txnKind" value="debit" ${startKind === 'debit' ? 'checked' : ''}> ${esc(t('fund.txnDebit'))}</label><label><input type="radio" name="txnKind" value="credit" ${startKind === 'credit' ? 'checked' : ''}> ${esc(t('fund.txnCredit'))}</label></div></div>`}
+    ${locked ? '' : `<div class="full"><label>${esc(t('fund.txnType'))}</label><div class="seg" role="radiogroup"><label class="seg-opt"><input type="radio" name="txnKind" value="debit" ${startKind === 'debit' ? 'checked' : ''}><span class="seg-face"><span class="seg-ic seg-plus">＋</span><span class="seg-txt">${esc(t('fund.txnDebit'))}</span></span></label><label class="seg-opt"><input type="radio" name="txnKind" value="credit" ${startKind === 'credit' ? 'checked' : ''}><span class="seg-face"><span class="seg-ic seg-minus">−</span><span class="seg-txt">${esc(t('fund.txnCredit'))}</span></span></label></div></div>`}
     <label data-txn="debit">${esc(t('common.date'))}<input type="date" name="date" value="${v.date}"></label>
     <label data-txn="debit">${esc(t('fund.source'))}<input name="source" list="srcs" value="${esc(v.source || '')}"><datalist id="srcs"><option>Bkash<option>Nagad<option>Bank<option>Cash<option>Card<option>Binance</datalist></label>
     <label data-txn="debit">${esc(t('tx.rateLabel'))}<input type="number" step="any" name="rate" value="${v.rate == null ? '' : v.rate}"></label>
@@ -3046,11 +3105,11 @@ async function viewSettings(v, top) {
      ইমপোর্ট → WhatsApp টেমপ্লেট → Diagnostics (ভাঁজ করা) → Delete
      (একদম নিচে)। কিছুই মোছা হয়নি — শুধু সাজানো হয়েছে। */
   v.innerHTML = `<div class="set-stack">
-  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.4')}</span></div>
+  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.5')}</span></div>
     <div class="about-logo"><img src="assets/logo-full.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))}</p>
     <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
-    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.4')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint" style="margin-top:6px">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
+    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.5')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint" style="margin-top:6px">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
     ${updaterState.downloading ? `<div class="row" style="margin-top:8px;align-items:center;gap:8px"><progress id="updProgress" max="100" value="0" style="flex:1;height:14px"></progress><span id="updProgressTxt" class="muted">${esc(t('upd.downloading'))}</span></div>` : ''}
     <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
     ${updaterState.downloadedPath && String(updaterState.downloadedPath).startsWith('browser:') ? `<p class="hint">${esc(t('upd.browserDownloading'))}</p>` : (updaterState.downloadedPath ? `<p class="hint">${esc(t('upd.manualFile'))}: ${esc(updaterState.downloadedPath)}<br>${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : (updaterState.status === 'available' ? `<p class="hint">${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : ''))}
@@ -3442,7 +3501,8 @@ function invoiceLogoSrc(v) {
 /* v2.7.4 (§8) — বিল্ট-ইন সিল: রসিদের ডিফল্ট সিল build-এর ভেতরেই
    থাকে (assets/receipt-seal.png), তাই আপডেট/রিইনস্টলেও হারায় না।
    Settings-এ আপলোড করা সিল থাকলে সেটাই জেতে; 'none' মানে সিল নেই;
-   '' মানে বিল্ট-ইন সিল। স্বাক্ষর আলাদা — ফাঁকা (ব্যবহার করা হয় না)।
+   '' মানে বিল্ট-ইন সিল। v2.7.5 — বিল্ট-ইন ছবি এখন ব্যবহারকারীর
+   দেওয়া Sil.png: স্বাক্ষর + গোল সিল একসাথে, হুবহু (redraw নয়)।
    PDF-এর data: উইন্ডোতে relative path চলে না, তাই লোগোর মতোই
    data URL-এ preload করা হয় — সিল 757px, 320px-এ নামানো হয়
    (রসিদে সর্বোচ্চ 200px চওড়ায় দেখায়; ছোট রাখলে PDF-এর HTML
@@ -3462,7 +3522,7 @@ function ensureDefaultSealDataUrl() {
         rd.onerror = () => reject(new Error('seal-read-failed'));
         rd.readAsDataURL(blob);
       });
-      defaultSealDataUrl = await downscaleDataUrl(dataUrl, 320);
+      defaultSealDataUrl = await downscaleDataUrl(dataUrl, 480);
       return defaultSealDataUrl;
     } catch (e) { return ''; }
   })();
@@ -3553,7 +3613,7 @@ function invoiceBodyHtml(inv) {
    Receipt.buildReceipt/buildInvoice থেকেই — কোনো নতুন হিসাব নয়। */
 function docHtml(title, inner) {
   return '<!doctype html><html lang="bn"><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>body{font-family:Inter,"Nirmala UI",sans-serif;color:#000;margin:0;padding:24px;font-size:14px}h2{margin:0 0 4px;font-size:20px}.muted{color:#555}table{border-collapse:collapse;width:100%;margin-top:12px}th,td{border:1px solid #999;padding:6px 8px;text-align:left;font-size:13px}th{background:#eee}.r{text-align:right}.tot{margin-top:12px}.tot div{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #ddd}.tot .t{font-weight:800;font-size:16px;border-bottom:none}'
-    + '.rc-head{display:flex;gap:16px;align-items:flex-start;margin-bottom:14px}.rc-logo{max-width:120px;max-height:64px;object-fit:contain}.rc-title1{font-size:20px;font-weight:800}.rc-title2{font-size:13px;color:#444;margin-top:2px}.rc-doctitle{font-size:15px;font-weight:800;letter-spacing:2px;margin-top:8px;color:#0b1f4e}.rc-kv{display:flex;flex-wrap:wrap;gap:4px 24px;margin:6px 0 10px;font-size:13px}.rc-kv span{color:#555}.rc-h{font-size:12px;font-weight:800;letter-spacing:1px;text-transform:uppercase;color:#0b1f4e;margin:14px 0 4px}.rc-payer{font-size:14px;margin-bottom:6px}.rc-table{margin-top:6px}.rc-table th,.rc-table td{border:1px solid #999;padding:6px 8px;text-align:left;font-size:13px}.rc-table th{background:#eee}.rc-tot{margin-top:12px}.rc-tot div{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #ddd}.rc-tot .t{font-weight:800;font-size:16px;border-bottom:none}.rc-sign{margin-top:22px;display:flex;flex-direction:column;gap:10px;align-items:flex-start}.rc-sign img{max-height:64px;max-width:200px}.rc-foot{margin-top:22px;border-top:1px solid #999;padding-top:10px;font-size:13px}.rc-foot p{margin:4px 0}.rc-foot-date{margin-top:8px}.rc-contact{color:#555;margin-top:4px}'
+    + '.rc-head{display:flex;gap:16px;align-items:flex-start;margin-bottom:14px}.rc-logo{max-width:120px;max-height:64px;object-fit:contain}.rc-title1{font-size:20px;font-weight:800}.rc-title2{font-size:13px;color:#444;margin-top:2px}.rc-doctitle{font-size:15px;font-weight:800;letter-spacing:2px;margin-top:8px;color:#0b1f4e}.rc-kv{display:flex;flex-wrap:wrap;gap:4px 24px;margin:6px 0 10px;font-size:13px}.rc-kv span{color:#555}.rc-h{font-size:12px;font-weight:800;letter-spacing:1px;text-transform:uppercase;color:#0b1f4e;margin:14px 0 4px}.rc-payer{font-size:14px;margin-bottom:6px}.rc-table{margin-top:6px}.rc-table th,.rc-table td{border:1px solid #999;padding:6px 8px;text-align:left;font-size:13px}.rc-table th{background:#eee}.rc-tot{margin-top:12px}.rc-tot div{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #ddd}.rc-tot .t{font-weight:800;font-size:16px;border-bottom:none}.rc-sign{margin-top:22px;display:flex;flex-direction:column;gap:10px;align-items:flex-start}.rc-sign img{max-height:92px;max-width:264px}.rc-foot{margin-top:22px;border-top:1px solid #999;padding-top:10px;font-size:13px}.rc-foot p{margin:4px 0}.rc-foot-date{margin-top:8px}.rc-contact{color:#555;margin-top:4px}'
     + '</style></head><body>' + inner + '</body></html>';
 }
 function receiptDocHtml(txId) {
@@ -4783,6 +4843,10 @@ window.__CMSDB_TEST__ = {
   scheduleBridgeStateRefresh: () => scheduleBridgeStateRefresh(),
   setBridgeStateDelayForTest: (ms) => { testBridgeStateDelayMs = (ms == null ? null : Number(ms)); },
   doSync: (manual, opts) => doSync(manual, opts),
+  /* v2.7.5 — auto-scroll smoke হুক: render/backgroundRender সরাসরি। */
+  renderForTest: () => render(),
+  backgroundRenderForTest: () => backgroundRender(),
+  handleRemoteRowsForTest: (rows) => handleRemoteRows(rows),
   /* v2.4.4 — re-auth ৯০s টাইমআউটের টেস্ট-ওভাররাইড (ms) + স্কোপ ঘাটতি পড়া। */
   setReauthTimeoutForTest: (ms) => { testReauthTimeoutMs = (ms == null ? null : Number(ms)); },
   getDriveScopeMissing: () => driveState.scopeMissing,

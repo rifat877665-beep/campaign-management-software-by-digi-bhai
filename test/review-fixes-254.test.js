@@ -270,7 +270,7 @@ check('render() preserves scrollTop AND scrollLeft and re-applies them after the
   const renderFn = fnBody(appSrc, 'function render()');
   assert.ok(renderFn.includes('const scrollTop = v.scrollTop, scrollLeft = v.scrollLeft;'), 'render saves both scroll directions');
   assert.ok(renderFn.includes('v.scrollTop = scrollTop; v.scrollLeft = scrollLeft;'), 'render restores both scroll directions');
-  assert.ok(renderFn.includes('refreshProofBadges().then(() => { v.scrollTop = scrollTop; v.scrollLeft = scrollLeft; })'), 'render re-applies the scroll after the badges resolve');
+  assert.ok(renderFn.includes('refreshProofBadges().then(restoreScroll)'), 'render re-applies the scroll after the badges resolve');
   const badges = fnBody(appSrc, 'async function refreshProofBadges()');
   assert.ok(badges.includes('await Promise.all(jobs);'), 'refreshProofBadges waits for all badge work before resolving');
   assert.ok(badges.includes('.catch(() => {})'), 'one failing badge does not block the others');
@@ -279,7 +279,7 @@ check('render() preserves scrollTop AND scrollLeft and re-applies them after the
 check('runIntervalCheck + handleExternalDbChange skip the render when nothing changed', () => {
   const ic = fnBody(appSrc, 'async function runIntervalCheck()');
   assert.ok(ic.includes('const beforeFp = C.dbFingerprint(db);'), 'interval check fingerprints the db before the cycle');
-  assert.ok(ic.includes('if (C.dbFingerprint(db) !== beforeFp) render();'), 'interval check renders only when the db actually changed');
+  assert.ok(ic.includes('if (C.dbFingerprint(db) !== beforeFp) backgroundRender();'), 'interval check renders only when the db actually changed');
   assert.ok(ic.includes('else { updateSyncPill(); updateBridgeHeader(); }'), 'unchanged cycle still updates the sync pill / bridge header in place');
   assert.ok(ic.includes("if (!ov || ov.classList.contains('hidden'))"), 'a modal still blocks the render');
   const ext = fnBody(appSrc, 'async function handleExternalDbChange()');
