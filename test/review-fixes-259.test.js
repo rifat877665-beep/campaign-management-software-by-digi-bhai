@@ -242,7 +242,7 @@ chk('item 49: no owner figures leak into the customer document (rate, profit, ma
 });
 
 /* ---------- Version + no-Portable ---------- */
-chk('version 2.7.4 / versionCode 40 stamped everywhere; no Portable', () => {
+chk('version 2.7.4 / versionCode 41 stamped everywhere; no Portable', () => {
   assert.strictEqual(pkg.version, '2.7.5', 'package.json version');
   assert.ok(!/portable/i.test(JSON.stringify(pkg.scripts || {})), 'no Portable in package scripts');
   assert.ok(!/portable/i.test(appSrc), 'no Portable in app.js');

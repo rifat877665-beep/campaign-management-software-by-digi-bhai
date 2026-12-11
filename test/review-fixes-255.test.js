@@ -21,7 +21,7 @@
       in v2.5.9 (item 46): the handler redirect failed on the real PC
       with "action invalid" (user-verified). Only the popup login stays;
       the phone redirect login is untouched.
-   7. Version 2.7.5 / versionCode 40 everywhere; no Portable.
+   7. Version 2.7.5 / versionCode 41 everywhere; no Portable.
    8. Bridge gap found by these tests: update_transaction now accepts
       a status (Running / Completed / Pending / Due) so the bridge can
       mark an order Complete — Complete is just a status now. */
@@ -299,13 +299,13 @@ check('bridge: update_transaction accepts status (Running/Completed/Pending/Due)
   assert.throws(() => Bridge.executeCommand(db, { kind: 'update_transaction', args: { id: 'tx-faisal', status: 'Done' } }, deps()), e => /invalid-args/.test(e.code || e.message), 'unknown status is rejected');
 });
 
-/* ---------- 9. Version 2.7.5 / versionCode 40 everywhere ---------- */
-check('version 2.7.4 / versionCode 40 stamped everywhere; no Portable', () => {
+/* ---------- 9. Version 2.7.5 / versionCode 41 everywhere ---------- */
+check('version 2.7.4 / versionCode 41 stamped everywhere; no Portable', () => {
   assert.strictEqual(pkg.version, '2.7.5', 'package.json version');
   assert.strictEqual(DU.APP_VERSION, '2.7.5', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 40, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 40\b/.test(gradle), 'build.gradle versionCode 40');
-  assert.ok(/versionName "2.7.5-phase2-candidate"/.test(gradle), 'build.gradle versionName 2.7.5-phase2-candidate');
+  assert.strictEqual(DU.APP_VERSION_CODE, 41, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 41\b/.test(gradle), 'build.gradle versionCode 41');
+  assert.ok(/versionName "2.7.5-phase2-gate3prep-pending-D8"/.test(gradle), 'build.gradle versionName 2.7.5-phase2-gate3prep-pending-D8');
   assert.ok(htmlSrc.includes('Version 2.7.5'), 'index.html verTxt 2.7.4');
   assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.5'"), 'app.js fallback version 2.7.4');
   assert.ok(mainSrc.includes('error.html?v=2.7.5') || fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8').includes('?v=2.7.5'), 'MainActivity error.html ?v=2.7.5');

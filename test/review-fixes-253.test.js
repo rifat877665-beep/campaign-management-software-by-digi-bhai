@@ -29,7 +29,7 @@
       strings are gone.
    7. Alignment: card action rows share one height/centering; toast
       sits above the FAB; no overflow at 360/320 (guards + min-width:0).
-   8. Version 2.7.5 / versionCode 40 everywhere; no Portable. */
+   8. Version 2.7.5 / versionCode 41 everywhere; no Portable. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -348,13 +348,13 @@ check('CSS: BLUE Completed badge, no Settled/Settling classes, aligned card acti
   assert.ok(cssSrc.includes('min-width:0'), 'flex children can shrink (no overflow from long names)');
 });
 
-/* ---------- 8. Version 2.7.5 / versionCode 40 everywhere; no Portable ---------- */
-check('version 2.7.4 / versionCode 40 stamped everywhere; no Portable', () => {
+/* ---------- 8. Version 2.7.5 / versionCode 41 everywhere; no Portable ---------- */
+check('version 2.7.4 / versionCode 41 stamped everywhere; no Portable', () => {
   assert.strictEqual(pkg.version, '2.7.5', 'package.json version');
   assert.strictEqual(DU.APP_VERSION, '2.7.5', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 40, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 40\b/.test(gradle), 'build.gradle versionCode 40');
-  assert.ok(/versionName "2.7.5-phase2-candidate"/.test(gradle), 'build.gradle versionName 2.7.5-phase2-candidate');
+  assert.strictEqual(DU.APP_VERSION_CODE, 41, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 41\b/.test(gradle), 'build.gradle versionCode 41');
+  assert.ok(/versionName "2.7.5-phase2-gate3prep-pending-D8"/.test(gradle), 'build.gradle versionName 2.7.5-phase2-gate3prep-pending-D8');
   assert.ok(mainActivity.includes('?v=2.7.5'), 'MainActivity error.html ?v=2.7.5');
   assert.ok(htmlSrc.includes('Version 2.7.5'), 'index.html verTxt 2.5.5');
   assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.5'"), 'app.js fallback version 2.7.4');

@@ -14,7 +14,7 @@
    the Reports monthly list; the .pr-name CSS conflict (nowrap/ellipsis
    vs -webkit-box line-clamp:2) is resolved to one single-line ellipsis
    rule. PC tables unchanged; settlement model, updater, login and fund
-   accounting untouched. Version 2.7.5 / versionCode 40. */
+   accounting untouched. Version 2.7.5 / versionCode 41. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -86,13 +86,13 @@ check('PC dashboard recent table unchanged (tablewrap, same columns + profile bu
   assert.ok(appSrc.includes('<td class="act"><button class="btn sm" data-act="profile" data-id="${tx.customerId}">'), 'PC table keeps the View Profile button');
 });
 
-/* ---------- 5. Version 2.7.5 / versionCode 40 everywhere ---------- */
-check('version 2.7.4 / versionCode 40 stamped everywhere; no Portable', () => {
+/* ---------- 5. Version 2.7.5 / versionCode 41 everywhere ---------- */
+check('version 2.7.4 / versionCode 41 stamped everywhere; no Portable', () => {
   assert.strictEqual(pkg.version, '2.7.5', 'package.json version');
   assert.strictEqual(DU.APP_VERSION, '2.7.5', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 40, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 40\b/.test(gradle), 'build.gradle versionCode 40');
-  assert.ok(/versionName "2.7.5-phase2-candidate"/.test(gradle), 'build.gradle versionName 2.7.5-phase2-candidate');
+  assert.strictEqual(DU.APP_VERSION_CODE, 41, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 41\b/.test(gradle), 'build.gradle versionCode 41');
+  assert.ok(/versionName "2.7.5-phase2-gate3prep-pending-D8"/.test(gradle), 'build.gradle versionName 2.7.5-phase2-gate3prep-pending-D8');
   assert.ok(htmlSrc.includes('Version 2.7.5'), 'index.html verTxt 2.5.6');
   assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.5'"), 'app.js fallback version 2.7.4');
   assert.ok(mainJava.includes('?v=2.7.5'), 'MainActivity error.html ?v=2.7.5');

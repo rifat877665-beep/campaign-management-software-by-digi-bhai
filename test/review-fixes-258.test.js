@@ -10,7 +10,7 @@
    dollars) unchanged; Customer List active-only via a SEPARATE
    aggregation; Dashboard/Reports keep all values; receipt/invoice
    keep the REAL Meta spend (used), never usedShown. Version 2.7.5 /
-   versionCode 40. */
+   versionCode 41. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -52,13 +52,13 @@ function fnBody(src, sig) {
   return src.slice(i);
 }
 
-/* ---------- Version 2.7.5 / versionCode 40 everywhere ---------- */
-check('version 2.7.4 / versionCode 40 stamped everywhere', () => {
+/* ---------- Version 2.7.5 / versionCode 41 everywhere ---------- */
+check('version 2.7.4 / versionCode 41 stamped everywhere', () => {
   assert.strictEqual(pkg.version, '2.7.5', 'package.json version');
   assert.strictEqual(DU.APP_VERSION, '2.7.5', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 40, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 40\b/.test(gradle), 'build.gradle versionCode 40');
-  assert.ok(/versionName "2.7.5-phase2-candidate"/.test(gradle), 'build.gradle versionName 2.7.5-phase2-candidate');
+  assert.strictEqual(DU.APP_VERSION_CODE, 41, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 41\b/.test(gradle), 'build.gradle versionCode 41');
+  assert.ok(/versionName "2.7.5-phase2-gate3prep-pending-D8"/.test(gradle), 'build.gradle versionName 2.7.5-phase2-gate3prep-pending-D8');
   assert.ok(htmlSrc.includes('Version 2.7.5'), 'index.html verTxt 2.7.4');
   assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.5'"), 'app.js fallback version 2.7.4');
   const mainJava = fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8');

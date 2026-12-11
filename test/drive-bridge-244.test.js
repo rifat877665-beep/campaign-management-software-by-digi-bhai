@@ -303,14 +303,14 @@ function resp(status, body, extra) {
     assert.ok(I18n.STRINGS.en['mcp.externalChange'], 'mcp.externalChange kept (watcher path)');
   });
 
-  await check('J1 version is 2.7.5 / code 40 everywhere it matters', async () => {
+  await check('J1 version is 2.7.5 / code 41 everywhere it matters', async () => {
     assert.strictEqual(DriveUpdater.APP_VERSION, '2.7.5');
-    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 40);
+    assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 41);
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
     assert.strictEqual(pkg.version, '2.7.5');
     const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-    assert.ok(gradle.includes('versionCode 40'), 'gradle versionCode 40');
-    assert.ok(gradle.includes('versionName "2.7.5-phase2-candidate"'), 'gradle versionName 2.7.5-phase2-candidate');
+    assert.ok(gradle.includes('versionCode 41'), 'gradle versionCode 41');
+    assert.ok(gradle.includes('versionName "2.7.5-phase2-gate3prep-pending-D8"'), 'gradle versionName 2.7.5-phase2-gate3prep-pending-D8');
     const main = fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8');
     assert.ok(main.includes('error.html?v=2.7.5'), 'MainActivity error.html ?v=2.7.5');
     const html = fs.readFileSync(path.join(SRC, 'index.html'), 'utf8');

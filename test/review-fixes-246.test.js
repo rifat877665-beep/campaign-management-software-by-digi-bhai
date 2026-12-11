@@ -265,7 +265,7 @@ check('V1 version is 2.5.6 / code 29 everywhere', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
   assert.strictEqual(pkg.version, '2.7.5');
   const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-  assert.ok(gradle.includes('versionCode 40') && gradle.includes('versionName "2.7.5-phase2-candidate"'));
+  assert.ok(gradle.includes('versionCode 41') && gradle.includes('versionName "2.7.5-phase2-gate3prep-pending-D8"'));
   const main = fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8');
   assert.ok(main.includes('error.html?v=2.7.5'));
   assert.ok(htmlSrc.includes('Version 2.7.5'));
