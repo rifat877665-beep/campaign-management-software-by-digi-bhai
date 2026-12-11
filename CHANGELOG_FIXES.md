@@ -1,3 +1,38 @@
+# CHANGELOG_FIXES.md — v2.7.4 (ফান্ড লেনদেন — খরচ/Credit + Need/Extra + রসিদের লোগো-সিল ভেতরে বসানো)
+
+> **শাখা:** `dev/v2.7.4` (ভিত্তি `dev/v2.7.3` `d113f92`)। **কোড কমিট:** `85c5d69` (৩৮টি ফাইল, +1155/−384)। **সংস্করণ সর্বত্র:** 2.7.4 / Android versionCode 38। **GitHub-এ push করা হয়নি, Release বানানো হয়নি** — ব্যবহারকারীর অনুমতি ছাড়া হবে না। v2.7.3 রিলিজ হবে না — v2.7.4 সেটাকে supersede করে।
+
+## ১. ফান্ড Credit (খরচ) — নতুন রেকর্ডের ধরন (`src/core.js`, `src/app.js`)
+
+- `db.fundCredit` — নতুন অ্যারে; প্রতিটি এন্ট্রি: id, amountUsd (>0), date, purpose, note, createdAt, deviceId। `Core.ensure` এন্ট্রি normalize করে (amount ≤ 0 বাদ)।
+- `Core.fundCreditTotal(db)` — মোট খরচ; `fundSummary` এখন `credit` ফেরায় আর `remaining = loaded − used − credit` (credit $0 হলে আগের হিসাবের সঙ্গে হুবহু একই)। `Core.fundNeedExtra(db)` — `{customerRemaining, need, extra}`; need = max(0, মোট কাস্টমার-বাকি − ফান্ড-বাকি), extra = max(0, ফান্ড-বাকি − মোট কাস্টমার-বাকি)। Additional Profit আলাদাভাবে যোগ করা হয় না — সেটা Completed ক্যাম্পেইন থেকে ফান্ডের বাকিতে এমনিতেই আছে (দুইবার গোনা হয় না)।
+- ফান্ডের পাতা (`viewFund`): Total Loaded / Total Used / Remaining Balance-এর সঙ্গে Need Balance কার্ড (শুধু need > 0 হলে) আর Extra Balance কার্ড (শুধু extra > 0 হলে); Remaining কার্ডে credit > 0 হলে খরচের সাব-লাইন। ফান্ডের ভেতরে "ফান্ড লোড" / "ক্রেডিট (খরচ)" টগল — নতুন নিচের ট্যাব নেই।
+- ফর্ম (`fundTxnForm`): নতুন এন্ট্রিতে ওপরে Debit/Credit রেডিও (এডিটে লক); Debit = আগের লোড ফিল্ড (ডলার, রেট, তারিখ, সোর্স, নোট); Credit = তারিখ/amountUsd/purpose (datalist: কার্ড ফি / হারানো / ডিক্লাইন ফি)/নোট — রেটের ঘর নেই। Credit সেভে amount > 0 + purpose যাচাই, audit `fund.credit.add/edit`; মুছতে `Sync.markDeleted` + audit `fund.credit.delete`।
+
+## ২. "Bought ($)" তুলে দেওয়া (`src/core.js`, `src/app.js`, `src/i18n.js`)
+
+প্রফিট ক্যাম্পেইনে ডলার দেওয়ার সময়ই আলাদা হয়ে প্রফিটে চলে যায় (ব্যবহারকারীর ব্যাখ্যা, ১১ ডিসেম্বর) — তাই লোডের ফর্মে Bought ($) লেখার দরকার নেই। `profitLoadSuggestion` / `profitAppliedAmount` (সংজ্ঞা + export) সরানো হয়েছে; `profitSummary` / `profitCreditSummary` অপরিবর্তিত — পুরনো fund এন্ট্রির `profitApplied` ডেটা ছোঁয়া হয়নি। Debit-এ এখন পুরো amount-ই ফান্ডে যোগ হয়। i18n থেকে `fund.boughtLabel`, `fund.creditAvailable`, `fund.creditHint`, `fund.creditCoversAll`, `fund.creditZero`, `fund.creditZeroBought`, `audit.act.fund.load` সরানো হয়েছে; `fund.new`/`fund.newShort` এখন "ফান্ড লেনদেন" / "Fund Transaction"।
+
+## ৩. সিঙ্ক + মুছে ফেলা — merge-এ ঠিকভাবে যায় (`src/sync.js`, `src/sync-firebase.js`, `src/bridge-commands.js`)
+
+- `fundCredit` এখন `COLLECTIONS`-এ (mergeDb/pendingChanges/queueAll জেনেরিক) — ফোন↔PC Firestore সিঙ্ক, `.itcb` ব্যাকআপে পুরো db যায় বলে রিস্টোরেও থাকে।
+- মুছে ফেলা v2.7.3-র প্যাটার্নেই: `Sync.markDeleted` tombstone লেখে + push `deleteDoc` করে আর tombstone ডকুমেন্ট লেখে — bare JS `delete` কখনো ব্যবহার করা হয় না (v2.7.3 carriedIn শিক্ষা)।
+- Bridge কমান্ড ৩টি নতুন kind: `add_fund_credit` / `update_fund_credit` / `delete_fund_credit` — মোট kind ১৪ → **১৭**; `execGetData`-তে `fundCredit` + count ফেরে। DRIVE-BRIDGE.md §৩.১৬–৩.১৮ নতুন, Complete §৩.১৯।
+
+## ৪. রসিদের লোগো + সিল — build-এর ভেতরে বসানো (§৮, `src/app.js`, `src/assets/`)
+
+সমস্যা: রসিদের সিগনেচার/লোগো আপডেট/রি-ইনস্টলে হারিয়ে যেত। সমাধান: দুটোই build-এর ভেতরে বসানো (PC + Android — electron-builder `files`-এ `src/**/*`, Capacitor `webDir` = `src`)।
+
+- **সিল** (`src/assets/receipt-seal.png`, 757×757, 289,914 বাইট): `1__3.png` (1879×837) থেকে শুধু ডানদিকের গোল সিলটা — বৃত্ত-ফিট crop x[1046,1802] y[53,808], কেন্দ্র (1424.3, 430.6), r=377.7; বৃত্তের বাইরের নীল পিক্সেল মাস্ক করে সরানো হয়েছে (সিগনেচারের দাগ যাতে না আসে) — মাস্কের পর বাইরে ০টি, ভেতরে 203,689টি নীল পিক্সেল; স্বচ্ছ কোণা। বাঁয়ের সিগনেচারের লেখা ব্যবহার করা হয়নি (ব্যবহারকারী নিশ্চিত করেছেন সিগনেচার ফাঁকা)। রিংয়ের বাঁ কিনারায় একটা ছোট দাগ ভেতরে রয়ে গেছে (সরাতে গেলে রিং ভাঙে; চোখে প্রায় পড়ে না)।
+- **লোগো** (`src/assets/receipt-logo.png`, 11,022 বাইট): `logo_digibhai-03.png`-এর হুবহু কপি (`cmp` যাচাই)। ⚠️ **ফ্ল্যাগ:** এই wordmark-এর দুই পাশ ছবির কিনারায় কাটা ("D" বাঁয়ে, শেষ "I" ডানে — content bbox x 0–623, y 1–153)। লোগো কখনো আঁকা হয় না বলে যেমন দেওয়া হয়েছে তেমনই বসানো হয়েছে; পরিষ্কার পুরো wordmark পেলে বদলে দেওয়া যাবে।
+- **ডিফল্ট আচরণ:** `invoiceLogo ''` = ভেতরের DigiBhai লোগো; `invoiceSeal ''` = ভেতরের সিল (320px-এ downscale করে preload), `'none'` = সিল নেই, data URL = নিজের সিল। রসিদে লোগো ওপরে, সিল নিচে; সিগনেচারের ছবি নেই (ডিফল্ট `invoiceSignature ''`)। Settings-এ সিলের ঘরে Upload / Default / Remove (এখন `'none'` বসায়) বোতাম। PC PDF পথে `data:` উইন্ডো (2 MB গার্ড), ফোনে একই HTML live document-এ render হয় — দুই পথেই relative path চলে।
+
+## ৫. পরীক্ষা
+
+`test/review-fixes-274.test.js` — ২০টি চেক (274-1…274-20), সব PASS: Credit ১৪টি (ensure/defaultDb, fundCreditTotal, remaining = loaded − used − credit — আসল $2/$6/$1.50 এন্ট্রিতে মোট $9.50, fundNeedExtra surplus/shortfall/exact, merge-sync tombstone রাউন্ড-ট্রিপ + tombstone-এর পর এডিট বাঁচে, dbFingerprint বদলায়, .itcb রাউন্ড-ট্রিপ, নতুন নিচের ট্যাব নেই, Need/Extra কার্ড শুধু > 0 হলে, বোতামের নাম, fundTxnForm টগল/Bought-নেই/Credit-এ-রেট-নেই, bridge add/update/delete/get_data + validation + confirm-সহ delete) + রসিদ §৮ ৬টি (অ্যাসেট আছে/সঠিক PNG, লোগো ডিফল্ট = ভেতরের wordmark, সিল ডিফল্ট/none/custom, receiptSealSigHtml ডিফল্ট/no-signature, Settings সিল বোতাম/প্রিভিউ, bridge `invoiceSeal` 'none'/''/data URL নেয়)। পুরনো টেস্টগুলো নতুন আচরণে আপডেট করা হয়েছে (254 §৫, 257 আইটেম ২১, carry-forward profit-credit চেক, version pin 2.7.4/38, bridge kind ১৪→১৭)। `npm test` মোট ৪২৯ PASS, ০ FAIL (৪১টি ফাইল); headless smoke ২৭২/২৭২ × ২ (src + asar), ০ JS console এরর, আসল data.json অপরিবর্তিত।
+
+---
+
 # CHANGELOG_FIXES.md — v2.7.3 (v2.7.2-র মেরামতের বাকি বাসি carriedIn ঠিক + merge-এ ফিল্ড মুছে ফেলার দুর্বলতা ঠিক + calcTx সুরক্ষা)
 
 > **শাখা:** `dev/v2.7.3` (ভিত্তি v2.7.2 `c068ceb`)। **সংস্করণ সর্বত্র:** 2.7.3 / Android versionCode 37। **GitHub-এ push করা হয়নি, Release বানানো হয়নি** — ব্যবহারকারীর অনুমতি ছাড়া হবে না।
