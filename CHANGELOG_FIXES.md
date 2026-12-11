@@ -1,3 +1,34 @@
+# CHANGELOG_FIXES.md — v2.7.5 (অটো-স্ক্রল + ফান্ড ট্যাব + সিগনেচার-সিল + Dashboard Need এক হিসাব)
+
+> **শাখা:** `dev/v2.7.5` (ভিত্তি `dev/v2.7.4` `fc6876a`)। **কোড কমিট:** `882874e`। **সংস্করণ সর্বত্র:** 2.7.5 / Android versionCode 39। **GitHub-এ push করা হয়নি, Release বানানো হয়নি** — ব্যবহারকারীর অনুমতি ছাড়া হবে না।
+
+## ১. অটো-স্ক্রল — মূল কারণ ও ফিক্স (`src/app.js`, `src/drive-bridge.js`)
+
+- কারণ: `doSync()` প্রতিটি সফল সিঙ্কের পর শর্তহীন `render()` করত; `scheduleSync()` প্রতিটি commit ও Bridge কমান্ডের পর চলত; Firestore-এর নিজের লেখার echo-তেও `handleRemoteRows()` শর্তহীন render করত। `render()` শুধু `#view`-র স্ক্রল রাখত — ভেতরের `.tablewrap`/`.list-scroll`/`.recent-scroll` প্রতিবার উপরে ফিরত। Bridge ব্যাকলগে (~৭ সেকেন্ড/কমান্ড) এটাই ছিল টানা স্ক্রল/লাফ।
+- ফিক্স: ডেটা-ফিঙ্গারপ্রিন্ট বদলালেই কেবল render; `backgroundRender()` খোলা মোডালের পেছনে অপেক্ষা করে (`closeModal`-এ flush); Bridge চক্রে ফিঙ্গারপ্রিন্ট বদলালেই render; `render()` ভেতরের স্ক্রলারগুলোর অবস্থান রাখে; audit তালিকার স্ক্রলও থাকে।
+- `handleRemoteRows`-এ `fundCredit` ছিল না — Credit এন্ট্রির realtime echo-তে TypeError হতো; যোগ করা হয়েছে + অজানা type-এ সুরক্ষা।
+- Bridge কমান্ড-ফাইল মোছায় 404 (অন্য ডিভাইস আগেই মুছেছে) এখন সফল ধরা হয় — অডিটে অকারণ এরর/duplicate শব্দ নেই।
+- মোডাল সেভে unchecked radio-ও গোনা হতো — শেষ radio সবসময় জিতত (Debit সেভ Credit হয়ে যেত); ঠিক করা হয়েছে, smoke-এ প্রমাণিত।
+
+## ২. ফোনে ফান্ড ট্যাব + PC সেগমেন্টেড বাছাই (`src/app.js`, `src/styles.css`)
+
+- ফান্ড পাতায় বড় পরিষ্কার `.fund-tabs` (52–54px, গ্রেডিয়েন্ট active, সংখ্যা-ব্যাজ, ＋/− আইকন); নিচের নেভিগেশন ৫টাই। PC ফর্মে প্রিমিয়াম `.seg` সেগমেন্টেড কন্ট্রোল (গ্রেডিয়েন্ট active, ＋ সবুজ / − লাল চিপ, 54–56px); লুকানো radio-তে আগের সেভ-লজিকই।
+- **v2.7.4 APK-তে বাসি ওয়েব-অ্যাসেট:** manifest 38/2.7.4 হলেও `assets/public/`-এ 2.7.3-র JS ছিল (cap sync ছাড়া প্যাকেজিং) — তাই ফোনে নতুন UI/সংস্করণ দেখায়নি। v2.7.5-এ `npx cap sync android`-এর পর APK বানানো এবং তৈরি APK-র ভেতরের ফাইলে `APP_VERSION '2.7.5'`/code 39 + নতুন মার্কার যাচাই করা।
+
+## ৩. রসিদের সিল = সিগনেচার+সিল (`Sil.png`)
+
+`src/assets/receipt-seal.png` এখন ব্যবহারকারীর দেওয়া `Sil.png`-এর হুবহু কপি (400×178, SHA-256 `24cb40fd…9e80`); `.rc-sign img` সর্বোচ্চ 92×264px (স্ক্রিন + PDF), data-URL ডাউনস্কেল 480px। Settings override + "সিল নেই" আগের মতোই।
+
+## ৪. Dashboard Need = Fund Need Balance
+
+Dashboard-এর পুরনো `loaded − মোট দেওয়া ডলার` সূত্র সরিয়ে `C.fundNeedExtra(db)` বসানো হয়েছে — ফান্ড পাতার সঙ্গে হুবহু একই সংখ্যা (খরচ/Creditসহ)। `core.js` গণিত অপরিবর্তিত (test 275.12)।
+
+## পরীক্ষা
+
+`npm test` 441 PASS, 0 FAIL (নতুন `test/review-fixes-275.test.js`, 12টি চেক); headless smoke 279/279 × 2 (src + asar), 0 JS console এরর; PC exe আইকন 48px/256px পিক্সেল-হুবহু; APK badging 39/2.7.5, একই debug keystore। আসল ডিভাইস যাচাই বাকি।
+
+---
+
 # CHANGELOG_FIXES.md — v2.7.4 (ফান্ড লেনদেন — খরচ/Credit + Need/Extra + রসিদের লোগো-সিল ভেতরে বসানো)
 
 > **শাখা:** `dev/v2.7.4` (ভিত্তি `dev/v2.7.3` `d113f92`)। **কোড কমিট:** `85c5d69` (৩৮টি ফাইল, +1155/−384)। **সংস্করণ সর্বত্র:** 2.7.4 / Android versionCode 38। **GitHub-এ push করা হয়নি, Release বানানো হয়নি** — ব্যবহারকারীর অনুমতি ছাড়া হবে না। v2.7.3 রিলিজ হবে না — v2.7.4 সেটাকে supersede করে।
