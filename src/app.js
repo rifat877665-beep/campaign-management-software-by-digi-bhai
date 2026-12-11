@@ -139,6 +139,70 @@ async function tryReservePendingNumbers() {
   }
   if (changed.length) await commit(null, changed);
 }
+
+async function seedMigrationFirestore(preview, sourceCommandId) {
+  if (!syncAdapter || !syncAdapter.seedMigrationNumbering || !Sync.isOnline()) {
+    const e = new Error('migration-firestore-unavailable: sign in and stay online before migration apply');
+    e.code = 'migration-firestore-unavailable';
+    throw e;
+  }
+  return syncAdapter.seedMigrationNumbering({
+    migrationId: preview.migrationId,
+    reservations: preview.reservations,
+    retirements: preview.retirements,
+    nextCustomerNumber: preview.nextCustomerNumber,
+    nextCampaignNumber: preview.nextCampaignNumber,
+    deviceId: ownDeviceId(), actor: actor(), sourceCommandId: sourceCommandId || ''
+  });
+}
+function migrationPreviewFor(stage) {
+  if (!Model || !Model.migrationPreview) return { ok: false, error: 'campaign-model-unavailable' };
+  return Model.migrationPreview(db, {
+    stage, migrationId: 'v280-final-migration',
+    reason: 'Approved final migration', actor: actor(), approvedBy: 'user'
+  });
+}
+async function runMigrationStage(stage) {
+  const preview = migrationPreviewFor(stage);
+  if (!preview.ok) throw new Error(preview.error || 'migration-preview-failed');
+  await seedMigrationFirestore(preview, '');
+  const r = Model.applyMigration(db, {
+    stage, approved: true, migrationId: 'v280-final-migration',
+    reason: 'Approved final migration', actor: actor(), approvedBy: 'user'
+  });
+  if (!r.ok) throw new Error(r.error || 'migration-apply-failed');
+  for (const tb of (r.tombstones || [])) Sync.markDeleted(db, tb.type, tb.id);
+  await commit(t('p2.migrationDone'), r.changed);
+  audit('migration.' + stage, JSON.stringify({ merges: r.merges, report: r.report }));
+  return r;
+}
+function migrationDialog(stage, apply) {
+  const preview = migrationPreviewFor(stage);
+  if (!preview.ok) { toast(t('p2.migrationFailed') + (preview.error || ''), true); return; }
+  const rows = (preview.numbering || []).map(x => `<div class="it"><span>${esc(x.campaignCode)} · ${esc(x.customerCode)} · ${esc(x.legacyPage || '')}</span><small class="muted">${esc(x.date || '')} · ${esc(x.status || '')}</small></div>`).join('');
+  const merges = (preview.merges || []).map(m => `<div class="it"><span>${esc(m.stage)}: ${esc(m.retiredCode)} → ${esc(m.survivingCode)}${m.duplicate ? ' ✓' : ''}</span><b>${(m.movedCampaignIds || []).length}</b></div>`).join('');
+  modal({
+    title: t('p2.migrationPreview') + ' — ' + stage, wide: true,
+    saveLabel: apply ? (stage === 'shahin' ? t('p2.migrationApplyShahin') : t('p2.migrationApplyFaisal')) : t('common.close'),
+    body: `<p class="hint">${esc(t('p2.migrationHint'))}</p>
+      <div class="list">
+        <div class="it"><span>${esc(t('p2.migrationStatus'))}</span><b>${preview.statusBefore.customers} → ${preview.statusAfter.customers} · CAMP ${preview.statusAfter.assignedCampaigns}/${preview.statusAfter.campaigns}</b></div>
+        <div class="it"><span>Fund remaining</span><b>${usd(preview.report.before.fundRemaining)} → ${usd(preview.report.after.fundRemaining)}</b></div>
+        <div class="it"><span>Need / Extra</span><b>${usd(preview.report.before.need)} / ${usd(preview.report.before.extra)} → ${usd(preview.report.after.need)} / ${usd(preview.report.after.extra)}</b></div>
+        <div class="it"><span>Additional Profit</span><b>${usd(preview.report.before.additionalProfit)} → ${usd(preview.report.after.additionalProfit)}</b></div>
+        ${merges}
+      </div>
+      <details style="margin-top:12px"><summary>CAMP-0001… (${(preview.numbering || []).length})</summary><div class="list">${rows}</div></details>
+      ${apply ? `<label class="full" style="display:block;margin-top:14px"><span class="row"><input type="checkbox" name="migrationBackupConfirm"> ${esc(t('p2.migrationBackupConfirm'))}</span></label>` : ''}`,
+    onSave: async () => {
+      if (!apply) return true;
+      const box = document.querySelector('#overlay [name="migrationBackupConfirm"]');
+      if (!box || !box.checked) { toast(t('p2.migrationBackupConfirm'), true); return false; }
+      try { await runMigrationStage(stage); return true; }
+      catch (e) { toast(t('p2.migrationFailed') + (e.message || e), true); return false; }
+    }
+  });
+}
 /* v2.5.7 (item 16) — প্রিমিয়াম ইনলাইন SVG আইকন (Feather-ধাঁচ, stroke):
    অ্যাকশন বোতামে আর ইমোজি নয় — Edit/Delete/View/Note/WhatsApp/
    Receipt/Search/Sync/History/Print/Download সব একই স্ট্রোকে, একই
@@ -1757,12 +1821,14 @@ function scheduleFirstBridgeCycle(delayMs, force) {
     }, delay);
   } catch (e) { /* টাইমার না বসলে মূল অ্যাপ থামবে না */ }
 }
-function bridgeDeps() {
+function bridgeDeps(extra) {
   return {
     Core: C,
     SpendImport,
+    CampaignModel: Model,
     resolveSpendCustomer: (dbArg, args) => BridgeCmd.resolveSpendCustomerByPage(dbArg, args, { SpendImport }),
-    nowISO: new Date().toISOString()
+    nowISO: new Date().toISOString(),
+    ...(extra || {})
   };
 }
 async function writeBridgeResult(client, folderId, id, ok, payload) {
@@ -1827,7 +1893,24 @@ async function processBridgeCommandFile(client, folderId, file) {
   }
   let out;
   try {
-    out = BridgeCmd.executeCommand(db, cmd, bridgeDeps());
+    let migrationFirestoreSeeded = false;
+    if (cmd.kind === 'migration_apply') {
+      const preview = Model.migrationPreview(db, {
+        stage: cmd.args.stage, migrationId: cmd.args.migrationId,
+        expectedCustomerCount: cmd.args.expectedCustomerCount,
+        expectedCampaignCount: cmd.args.expectedCampaignCount,
+        reason: cmd.args.reason, actor: { type: 'mumax', deviceId: ownDeviceId(), deviceName: 'drive-bridge' },
+        approvedBy: 'user'
+      });
+      if (!preview.ok) {
+        const e = new Error('migration preview failed: ' + (preview.error || 'unknown'));
+        e.code = preview.error || 'migration-preview-failed';
+        throw e;
+      }
+      await seedMigrationFirestore(preview, cmd.id);
+      migrationFirestoreSeeded = true;
+    }
+    out = BridgeCmd.executeCommand(db, cmd, bridgeDeps({ migrationFirestoreSeeded }));
   } catch (e) {
     const code = (e && e.code) || 'execution-failed';
     try { await writeBridgeResult(client, folderId, cmd.id, false, { code, message: (e && e.message) || '' }); }
@@ -2369,7 +2452,8 @@ function custForm(c) {
       <label class="full">${esc(t('cust.pageLabel'))}<input name="page" value="${esc(c && c.page)}"></label>
       <label class="full">${esc(t('cust.pageUrlLabel'))}<input name="pageUrl" value="${esc(c && c.pageUrl)}" placeholder="https://www.facebook.com/..."></label>
       <label>${esc(t('cust.phoneLabel'))}<input name="phone" value="${esc(c && c.phone)}" placeholder="01XXXXXXXXX"></label>
-      <label>${esc(t('cust.codeLabel'))}<input name="code" value="${esc(c ? custCode(c) : t('p2.pendingSync'))}" readonly></label>${c && c.mergedFrom ? `<div class="full hint">${esc(t('p2.identityConflict'))}: ${esc(JSON.stringify(c.mergedFrom))}</div>` : ''}
+      <label>${esc(t('cust.codeLabel'))}<input name="code" value="${esc(c ? custCode(c) : t('p2.pendingSync'))}" readonly></label>
+      <label class="full">${esc(t('p2.customerNote'))}<textarea name="note" rows="3">${esc(c && c.note)}</textarea></label>${c && c.mergedFrom ? `<div class="full hint">${esc(t('p2.identityConflict'))}: ${esc(JSON.stringify(c.mergedFrom))}</div>` : ''}
       <div class="full"><div class="row"><button type="button" class="btn sm" data-act="attachCustPhoto" data-id="${formCustId}">${esc(t('cust.addPhoto'))}</button><button type="button" class="btn sm" data-act="removeCustPhoto" data-id="${formCustId}">${esc(t('cust.removePhoto'))}</button><span class="muted" id="custPhotoLbl"></span></div><input type="file" id="custPhotoInput" accept="image/*" capture="environment" style="display:none"><div class="hint">${esc(t('cust.photoHint'))}</div><div class="full" id="custPhotoPrev" style="margin-top:8px"></div></div></div>
       <div class="hint">${esc(t('cust.phoneHint'))}</div>`,
     onOpen: ov => {
@@ -2394,8 +2478,8 @@ function custForm(c) {
       d.name = d.name.trim(); if (!d.name) { toast(t('cust.needName'), true); return false; }
       const dup = db.customers.find(x => x.name.toLowerCase() === d.name.toLowerCase() && (!c || x.id !== c.id));
       if (dup && !(await confirmBox(`"${esc(d.name)}" ${esc(t('cust.dupConfirm'))}`))) return false;
-      if (c) { const oldName = c.name; Object.assign(c, { name: d.name, page: d.page.trim(), defaultPage: d.page.trim(), pageUrl: d.pageUrl.trim(), defaultPageUrl: d.pageUrl.trim(), phone: d.phone.trim() }); if (Model) Model.appendAudit(db,{action:'customer.edit',entityType:'customer',entityId:c.id,customerId:c.id,oldValue:{name:oldName},newValue:{name:d.name},actor:actor(),idempotencyKey:'customer-edit:'+c.id+':'+Date.now()}); await commit(t('cust.updated'), [{ type: 'customers', id: c.id }, ...((db.auditEvents||[]).slice(-1).map(e=>({type:'auditEvents',id:e.id})))]); audit('customer.edit', oldName === d.name ? d.name : oldName + ' → ' + d.name); }
-      else { const nc = { id: formCustId, code: '', numberReservationRequestId: Model ? Model.newReservationRequestId('customer', formCustId) : '', identityVersion: 2, identityReviewStatus: 'confirmed', codeStatus: 'pending-sync', name: d.name, page: d.page.trim(), defaultPage: d.page.trim(), pageUrl: d.pageUrl.trim(), defaultPageUrl: d.pageUrl.trim(), phone: d.phone.trim(), heldCarry: [] }; db.customers.push(nc); if (Model) Model.appendAudit(db,{action:'customer.add',entityType:'customer',entityId:nc.id,customerId:nc.id,newValue:{name:nc.name,codeStatus:'pending-sync'},actor:actor(),idempotencyKey:'customer-add:'+nc.id}); await commit(t('cust.added'), [{ type: 'customers', id: nc.id }, ...((db.auditEvents||[]).slice(-1).map(e=>({type:'auditEvents',id:e.id})))]); audit('customer.add', nc.name); tryReservePendingNumbers().catch(()=>{}); }
+      if (c) { const oldName = c.name; Object.assign(c, { name: d.name, page: d.page.trim(), defaultPage: d.page.trim(), pageUrl: d.pageUrl.trim(), defaultPageUrl: d.pageUrl.trim(), phone: d.phone.trim(), note: String(d.note || '').trim() }); if (Model) Model.appendAudit(db,{action:'customer.edit',entityType:'customer',entityId:c.id,customerId:c.id,oldValue:{name:oldName},newValue:{name:d.name},actor:actor(),idempotencyKey:'customer-edit:'+c.id+':'+Date.now()}); await commit(t('cust.updated'), [{ type: 'customers', id: c.id }, ...((db.auditEvents||[]).slice(-1).map(e=>({type:'auditEvents',id:e.id})))]); audit('customer.edit', oldName === d.name ? d.name : oldName + ' → ' + d.name); }
+      else { const nc = { id: formCustId, code: '', numberReservationRequestId: Model ? Model.newReservationRequestId('customer', formCustId) : '', identityVersion: 2, identityReviewStatus: 'confirmed', codeStatus: 'pending-sync', name: d.name, page: d.page.trim(), defaultPage: d.page.trim(), pageUrl: d.pageUrl.trim(), defaultPageUrl: d.pageUrl.trim(), phone: d.phone.trim(), note: String(d.note || '').trim(), heldCarry: [] }; db.customers.push(nc); if (Model) Model.appendAudit(db,{action:'customer.add',entityType:'customer',entityId:nc.id,customerId:nc.id,newValue:{name:nc.name,codeStatus:'pending-sync'},actor:actor(),idempotencyKey:'customer-add:'+nc.id}); await commit(t('cust.added'), [{ type: 'customers', id: nc.id }, ...((db.auditEvents||[]).slice(-1).map(e=>({type:'auditEvents',id:e.id})))]); audit('customer.add', nc.name); tryReservePendingNumbers().catch(()=>{}); }
     }
   });
 }
@@ -2431,6 +2515,7 @@ function profile(id) {
       ${c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="update">${esc(t('profile.updateMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="due">${esc(t('profile.dueMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="paused">${esc(t('profile.pausedMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="started" data-tx="${txs.length ? txs[0].id : ''}">${esc(t('profile.startedMsg'))}</button>` : ''}
       <button class="btn sm print-btn" data-act="invoice" data-id="${id}">${esc(t('profile.print'))}</button><div class="more-wrap phone-only"><button class="btn sm more-btn" data-act="moreMenu" aria-label="${esc(t('common.more'))}">⋯</button><div class="more-menu"><button class="btn sm" data-act="invoice" data-id="${id}">${esc(t('profile.print'))}</button></div></div></div></div>
     <div class="row" style="margin-bottom:12px"><button class="btn sm" data-act="viewCustProofs" data-id="${id}" style="display:none">${ic('clip')} <span data-proof-for-cust="${id}"></span> ${esc(t('profile.proofs'))}</button><button class="btn sm" data-act="editCust" data-id="${id}">${ic('edit')} ${esc(t('common.edit'))}</button>${txs.some(tx=>tx.status!=='Completed'&&tx.status!=='Carry Forward') ? `<button class="btn sm" data-act="pickSpend" data-id="${id}" data-mode="add">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="pickSpend" data-id="${id}" data-mode="total">${esc(t('tx.setTotalSpend'))}</button>` : ''}</div>
+    ${c.note ? `<div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 6px">${esc(t('p2.customerNote'))}</h3><div style="white-space:pre-line">${esc(c.note)}</div></div>` : ''}
     <div class="grid profile-kpis">
       <div class="card kpi"><small>${esc(t('profile.totalPaid'))}</small><b class="amt">${bdt(s.paid)}</b></div><div class="card kpi"><small>${esc(t('profile.received'))}</small><b class="amt">${usd(s.received)}</b></div>
       <div class="card kpi"><small>${esc(t('profile.used'))}</small><b class="amt">${usd(s.usedShown)}</b><div class="sub">${usedPctHtml(s.usedShown, s.received, '', s.status === 'Completed')}</div></div><div class="card kpi ${s.remaining < -C.EPS ? 'bad' : 'ok'}"><small>${esc(t('profile.remaining'))} (${esc(t('status.' + s.status))})</small><b class="amt">${usd(s.remaining)}</b>${s.dueBdt ? `<div class="sub">${esc(t('profile.dueBdt'))} ${bdt(s.dueBdt)}</div>` : ''}</div></div>
@@ -3267,11 +3352,11 @@ async function viewSettings(v, top) {
      ইমপোর্ট → WhatsApp টেমপ্লেট → Diagnostics (ভাঁজ করা) → Delete
      (একদম নিচে)। কিছুই মোছা হয়নি — শুধু সাজানো হয়েছে। */
   v.innerHTML = `<div class="set-stack">
-  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION + (DriveUpdater.BUILD_MARKER ? ' · ' + DriveUpdater.BUILD_MARKER : '') : '2.7.5')}</span></div>
+  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION + (DriveUpdater.BUILD_MARKER ? ' · ' + DriveUpdater.BUILD_MARKER : '') : '2.8.0')}</span></div>
     <div class="about-logo"><img src="assets/logo-full.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))}</p>
     <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
-    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.5')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint" style="margin-top:6px">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
+    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.8.0')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint" style="margin-top:6px">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
     ${updaterState.downloading ? `<div class="row" style="margin-top:8px;align-items:center;gap:8px"><progress id="updProgress" max="100" value="0" style="flex:1;height:14px"></progress><span id="updProgressTxt" class="muted">${esc(t('upd.downloading'))}</span></div>` : ''}
     <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
     ${updaterState.downloadedPath && String(updaterState.downloadedPath).startsWith('browser:') ? `<p class="hint">${esc(t('upd.browserDownloading'))}</p>` : (updaterState.downloadedPath ? `<p class="hint">${esc(t('upd.manualFile'))}: ${esc(updaterState.downloadedPath)}<br>${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : (updaterState.status === 'available' ? `<p class="hint">${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : ''))}
@@ -3407,8 +3492,10 @@ async function viewSettings(v, top) {
     <div class="it"><span>${esc(t('p2.retiredCodes'))}</span><b>${esc((s.retiredCustomerCodes||[]).join(', ') || '—')}</b></div>
     <div class="it"><span>${esc(t('p2.unmatched'))}</span><b>${(db.unmatchedExpenses||[]).filter(x=>x.status==='pending').length}</b></div>
     <div class="it"><span>${esc(t('p2.identityConflict'))}</span><b>${Model?Model.identityConflicts(db).length:0}</b></div>
-    <div class="it"><span>${esc(t('p2.auditSynced'))}</span><b>${(db.auditEvents||[]).length}</b></div></div>
-    <div class="row" style="margin-top:12px"><button class="btn sm" data-act="unmatchedReview">${esc(t('p2.unmatched'))}</button></div>
+    <div class="it"><span>${esc(t('p2.auditSynced'))}</span><b>${(db.auditEvents||[]).length}</b></div>
+    <div class="it"><span>${esc(t('p2.migrationStatus'))}</span><b>${Model ? esc('Faisal ' + (Model.migrationStatus(db).faisalDone ? '✓' : '—') + ' · Shahin ' + (Model.migrationStatus(db).shahinDone ? '✓' : '—') + ' · CAMP ' + Model.migrationStatus(db).assignedCampaigns + '/' + Model.migrationStatus(db).campaigns) : '—'}</b></div></div>
+    <p class="hint">${esc(t('p2.migrationHint'))}</p>
+    <div class="row" style="margin-top:12px;flex-wrap:wrap"><button class="btn sm" data-act="unmatchedReview">${esc(t('p2.unmatched'))}</button><button class="btn sm" data-act="migrationPreview">${esc(t('p2.migrationPreview'))}</button><button class="btn sm" data-act="migrationApplyFaisal">${esc(t('p2.migrationApplyFaisal'))}</button><button class="btn sm" data-act="migrationApplyShahin">${esc(t('p2.migrationApplyShahin'))}</button></div>
     <p class="hint">{campaign} {campId} {campaignReceived} {campaignUsed} {campaignRemaining} {campaignDue} {customerTotalBalance} {customerTotalDue} {heldCarryForward}</p></section>
   <section class="card diag-mini"><details><summary><b>${esc(t('diag.title'))}</b></summary><p class="muted" style="margin-top:10px;line-height:1.8" id="diagLine">${esc(diagLineText())}</p></details></section>
   <section class="card danger-zone span2"><h3>${esc(t('set.deleteAll'))}</h3>
@@ -4415,6 +4502,9 @@ const actions = {
   topUp: d => topUpForm(d.id),
   lifecycle: d => lifecycleAction(d.id,d.life),
   unmatchedReview: () => unmatchedReview(),
+  migrationPreview: () => migrationDialog('all', false),
+  migrationApplyFaisal: () => migrationDialog('faisal', true),
+  migrationApplyShahin: () => migrationDialog('shahin', true),
   unmatchedAssign: d => unmatchedResolve(d.id,'assign'),
   unmatchedDuplicate: d => unmatchedResolve(d.id,'duplicate'),
   unmatchedInvalid: d => unmatchedResolve(d.id,'invalid'),

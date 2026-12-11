@@ -741,7 +741,130 @@
       });
     }
 
-    return { isConfigured, push, pull, pushSettings, subscribe, registerDevice, listDevices, getDevice, removeDevice, reserveNumber, getNumbering, listRetiredNumbers, retireNumber, _init: init };
+
+    /* v2.8.0 approved final migration seed. One Firestore transaction
+       writes/verifies meta/numbering counters, every historical
+       reservation, stage retirement(s), and their audit events.
+       Exact rerun is a no-op. Any mismatch/partial state rejects
+       before writes, so app.js must not apply the local merge. */
+    async function seedMigrationNumbering(opts) {
+      const o = opts || {};
+      const migrationId = validateDocIdSegment(o.migrationId, 'migration-id');
+      const reservations = Array.isArray(o.reservations) ? o.reservations : [];
+      const retirements = Array.isArray(o.retirements) ? o.retirements : [];
+      if (!reservations.length) throw codedError('migration-reservations-required', 'migration-reservations-required: no reservations in migration plan');
+      if (!validCounter(o.nextCustomerNumber) || !validCounter(o.nextCampaignNumber)) {
+        throw codedError('numbering-corrupt', 'numbering-corrupt: migration next counters must be positive integers');
+      }
+      const seenRequest = new Set(), seenCode = new Set();
+      for (const r of reservations) {
+        validateDocIdSegment(r.requestId, 'request-id');
+        validateDocIdSegment(r.internalId, 'internal-id');
+        if (!['customer', 'campaign'].includes(r.kind) || !validCounter(r.assignedNumber) || r.code !== codeForKind(r.kind, r.assignedNumber)) {
+          throw codedError('migration-reservation-invalid', 'migration-reservation-invalid: ' + JSON.stringify(r));
+        }
+        if (seenRequest.has(r.requestId) || seenCode.has(r.code)) throw codedError('migration-reservation-duplicate', 'migration-reservation-duplicate: ' + r.requestId + ' / ' + r.code);
+        seenRequest.add(r.requestId); seenCode.add(r.code);
+      }
+      for (const r of retirements) {
+        validateDocIdSegment(r.code, 'code');
+        if (r.kind !== 'customer' || !/^CUST-\d{3,}$/.test(r.code)) throw codedError('migration-retirement-invalid', 'migration-retirement-invalid: ' + JSON.stringify(r));
+      }
+      const seededAt = String(o.now || new Date().toISOString());
+      await init();
+      requireRunTransaction();
+      const numRef = numberingRef();
+      return fns.runTransaction(db, async (tx) => {
+        const numberingSnap = await tx.get(numRef);
+        let existingCounters = null;
+        if (numberingSnap.exists()) {
+          const n = numberingSnap.data() || {};
+          if (!validCounter(n.nextCustomerNumber) || !validCounter(n.nextCampaignNumber)) {
+            throw codedError('numbering-corrupt', 'numbering-corrupt: meta/numbering counters must be positive integers');
+          }
+          existingCounters = n;
+          if (n.nextCustomerNumber < o.nextCustomerNumber || n.nextCampaignNumber < o.nextCampaignNumber) {
+            throw codedError('migration-numbering-mismatch', 'migration-numbering-mismatch: existing counters are below the approved migration plan');
+          }
+        }
+        const reservationState = [];
+        for (const r of reservations) {
+          const ref = fns.doc(db, 'users', uid, 'numberReservations', r.requestId);
+          const snap = await tx.get(ref);
+          if (snap.exists()) {
+            const ex = snap.data() || {};
+            if (ex.kind !== r.kind || String(ex.internalId) !== String(r.internalId) || ex.assignedNumber !== r.assignedNumber || ex.code !== r.code) {
+              throw codedError('number-reservation-mismatch', 'number-reservation-mismatch: ' + r.requestId + ' already exists with different identity', { requestId: r.requestId });
+            }
+          } else if (existingCounters) {
+            throw codedError('migration-numbering-partial', 'migration-numbering-partial: numbering exists but reservation ' + r.requestId + ' is missing; refusing to guess');
+          }
+          reservationState.push({ r, ref, exists: snap.exists() });
+        }
+        const retirementState = [];
+        for (const r of retirements) {
+          const ref = fns.doc(db, 'users', uid, 'retiredNumbers', r.code);
+          const snap = await tx.get(ref);
+          if (snap.exists()) {
+            const ex = snap.data() || {};
+            if (ex.kind && ex.kind !== r.kind) throw codedError('retired-number-mismatch', 'retired-number-mismatch: ' + r.code);
+          }
+          retirementState.push({ r, ref, exists: snap.exists() });
+        }
+        let wrote = 0;
+        if (!existingCounters) {
+          tx.set(numRef, { nextCustomerNumber: o.nextCustomerNumber, nextCampaignNumber: o.nextCampaignNumber, schemaVersion: 1 });
+          wrote++;
+        }
+        for (const item of reservationState) {
+          if (item.exists) continue;
+          const r = item.r;
+          tx.set(item.ref, {
+            requestId: r.requestId, kind: r.kind, internalId: r.internalId,
+            assignedNumber: r.assignedNumber, code: r.code, state: 'reserved',
+            reservedAt: seededAt, deviceId: String(o.deviceId || ''), migrationId, updatedAt: seededAt
+          });
+          const auditId = 'audit-reserve-' + r.requestId;
+          tx.set(fns.doc(db, 'users', uid, 'auditEvents', auditId), {
+            id: auditId, at: seededAt, updatedAt: seededAt, actor: auditActor(o),
+            action: 'identity.number-reserved', entityType: r.kind, entityId: r.internalId,
+            customerId: r.kind === 'customer' ? r.internalId : '', campaignId: r.kind === 'campaign' ? r.internalId : '',
+            oldValue: null, newValue: { assignedNumber: r.assignedNumber, code: r.code, requestId: r.requestId, bootstrap: true },
+            reason: 'Approved final migration numbering seed', sourceCommandId: String(o.sourceCommandId || ''),
+            migrationId, idempotencyKey: 'reserve:' + r.requestId, payloadHash: '', relatedIds: [r.requestId]
+          });
+          wrote++;
+        }
+        for (const item of retirementState) {
+          if (item.exists) continue;
+          const r = item.r;
+          const auditId = 'audit-retire-' + r.code;
+          tx.set(item.ref, {
+            code: r.code, kind: r.kind, retiredAt: seededAt, reason: String(r.reason || ''),
+            mergedIntoInternalId: String(r.mergedIntoInternalId || ''), auditRef: auditId,
+            migrationId, updatedAt: seededAt
+          });
+          tx.set(fns.doc(db, 'users', uid, 'auditEvents', auditId), {
+            id: auditId, at: seededAt, updatedAt: seededAt, actor: auditActor(o),
+            action: 'identity.number-retired', entityType: r.kind,
+            entityId: String(r.mergedIntoInternalId || r.code),
+            customerId: r.kind === 'customer' ? String(r.mergedIntoInternalId || '') : '', campaignId: '',
+            oldValue: null, newValue: { code: r.code, kind: r.kind, mergedIntoInternalId: String(r.mergedIntoInternalId || '') },
+            reason: String(r.reason || ''), sourceCommandId: String(o.sourceCommandId || ''),
+            migrationId, idempotencyKey: 'retire:' + r.code, payloadHash: '', relatedIds: [r.code]
+          });
+          wrote++;
+        }
+        return {
+          ok: true, duplicate: wrote === 0, migrationId,
+          reservations: reservations.length, retirements: retirements.length,
+          nextCustomerNumber: existingCounters ? existingCounters.nextCustomerNumber : o.nextCustomerNumber,
+          nextCampaignNumber: existingCounters ? existingCounters.nextCampaignNumber : o.nextCampaignNumber
+        };
+      });
+    }
+
+    return { isConfigured, push, pull, pushSettings, subscribe, registerDevice, listDevices, getDevice, removeDevice, reserveNumber, seedMigrationNumbering, getNumbering, listRetiredNumbers, retireNumber, _init: init };
   }
 
   /* --- Auth: Email + Password + Google (v2.2.0 Phase C-তে Google যোগ) --- */

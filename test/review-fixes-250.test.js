@@ -137,14 +137,14 @@ check('invoice: buildInvoice + view + Settings (text/logo) + profile Print opens
 });
 
 /* ---------- 7. Bridge full plan ---------- */
-check('bridge: 20 kinds (Phase 2 adds add_topup/bind_meta_campaign/resolve_unmatched), confirm-required deletes, tombstones reach sync', () => {
+check('bridge: 22 kinds (Phase 2 + v2.8.0 migration_preview/migration_apply), confirm-required deletes, tombstones reach sync', () => {
   const kinds = ['add_daily_spend', 'add_customer', 'update_setting', 'get_state',
     'update_customer', 'add_transaction', 'update_transaction', 'delete_transaction',
     'delete_customer', 'add_fund', 'update_fund', 'delete_fund', 'set_total_spend', 'get_data',
-    'add_fund_credit', 'update_fund_credit', 'delete_fund_credit', 'add_topup', 'bind_meta_campaign', 'resolve_unmatched'];
+    'add_fund_credit', 'update_fund_credit', 'delete_fund_credit', 'add_topup', 'bind_meta_campaign', 'resolve_unmatched', 'migration_preview', 'migration_apply'];
   /* v2.5.5 — settle_transaction / unsettle_transaction removed: Complete IS
      the settlement (live derived profit), so no settle command exists. */
-  assert.deepStrictEqual([...Bridge.COMMAND_KINDS].sort(), [...kinds].sort(), 'all 20 command kinds are registered');
+  assert.deepStrictEqual([...Bridge.COMMAND_KINDS].sort(), [...kinds].sort(), 'all 22 command kinds are registered');
   assert.ok(Bridge.parseCommandFile(JSON.stringify({ id: 'x-1', kind: 'get_data' })).ok, 'get_data parses with no args');
   assert.ok(Bridge.parseCommandFile(JSON.stringify({ id: 'x-1', kind: 'get_data', args: {} })).ok, 'get_data parses with empty args');
   assert.ok(Bridge.parseCommandFile(JSON.stringify({ id: 'x-1', kind: 'update_customer', args: { customer: 'CUST-001', phone: '01' } })).ok, 'update_customer parses');

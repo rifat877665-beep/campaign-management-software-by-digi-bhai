@@ -263,12 +263,12 @@ check('NEW Spend buttons on profile + PC customers row (Phase 2 picker)', () => 
 /* ---------- Versions ---------- */
 check('V1 version is 2.5.6 / code 29 everywhere', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '2.7.5');
+  assert.strictEqual(pkg.version, '2.8.0');
   const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-  assert.ok(gradle.includes('versionCode 41') && gradle.includes('versionName "2.7.5-phase2-gate3prep-pending-D8"'));
+  assert.ok(gradle.includes('versionCode 42') && gradle.includes('versionName "2.8.0"'));
   const main = fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8');
-  assert.ok(main.includes('error.html?v=2.7.5'));
-  assert.ok(htmlSrc.includes('Version 2.7.5'));
+  assert.ok(main.includes('error.html?v=2.8.0'));
+  assert.ok(htmlSrc.includes('Version 2.8.0'));
   assert.ok(!appSrc.includes("'2.5.2'"), 'no stale 2.5.2 fallback in app.js');
 });
 

@@ -61,18 +61,17 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const APP_VERSION = '2.7.5';
+  const APP_VERSION = '2.8.0';
   /* v2.3.3 (B): Android versionCode — build.gradle-এর versionCode-এর
-     সঙ্গে মিলিয়ে রাখতে হবে (এখন 38, v2.7.4)। বুটে এই কোডের সঙ্গে
+     সঙ্গে মিলিয়ে রাখতে হবে (এখন 42, v2.8.0)। বুটে এই কোডের সঙ্গে
      localStorage-এর `cmsdb_last_version_code` মার্কার মেলানো হয় —
      না মিললে ফোনে একবার আবার লগইন করতে হয় (sync-firebase.js-এর
      shouldForceRelogin দেখুন)। শুধু ফোনের (Capacitor) পথে ব্যবহৃত হয়;
      PC (Electron) এই কোড দেখে না। */
-  const APP_VERSION_CODE = 41;
-  /* Phase 2 Gate 3-prep candidate, pending D8 final version (not a release): APP_VERSION stays 2.7.5 so
-     the updater keeps working; BUILD_MARKER distinguishes the candidate
-     in UI, state.json and inside-file verification. */
-  const BUILD_MARKER = 'phase2-gate3prep-pending-D8';
+  const APP_VERSION_CODE = 42;
+  /* v2.8.0 final migration build. BUILD_MARKER distinguishes this
+     build in UI, state.json and inside-file verification. */
+  const BUILD_MARKER = 'final';
   const GITHUB_REPO = 'rifat877665-beep/campaign-management-software-by-digi-bhai';
   const RELEASES_API_URL = 'https://api.github.com/repos/' + GITHUB_REPO + '/releases/latest';
   const RELEASES_PAGE_URL = 'https://github.com/' + GITHUB_REPO + '/releases/latest';

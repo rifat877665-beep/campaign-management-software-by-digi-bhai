@@ -361,7 +361,10 @@
       if (!ev.ok) return ev;
       changed = mergeChanged(changed, ev.changed);
     }
-    syncTxProjection(db, tx); changedPush(changed, 'tx', tx.id);
+    const projectionBefore = stableStringify({ paid: tx.paid, used: tx.used, rate: tx.rate, marginPct: tx.marginPct, marginExplicit: tx.marginExplicit });
+    syncTxProjection(db, tx);
+    const projectionAfter = stableStringify({ paid: tx.paid, used: tx.used, rate: tx.rate, marginPct: tx.marginPct, marginExplicit: tx.marginExplicit });
+    if (changed.length || projectionBefore !== projectionAfter) changedPush(changed, 'tx', tx.id);
     return { ok: true, changed, tx };
   }
   function expenseEligibility(tx, mode) {
@@ -930,25 +933,30 @@
     const report = reconciliationReport(db, clone);
     return { ok: report.ok, clone, changed, report, numbering: numberingPlan(clone, (opts && opts.startCampaignNumber) || 1) };
   }
-  function mergePlan(db, survivingId, duplicateId) {
+  function phoneDigits(v) { return str(v).replace(/\D/g, ''); }
+  function mergePlan(db, survivingId, duplicateId, opts) {
+    const o = opts || {};
     const surviving = findCustomer(db, survivingId), duplicate = findCustomer(db, duplicateId);
     if (!surviving || !duplicate) return { ok: false, error: 'customer-not-found' };
     if (survivingId === duplicateId) return { ok: false, error: 'same-customer' };
-    const phoneConflict = !!(str(surviving.phone).trim() && str(duplicate.phone).trim() && str(surviving.phone).trim() !== str(duplicate.phone).trim());
+    const rawPhoneConflict = !!(str(surviving.phone).trim() && str(duplicate.phone).trim() && str(surviving.phone).trim() !== str(duplicate.phone).trim());
+    const samePhoneDigits = !!(phoneDigits(surviving.phone) && phoneDigits(surviving.phone) === phoneDigits(duplicate.phone));
+    const phonePolicy = o.phonePolicy || '';
+    const phoneConflict = rawPhoneConflict && !(phonePolicy === 'same-digits' && samePhoneDigits) && phonePolicy !== 'primary-plus-note';
     return {
       ok: !phoneConflict, error: phoneConflict ? 'phone-conflict' : '',
       surviving: { id: surviving.id, code: displayCustomerCode(surviving), name: surviving.name, page: surviving.page || '', phone: surviving.phone || '' },
       duplicate: { id: duplicate.id, code: displayCustomerCode(duplicate), name: duplicate.name, page: duplicate.page || '', phone: duplicate.phone || '' },
       campaigns: (db.tx || []).filter(t => t.customerId === duplicateId).map(t => ({ id: t.id, campaignNumber: displayCampaignNumber(t), campaignName: t.campaignName || '', page: t.page || '', status: t.status })),
       heldEntries: Core.heldEntries(duplicate).map(e => ({ amount: e.amount, sourceTxId: e.sourceTxId })),
-      retiredCode: displayCustomerCode(duplicate), phoneConflict
+      retiredCode: displayCustomerCode(duplicate), phoneConflict, rawPhoneConflict, samePhoneDigits, phonePolicy
     };
   }
   function applyMerge(db, survivingId, duplicateId, opts) {
     ensureCollections(db);
     const o = opts || {};
     if (!o.approved || !o.migrationId) return { ok: false, error: 'approval-and-migration-id-required' };
-    const plan = mergePlan(db, survivingId, duplicateId);
+    const plan = mergePlan(db, survivingId, duplicateId, o);
     if (!plan.ok) return plan;
     const surviving = findCustomer(db, survivingId), duplicate = findCustomer(db, duplicateId);
     let changed = [];
@@ -958,8 +966,9 @@
       tx.legacyCustomerId = duplicateId; tx.legacyCustomerCode = duplicate.code || ''; tx.legacyPage = tx.page || duplicate.page || '';
       tx.customerId = survivingId; tx.migrationId = o.migrationId;
       movedCampaignIds.push(tx.id); changedPush(changed, 'tx', tx.id);
-      for (const lot of campaignLots(db, tx.id)) { lot.customerId = survivingId; changedPush(changed, 'deposits', lot.id); }
-      for (const ev of campaignEvents(db, tx.id)) { ev.customerId = survivingId; changedPush(changed, 'expenseEvents', ev.id); }
+      /* D3 append-only history is never rewritten. Deposit/expense
+         customerId stays as the original (legacy) customer provenance;
+         campaignId + tx.legacyCustomerId + merge audit prove ownership. */
     }
     if (!Array.isArray(surviving.carriedForward)) surviving.carriedForward = [];
     for (const e of Core.heldEntries(duplicate)) { surviving.carriedForward.push(e); movedHeldSourceTxIds.push(e.sourceTxId); }
@@ -971,6 +980,16 @@
     });
     surviving.identityVersion = 2;
     if (!surviving.phone && duplicate.phone) surviving.phone = duplicate.phone;
+    if (o.phonePolicy === 'primary-plus-note' && duplicate.phone && phoneDigits(duplicate.phone) !== phoneDigits(surviving.phone)) {
+      const label = o.secondaryPhoneLabel || 'Secondary phone';
+      const noteLine = label + ' (' + (duplicate.code || duplicate.id) + ', merged ' + nowISO(o).slice(0, 10) + '): ' + duplicate.phone;
+      const existingNote = str(surviving.note).trim();
+      if (!existingNote.split('\n').includes(noteLine)) surviving.note = existingNote ? existingNote + '\n' + noteLine : noteLine;
+      if (!Array.isArray(surviving.phoneNotes)) surviving.phoneNotes = [];
+      if (!surviving.phoneNotes.some(x => x && x.phone === duplicate.phone && x.sourceCustomerCode === (duplicate.code || ''))) {
+        surviving.phoneNotes.push({ label, phone: duplicate.phone, sourceCustomerId: duplicate.id, sourceCustomerCode: duplicate.code || '', sourcePage: duplicate.page || '', migrationId: o.migrationId, notedAt: nowISO(o) });
+      }
+    }
     db.customers = db.customers.filter(c => c.id !== duplicateId);
     if (duplicate.code && !db.settings.retiredCustomerCodes.includes(duplicate.code)) db.settings.retiredCustomerCodes.push(duplicate.code);
     changedPush(changed, 'customers', surviving.id);
@@ -990,8 +1009,8 @@
     for (const tx of db.tx || []) {
       if (!(prov.movedCampaignIds || []).includes(tx.id)) continue;
       tx.customerId = prov.id; changedPush(changed, 'tx', tx.id);
-      for (const lot of campaignLots(db, tx.id)) { lot.customerId = prov.id; changedPush(changed, 'deposits', lot.id); }
-      for (const ev of campaignEvents(db, tx.id)) { ev.customerId = prov.id; changedPush(changed, 'expenseEvents', ev.id); }
+      /* Append-only customerId was never rewritten, so rollback does
+         not rewrite it either. */
     }
     const heldIds = prov.movedHeldSourceTxIds || [];
     restored.carriedForward = (surviving.carriedForward || []).filter(e => heldIds.includes(e.sourceTxId));
@@ -1002,6 +1021,267 @@
     const audit = appendAudit(db, { action: 'customer.merge-rollback', entityType: 'customer', entityId: restored.id, customerId: restored.id, newValue: { restoredCode: duplicateCode, movedCampaignIds: prov.movedCampaignIds || [] }, reason: o.reason || 'Merge rollback', actor: actorOf(o), migrationId: o.migrationId, idempotencyKey: o.idempotencyKey ? o.idempotencyKey + ':rollback-audit' : '', now: o.now });
     changed = mergeChanged(changed, audit.changed);
     return { ok: true, restored, changed };
+  }
+
+  /* ---------- approved final migration (v2.8.0) ----------
+     One reviewed mechanism for the two known duplicate identities.
+     It is deliberately NOT a generic merge-anyone tool: codes, order
+     and phone treatment are fixed by the approved spec/user decision.
+       Stage faisal: seed numbering + opening lots/events for every
+         historical campaign, then CUST-012 -> CUST-003.
+       Stage shahin: CUST-010 -> CUST-005; Hotel number stays primary,
+         Agro number is preserved as a labelled customer note.
+     Local apply is clone-first/all-or-nothing. Firestore reservation
+     and retirement seeding is done by the app adapter BEFORE this
+     local apply (seedMigrationNumbering), using the exact plan this
+     module returns; rerunning either side is idempotent. */
+  const MIGRATION_STAGES = {
+    faisal: { stage: 'faisal', survivingCode: 'CUST-003', duplicateCode: 'CUST-012', phonePolicy: 'same-digits' },
+    shahin: { stage: 'shahin', survivingCode: 'CUST-005', duplicateCode: 'CUST-010', phonePolicy: 'primary-plus-note', secondaryPhoneLabel: 'Agro Resort phone' }
+  };
+  function customerByCode(db, code) {
+    return (db.customers || []).find(c => str(c.code).trim().toUpperCase() === code) || null;
+  }
+  function migrationStageDone(db, stage) {
+    const def = MIGRATION_STAGES[stage]; if (!def) return false;
+    const surviving = customerByCode(db, def.survivingCode);
+    return !!(surviving && Array.isArray(surviving.mergedFrom) &&
+      surviving.mergedFrom.some(m => m && m.code === def.duplicateCode) &&
+      !customerByCode(db, def.duplicateCode));
+  }
+  function migrationStatus(db) {
+    const assigned = (db.tx || []).filter(tx => num(tx.campaignNumber) > 0).length;
+    return {
+      faisalDone: migrationStageDone(db, 'faisal'),
+      shahinDone: migrationStageDone(db, 'shahin'),
+      customers: (db.customers || []).length,
+      campaigns: (db.tx || []).length,
+      assignedCampaigns: assigned,
+      openingLots: (db.deposits || []).filter(d => str(d.idempotencyKey).includes(':opening-lot:') || str(d.idempotencyKey).startsWith('opening-lot:')).length,
+      openingExpenses: (db.expenseEvents || []).filter(e => e.kind === 'opening-legacy').length,
+      retiredCustomerCodes: [...((db.settings && db.settings.retiredCustomerCodes) || [])],
+      spendMatchMode: (db.settings && db.settings.spendMatchMode) || 'legacy-page'
+    };
+  }
+  function migrationReservations(db, numbering) {
+    const reservations = [];
+    for (const c of [...(db.customers || [])].sort((a, b) => str(a.code).localeCompare(str(b.code)))) {
+      const m = /^CUST-(\d+)$/.exec(str(c.code).trim().toUpperCase());
+      if (!m) continue;
+      reservations.push({
+        requestId: 'migration-v280-customer-' + c.id, kind: 'customer', internalId: c.id,
+        assignedNumber: parseInt(m[1], 10), code: str(c.code).trim().toUpperCase()
+      });
+    }
+    /* After a merge the duplicate customer row is gone, but its code
+       reservation must still be part of the idempotent seed plan. */
+    for (const def of Object.values(MIGRATION_STAGES)) {
+      const surviving = customerByCode(db, def.survivingCode);
+      const prov = surviving && Array.isArray(surviving.mergedFrom)
+        ? surviving.mergedFrom.find(m => m && m.code === def.duplicateCode) : null;
+      if (prov && !reservations.some(r => r.code === def.duplicateCode)) {
+        reservations.push({
+          requestId: 'migration-v280-customer-' + prov.id, kind: 'customer', internalId: prov.id,
+          assignedNumber: parseInt(def.duplicateCode.slice(5), 10), code: def.duplicateCode
+        });
+      }
+    }
+    for (const row of numbering || []) {
+      reservations.push({
+        requestId: 'migration-v280-campaign-' + row.campaignId, kind: 'campaign', internalId: row.campaignId,
+        assignedNumber: row.campaignNumber, code: row.campaignCode
+      });
+    }
+    return reservations;
+  }
+  function migrationReconciliation(beforeDb, afterDb, mergedPairs) {
+    const before = snapshotFigures(beforeDb), after = snapshotFigures(afterDb);
+    const differences = [];
+    const numericKeys = ['paid', 'margin', 'net', 'dollars', 'used', 'usedShown', 'remaining', 'additionalProfit'];
+    for (const id of new Set([...Object.keys(before.perCampaign), ...Object.keys(after.perCampaign)])) {
+      const a = before.perCampaign[id], b = after.perCampaign[id];
+      if (!a || !b) { differences.push({ scope: 'campaign', id, field: 'exists', before: !!a, after: !!b }); continue; }
+      for (const key of numericKeys) {
+        if (Math.abs(num(a[key]) - num(b[key])) > 0.005) {
+          differences.push({ scope: 'campaign', id, field: key, before: a[key], after: b[key], difference: r2(num(b[key]) - num(a[key])) });
+        }
+      }
+      if (a.status !== b.status) differences.push({ scope: 'campaign', id, field: 'status', before: a.status, after: b.status });
+    }
+    const mergedDuplicateIds = new Set((mergedPairs || []).map(x => x.duplicateId));
+    const customerNumeric = ['paid', 'received', 'used', 'usedShown', 'remaining', 'margin', 'overallRemaining', 'overallDue', 'heldCarryForward'];
+    for (const pair of mergedPairs || []) {
+      const a = before.perCustomer[pair.survivingId], d = before.perCustomer[pair.duplicateId], b = after.perCustomer[pair.survivingId];
+      if (!a || !d || !b) { differences.push({ scope: 'customer', id: pair.survivingId, field: 'exists', before: !!(a && d), after: !!b }); continue; }
+      for (const key of customerNumeric) {
+        const expected = r2(num(a[key]) + num(d[key]));
+        if (Math.abs(expected - num(b[key])) > 0.005) {
+          differences.push({ scope: 'customer', id: pair.survivingId, field: key, before: expected, after: b[key], difference: r2(num(b[key]) - expected) });
+        }
+      }
+    }
+    for (const id of Object.keys(before.perCustomer)) {
+      if (mergedDuplicateIds.has(id) || (mergedPairs || []).some(x => x.survivingId === id)) continue;
+      const a = before.perCustomer[id], b = after.perCustomer[id];
+      if (!b) { differences.push({ scope: 'customer', id, field: 'exists', before: true, after: false }); continue; }
+      for (const key of customerNumeric) {
+        if (Math.abs(num(a[key]) - num(b[key])) > 0.005) {
+          differences.push({ scope: 'customer', id, field: key, before: a[key], after: b[key], difference: r2(num(b[key]) - num(a[key])) });
+        }
+      }
+    }
+    const globalKeys = ['campaigns', 'unmatchedPending', 'fundLoaded', 'fundUsed', 'fundCredit', 'fundRemaining', 'need', 'extra', 'additionalProfit'];
+    for (const key of globalKeys) {
+      if (Math.abs(num(before.global[key]) - num(after.global[key])) > 0.005) {
+        differences.push({ scope: 'global', id: 'global', field: key, before: before.global[key], after: after.global[key], difference: r2(num(after.global[key]) - num(before.global[key])) });
+      }
+    }
+    const expectedCustomers = before.global.customers - (mergedPairs || []).length;
+    if (after.global.customers !== expectedCustomers) {
+      differences.push({ scope: 'global', id: 'global', field: 'customers', before: expectedCustomers, after: after.global.customers });
+    }
+    return { ok: differences.length === 0, toleranceUsd: 0.005, before, after, differences };
+  }
+  function applyMigrationInternal(db, opts) {
+    const o = opts || {};
+    const stage = str(o.stage || 'all').toLowerCase();
+    if (!['faisal', 'shahin', 'all'].includes(stage)) return { ok: false, error: 'invalid-migration-stage' };
+    if (!o.approved || !o.migrationId) return { ok: false, error: 'approval-and-migration-id-required' };
+    if (o.expectedCustomerCount != null && Number(o.expectedCustomerCount) !== (db.customers || []).length) {
+      return { ok: false, error: 'migration-count-mismatch', field: 'customers', expected: Number(o.expectedCustomerCount), actual: (db.customers || []).length };
+    }
+    if (o.expectedCampaignCount != null && Number(o.expectedCampaignCount) !== (db.tx || []).length) {
+      return { ok: false, error: 'migration-count-mismatch', field: 'campaigns', expected: Number(o.expectedCampaignCount), actual: (db.tx || []).length };
+    }
+    const conflicts = identityConflicts(db);
+    if (conflicts.length) return { ok: false, error: 'identity-conflict', conflicts };
+    const stages = stage === 'all' ? ['faisal', 'shahin'] : [stage];
+    if (stage === 'shahin' && !migrationStageDone(db, 'faisal')) return { ok: false, error: 'faisal-stage-required' };
+    let changed = [], tombstones = [], merges = [], mergedPairs = [];
+    const numbering = numberingPlan(db, 1);
+    const reservations = migrationReservations(db, numbering);
+    const maxCustomerNumber = reservations.filter(r => r.kind === 'customer').reduce((m, r) => Math.max(m, r.assignedNumber), 0);
+    const nextCustomerNumber = Math.max(num(db.settings.nextCustomerNumber), maxCustomerNumber + 1);
+    const nextCampaignNumber = Math.max(num(db.settings.nextCampaignNumber), numbering.length + 1);
+    const retirements = stages.map(name => {
+      const def = MIGRATION_STAGES[name];
+      const surviving = customerByCode(db, def.survivingCode);
+      return { code: def.duplicateCode, kind: 'customer', mergedIntoInternalId: surviving ? surviving.id : '', reason: 'Approved duplicate customer merge ' + def.duplicateCode + ' into ' + def.survivingCode };
+    });
+    /* Numbering + opening records are part of the Faisal stage (and
+       therefore of 'all'). A Shahin-only rerun never renumbers. */
+    if (stages.includes('faisal')) {
+      for (const row of numbering) {
+        const tx = findTx(db, row.campaignId);
+        if (num(tx.campaignNumber) > 0 && num(tx.campaignNumber) !== row.campaignNumber) {
+          return { ok: false, error: 'campaign-number-mismatch', campaignId: tx.id, existing: tx.campaignNumber, planned: row.campaignNumber };
+        }
+      }
+      for (const row of numbering) {
+        const tx = findTx(db, row.campaignId);
+        if (num(tx.campaignNumber) !== row.campaignNumber || tx.campaignNumberStatus !== 'assigned') {
+          tx.campaignNumber = row.campaignNumber;
+          tx.campaignNumberStatus = 'assigned';
+          tx.migrationId = o.migrationId;
+          changedPush(changed, 'tx', tx.id);
+        }
+        if (!tx.lifecycleStatus) tx.lifecycleStatus = lifecycleOf(tx);
+        if (!tx.metaBindingStatus) tx.metaBindingStatus = 'unbound';
+        if (tx.metaCampaignId == null) tx.metaCampaignId = '';
+      }
+      db.settings.nextCustomerNumber = nextCustomerNumber;
+      db.settings.nextCampaignNumber = nextCampaignNumber;
+      for (const tx of db.tx || []) {
+        const r = ensureOpeningRecords(db, tx, {
+          actor: actorOf(o), migrationId: o.migrationId, now: o.now,
+          idempotencyKey: o.migrationId, reason: 'Approved final migration opening records'
+        });
+        if (!r.ok) return { ok: false, error: r.error || 'opening-records-failed', campaignId: tx.id };
+        changed = mergeChanged(changed, r.changed);
+        const inv = validateCampaignInvariants(db, tx);
+        if (!inv.ok) return { ok: false, error: 'campaign-invariant-failed', campaignId: tx.id, errors: inv.errors };
+      }
+      const audit = appendAudit(db, {
+        action: 'migration.numbering-opening', entityType: 'migration', entityId: o.migrationId,
+        newValue: { campaigns: numbering.length, firstCampaign: numbering.length ? numbering[0].campaignCode : '', lastCampaign: numbering.length ? numbering[numbering.length - 1].campaignCode : '', nextCustomerNumber, nextCampaignNumber },
+        reason: o.reason || 'Approved final migration numbering and opening records',
+        actor: actorOf(o), migrationId: o.migrationId,
+        idempotencyKey: o.migrationId + ':numbering-opening-audit', now: o.now,
+        relatedIds: numbering.map(x => x.campaignId)
+      });
+      changed = mergeChanged(changed, audit.changed);
+    }
+    for (const name of stages) {
+      const def = MIGRATION_STAGES[name];
+      if (migrationStageDone(db, name)) {
+        merges.push({ stage: name, duplicate: true, survivingCode: def.survivingCode, retiredCode: def.duplicateCode, movedCampaignIds: [] });
+        continue;
+      }
+      const surviving = customerByCode(db, def.survivingCode);
+      const duplicate = customerByCode(db, def.duplicateCode);
+      if (!surviving || !duplicate) return { ok: false, error: 'migration-customer-not-found', stage: name, survivingCode: def.survivingCode, duplicateCode: def.duplicateCode };
+      const r = applyMerge(db, surviving.id, duplicate.id, {
+        approved: true, migrationId: o.migrationId, approvedBy: o.approvedBy || 'user',
+        reason: o.reason || ('Approved final migration: ' + def.duplicateCode + ' into ' + def.survivingCode),
+        actor: actorOf(o), now: o.now, phonePolicy: def.phonePolicy,
+        secondaryPhoneLabel: def.secondaryPhoneLabel,
+        idempotencyKey: o.migrationId + ':' + name
+      });
+      if (!r.ok) return { ok: false, error: r.error || 'merge-failed', stage: name, plan: r };
+      changed = mergeChanged(changed, r.changed);
+      tombstones.push({ type: 'customers', id: duplicate.id });
+      mergedPairs.push({ survivingId: surviving.id, duplicateId: duplicate.id });
+      merges.push({
+        stage: name, duplicate: false, survivingId: surviving.id, survivingCode: def.survivingCode,
+        deletedCustomerId: duplicate.id, retiredCode: def.duplicateCode, movedCampaignIds: r.movedCampaignIds
+      });
+    }
+    db.settings.nextCustomerNumber = Math.max(num(db.settings.nextCustomerNumber), nextCustomerNumber);
+    db.settings.nextCampaignNumber = Math.max(num(db.settings.nextCampaignNumber), nextCampaignNumber);
+    return {
+      ok: true, stage, migrationId: o.migrationId, changed, tombstones, merges, mergedPairs,
+      numbering, reservations, retirements, nextCustomerNumber, nextCampaignNumber,
+      duplicate: merges.length > 0 && merges.every(m => m.duplicate) && changed.length === 0,
+      status: migrationStatus(db)
+    };
+  }
+  function migrationPreview(db, opts) {
+    const clone = JSON.parse(JSON.stringify(db || {}));
+    Core.ensure(clone); ensureCollections(clone);
+    const before = JSON.parse(JSON.stringify(clone));
+    const r = applyMigrationInternal(clone, { ...(opts || {}), approved: true, migrationId: (opts && opts.migrationId) || 'v280-final-migration' });
+    if (!r.ok) return { ...r, preview: true, statusBefore: migrationStatus(before) };
+    const report = migrationReconciliation(before, clone, r.mergedPairs);
+    return {
+      ok: report.ok, preview: true, stage: r.stage, migrationId: r.migrationId,
+      error: report.ok ? '' : 'migration-reconciliation-failed',
+      numbering: r.numbering, reservations: r.reservations, retirements: r.retirements,
+      nextCustomerNumber: r.nextCustomerNumber, nextCampaignNumber: r.nextCampaignNumber,
+      merges: r.merges, tombstones: r.tombstones, duplicate: r.duplicate,
+      statusBefore: migrationStatus(before), statusAfter: migrationStatus(clone),
+      report: { ok: report.ok, toleranceUsd: report.toleranceUsd, differences: report.differences, before: report.before.global, after: report.after.global },
+      survivingFigures: Object.fromEntries((r.mergedPairs || []).map(pair => [pair.survivingId, report.after.perCustomer[pair.survivingId]]))
+    };
+  }
+  function applyMigration(db, opts) {
+    const before = JSON.parse(JSON.stringify(db || {}));
+    Core.ensure(before); ensureCollections(before);
+    const clone = JSON.parse(JSON.stringify(before));
+    const r = applyMigrationInternal(clone, opts || {});
+    if (!r.ok) return r;
+    const report = migrationReconciliation(before, clone, r.mergedPairs);
+    if (!report.ok) {
+      return { ok: false, error: 'migration-reconciliation-failed', differences: report.differences, stage: r.stage, migrationId: r.migrationId };
+    }
+    /* All-or-nothing local commit: only a fully reconciled clone
+       replaces the live db object (same object identity for app.js). */
+    for (const key of Object.keys(db)) delete db[key];
+    Object.assign(db, clone);
+    return {
+      ...r,
+      report: { ok: true, toleranceUsd: report.toleranceUsd, differences: [], before: report.before.global, after: report.after.global },
+      survivingFigures: Object.fromEntries((r.mergedPairs || []).map(pair => [pair.survivingId, report.after.perCustomer[pair.survivingId]]))
+    };
   }
 
   return {
@@ -1018,6 +1298,6 @@
     bindingConfirmationData, bindMetaCampaign, unbindMetaCampaign, resolveMetaExpense,
     createUnmatched, recordAutomatedMetaSpend, resolveUnmatched, setLifecycle,
     numberingPlan, snapshotFigures, reconciliationReport, dryRunOpening,
-    mergePlan, applyMerge, rollbackMerge, ensureCollections, mergeChanged
+    mergePlan, applyMerge, rollbackMerge, migrationStatus, migrationPreview, applyMigration, ensureCollections, mergeChanged
   };
 });

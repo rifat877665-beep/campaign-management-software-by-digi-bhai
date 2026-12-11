@@ -82,7 +82,7 @@
 | `requestedAt` | ঐচ্ছিক। থাকলে ISO তারিখ-সময় হতে হবে (যেমন `2026-12-06T01:30:00.000Z`)। |
 | `requestedBy` | ঐচ্ছিক। থাকলে শুধু `"mumax"` হতে হবে — অন্য কিছু হলে বাতিল। |
 
-## ৩. অনুমোদিত কমান্ড (শুধু এই ২০টি — Phase 2-তে `add_topup`, `bind_meta_campaign`, `resolve_unmatched` যোগ হয়েছে, নিচের ৩.২০–৩.২২ দেখুন; আগে ১৭টি ছিল — v2.5.0-এ পূর্ণ করা হয়েছে; আগে MCP-র allow-list-এর হুবহু একই ছিল, v2.4.4-এ MCP তুলে দেওয়া হয়েছে, তালিকাটা এখন শুধু bridge-এর। v2.5.5-এ `settle_transaction` আর `unsettle_transaction` তুলে দেওয়া হয়েছে — নিচের ৩.১৯ দেখুন। v2.7.4-এ ফান্ড ক্রেডিটের ৩টি কমান্ড যোগ হয়েছে — নিচের ৩.১৬–৩.১৮ দেখুন।)
+## ৩. অনুমোদিত কমান্ড (শুধু এই ২২টি — Phase 2-তে `add_topup`, `bind_meta_campaign`, `resolve_unmatched` যোগ হয়েছে, নিচের ৩.২০–৩.২২ দেখুন; আগে ১৭টি ছিল — v2.5.0-এ পূর্ণ করা হয়েছে; আগে MCP-র allow-list-এর হুবহু একই ছিল, v2.4.4-এ MCP তুলে দেওয়া হয়েছে, তালিকাটা এখন শুধু bridge-এর। v2.5.5-এ `settle_transaction` আর `unsettle_transaction` তুলে দেওয়া হয়েছে — নিচের ৩.১৯ দেখুন। v2.7.4-এ ফান্ড ক্রেডিটের ৩টি কমান্ড যোগ হয়েছে — নিচের ৩.১৬–৩.১৮ দেখুন।)
 
 ### ৩.১ `add_daily_spend` — দৈনিক খরচ যোগ করা
 
@@ -549,6 +549,46 @@ Forward/Archived ক্যাম্পেইনে top-up বসে না — �
 কোনো bridge কমান্ড নেই। একবার নিষ্পত্তি হলে আবার হয় না
 (`already-resolved`)।
 
+### ৩.২৩ `migration_preview` — চূড়ান্ত মাইগ্রেশন প্রিভিউ (v2.8.0)
+
+```json
+{ "id": "…", "kind": "migration_preview",
+  "args": { "stage": "faisal", "migrationId": "v280-final-migration",
+            "expectedCustomerCount": 12, "expectedCampaignCount": 20 },
+  "requestedAt": "…", "requestedBy": "mumax" }
+```
+
+- Read-only: clone-এ CAMP numbering plan, opening lot/event,
+  merge, tombstone/retirement plan ও cent-exact reconciliation
+  দেখায়। আসল ডাটা বদলায় না।
+- `stage`: `faisal` (numbering/opening + CUST-012 → CUST-003),
+  `shahin` (CUST-010 → CUST-005; Faisal আগে শেষ হতে হবে), বা
+  `all` (শুধু preview-র জন্য দুটো একসঙ্গে দেখা)।
+
+### ৩.২৪ `migration_apply` — অনুমোদিত চূড়ান্ত মাইগ্রেশন (v2.8.0)
+
+```json
+{ "id": "…", "kind": "migration_apply",
+  "args": { "stage": "faisal", "migrationId": "v280-final-migration",
+            "confirmed": true, "backupConfirmed": true,
+            "expectedCustomerCount": 12, "expectedCampaignCount": 20,
+            "reason": "user approved final migration after verified backup/clone" },
+  "requestedAt": "…", "requestedBy": "mumax" }
+```
+
+- শুধু নির্দিষ্ট অনুমোদিত দুই merge; generic merge নয়।
+  Faisal আগে, তারপর আলাদা command-এ Shahin।
+- App আগে Firestore-এ এক transaction-এ numbering seed,
+  historical reservation ও stage retirement লিখে/যাচাই করে;
+  সেটা ব্যর্থ হলে local merge হয় না। তারপর clone-first local
+  apply + reconciliation; $0.01 অমিল হলেও থামে, আংশিক বদল হয় না।
+- Shahin-এর Hotel নম্বর primary থাকে; Agro নম্বর labelled
+  customer note + provenance-এ থাকে, হারায় না।
+- একই stage আবার চালালে idempotent duplicate ফল আসে; নতুন
+  lot/event/merge তৈরি হয় না। Rollback মানে যাচাই করা
+  `.itcb` backup restore — retired code কখনো পুনরায় দেওয়া হয় না।
+
+
 ## ৪. ফল ফাইলের আকার
 
 সফল:
@@ -709,7 +749,7 @@ Activity log-এ অডিট এন্ট্রি হিসেবে থাক
 2. ফাইলের নাম: `cmd-<id>.json` — id ছোট, অনন্য, শুধু
    অক্ষর/সংখ্যা/`-`/`_`।
 3. body-র `id` আর ফাইলের নামের `id` **একই** হতে হবে।
-4. `kind` শুধু ২০টির একটা; `args` ঠিক আকারে (অচেনা arg থাকলেই বাতিল); `requestedBy: "mumax"`।
+4. `kind` শুধু ২২টির একটা; `args` ঠিক আকারে (অচেনা arg থাকলেই বাতিল); `requestedBy: "mumax"`।
 5. খরচে Page নাম আর Meta ID **কখনো মেশাবেন না** — Meta-ID ঠিকানাই নিয়ম (`metaCampaignId` + `metaAdAccountId` + `expectedCampaignId` guard); Page ঠিকানা শুধু `spendMatchMode` অনুযায়ী। `result.unmatched: true` এলে টাকা বসেনি — review দেখুন।
 6. ফল দেখতে `cmd-<id>.result.json` পড়ুন — `ok: true` হলে চলেছে,
    `ok: false` হলে `error` কোড দেখুন (উপরে ৭ নম্বর)।

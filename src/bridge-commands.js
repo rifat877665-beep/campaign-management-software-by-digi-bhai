@@ -39,7 +39,10 @@
     'add_fund_credit', 'update_fund_credit', 'delete_fund_credit',
     /* Phase 2 — deposit-lot top-up, Meta binding, unmatched review.
        No command deletes/ignores unmatched or audit/financial records. */
-    'add_topup', 'bind_meta_campaign', 'resolve_unmatched'];
+    'add_topup', 'bind_meta_campaign', 'resolve_unmatched',
+    /* v2.8.0 — approved final migration preview/apply. Apply is
+       intercepted by app.js first for Firestore numbering seeding. */
+    'migration_preview', 'migration_apply'];
   const COMMAND_FILE_PREFIX = 'cmd-';
   const COMMAND_FILE_SUFFIX = '.json';
   const RESULT_FILE_SUFFIX = '.result.json';
@@ -365,6 +368,28 @@
     if (args.action === 'resolved-duplicate' && (typeof args.existingExpenseEventId !== 'string' || !args.existingExpenseEventId.trim())) throw bridgeError('invalid-args', 'resolve_unmatched resolved-duplicate needs existingExpenseEventId (the event that already recorded this money)');
     if (args.amountUsd !== undefined && (typeof args.amountUsd !== 'number' || !isFinite(args.amountUsd))) throw bridgeError('invalid-amount', 'resolve_unmatched: amountUsd must be a number');
   }
+
+  function validateMigrationArgs(args, kind) {
+    const allowed = ['stage', 'migrationId', 'confirmed', 'backupConfirmed', 'reason', 'expectedCustomerCount', 'expectedCampaignCount'];
+    const extra = Object.keys(args).filter(k => !allowed.includes(k));
+    if (extra.length) throw bridgeError('invalid-args', kind + ': unknown arg(s): ' + extra.join(', '));
+    if (args.stage !== undefined && !['faisal', 'shahin', 'all'].includes(args.stage)) {
+      throw bridgeError('invalid-args', kind + ': stage must be faisal, shahin or all');
+    }
+    if (kind === 'migration_apply' && !args.stage) throw bridgeError('invalid-args', 'migration_apply needs stage (faisal first, then shahin)');
+    if (args.migrationId !== undefined && (typeof args.migrationId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(args.migrationId))) {
+      throw bridgeError('invalid-args', kind + ': migrationId must be a short id string');
+    }
+    if (kind === 'migration_apply' && !args.migrationId) throw bridgeError('invalid-args', 'migration_apply needs migrationId');
+    for (const k of ['expectedCustomerCount', 'expectedCampaignCount']) {
+      if (args[k] !== undefined && (!Number.isInteger(args[k]) || args[k] < 0)) throw bridgeError('invalid-args', kind + ': ' + k + ' must be a non-negative integer');
+    }
+    validateTextArg(args, kind, 'reason', 500, kind === 'migration_apply');
+    if (kind === 'migration_apply') {
+      if (args.confirmed !== true) throw bridgeError('confirm-required', 'migration_apply needs confirmed:true — it merges duplicate customers and retires codes');
+      if (args.backupConfirmed !== true) throw bridgeError('confirm-required', 'migration_apply needs backupConfirmed:true — a fresh verified backup/clone must exist before apply');
+    }
+  }
   function validateConfirmArgs(args, kind, what) {
     if (args.confirm !== true) throw bridgeError('confirm-required', kind + ' is destructive — it deletes ' + what + '. Pass confirm:true only when the user explicitly asked for this exact deletion.');
   }
@@ -471,6 +496,8 @@
       case 'add_topup': validateAddTopupArgs(args); break;
       case 'bind_meta_campaign': validateBindMetaCampaignArgs(args); break;
       case 'resolve_unmatched': validateResolveUnmatchedArgs(args); break;
+      case 'migration_preview': validateMigrationArgs(args, 'migration_preview'); break;
+      case 'migration_apply': validateMigrationArgs(args, 'migration_apply'); break;
       case 'get_data':
         if (Object.keys(args).length) throw bridgeError('invalid-args', 'get_data takes no args');
         break;
@@ -1542,6 +1569,42 @@
      the status back to Running/Pending restores the ordinary accounting.
      The old settle_transaction / unsettle_transaction commands (v2.5.3 /
      v2.5.4) were removed in v2.5.5; sending one now is 'unknown-kind'. */
+  function migrationArgs(args, deps) {
+    return {
+      stage: args.stage || 'all',
+      migrationId: args.migrationId || 'v280-final-migration',
+      expectedCustomerCount: args.expectedCustomerCount,
+      expectedCampaignCount: args.expectedCampaignCount,
+      reason: args.reason || 'Approved final migration',
+      actor: actor(deps), now: deps.nowISO, approvedBy: 'user'
+    };
+  }
+  function execMigrationPreview(db, args, deps) {
+    const CM = campaignModel(deps);
+    ensurePhase2Collections(db);
+    const r = CM.migrationPreview(db, migrationArgs(args, deps));
+    if (!r.ok) throw bridgeError(r.error || 'migration-preview-failed', 'migration_preview failed (' + (r.error || 'unknown') + ') — nothing was changed');
+    return { result: r, changed: false, outbox: [] };
+  }
+  function execMigrationApply(db, args, deps) {
+    const CM = campaignModel(deps);
+    ensurePhase2Collections(db);
+    const r = CM.applyMigration(db, { ...migrationArgs(args, deps), approved: true });
+    if (!r.ok) throw bridgeError(r.error || 'migration-apply-failed', 'migration_apply failed (' + (r.error || 'unknown') + ') — local data was not partially changed');
+    return {
+      result: {
+        stage: r.stage, migrationId: r.migrationId, duplicate: !!r.duplicate,
+        firestoreSeeded: !!(deps && deps.migrationFirestoreSeeded),
+        status: r.status, merges: r.merges, numbering: r.numbering,
+        reservations: r.reservations, retirements: r.retirements,
+        nextCustomerNumber: r.nextCustomerNumber, nextCampaignNumber: r.nextCampaignNumber,
+        report: r.report, survivingFigures: r.survivingFigures,
+        warning: deps && deps.migrationFirestoreSeeded ? '' : 'Local apply only: Firestore numbering seed was not confirmed by the app adapter.'
+      },
+      changed: r.changed.length > 0, outbox: r.changed, tombstones: r.tombstones
+    };
+  }
+
 
   function execGetData(db, args, deps) {
     const copy = v => JSON.parse(JSON.stringify(v == null ? [] : v));
@@ -1598,6 +1661,8 @@
       case 'add_topup': return execAddTopup(db, command.args || {}, deps);
       case 'bind_meta_campaign': return execBindMetaCampaign(db, command.args || {}, deps);
       case 'resolve_unmatched': return execResolveUnmatched(db, command.args || {}, deps);
+      case 'migration_preview': return execMigrationPreview(db, command.args || {}, deps);
+      case 'migration_apply': return execMigrationApply(db, command.args || {}, deps);
       case 'get_data': return execGetData(db, command.args || {}, deps);
       case 'get_state':
         /* no-op — আসল state লেখা app.js-এর কাজ (refreshBridgeStateFile),
@@ -1621,7 +1686,7 @@
     execUpdateCustomer, execAddTransaction, execUpdateTransaction, execDeleteTransaction,
     execDeleteCustomer, execAddFund, execUpdateFund, execDeleteFund, execSetTotalSpend, execGetData,
     execAddFundCredit, execUpdateFundCredit, execDeleteFundCredit,
-    execAddTopup, execBindMetaCampaign, execResolveUnmatched,
+    execAddTopup, execBindMetaCampaign, execResolveUnmatched, execMigrationPreview, execMigrationApply,
     spendMatchMode, hasFinancialHistory, eligiblePageCampaigns, LIFECYCLE_STATUSES
   };
 });

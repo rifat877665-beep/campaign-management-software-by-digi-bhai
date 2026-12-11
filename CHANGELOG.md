@@ -4,6 +4,19 @@
 
 ---
 
+## v2.8.0 — Customer/Campaign ID চূড়ান্ত কাঠামো + অনুমোদিত মাইগ্রেশন (12 Dec 2026)
+
+**আগের সংস্করণ:** v2.7.5। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.8.0 / Android versionCode 42 / BUILD_MARKER `final`।
+
+- **একজন কাস্টমার = একটি Customer ID, প্রতিটি ক্যাম্পেইন = আলাদা Campaign ID (`CAMP-0001`…):** একই ব্যক্তির একাধিক ক্যাম্পেইন এখন এক কাস্টমারের নিচে থাকে; প্রতিটি ক্যাম্পেইনের টাকা, খরচ, বাকি, Due ও Carry Forward আলাদা থাকে — একটার বাড়তি টাকা অন্যটার Due লুকায় না।
+- **Deposit lot + FIFO:** প্রতিটি জমা নিজের টাকা/রেট/মার্জিনসহ আলাদা lot; top-up একই Campaign ID-তে নতুন lot হয়। খরচ FIFO অনুযায়ী lot থেকে বাদ যায়।
+- **Meta Campaign ID দিয়ে খরচ মেলানো:** binding নিশ্চিত হলে খরচ Page নামে নয়, আসল Meta Campaign ID দিয়ে বসে। মিল না পাওয়া খরচ unmatched review-তে থাকে — কখনো চুপচাপ মোছা/উপেক্ষা করা হয় না। Binding/cutover আলাদা যাচাইয়ের পরেই হবে; এই build বসালেই নিজে থেকে binding বা cutover হয় না।
+- **অনুমোদিত মাইগ্রেশন ব্যবস্থা:** Settings-এ preview দেখে Faisal আগে, তারপর Shahin — এই ক্রমে merge করা যায়। Bridge-এও `migration_preview` / `migration_apply` আছে। Backup নিশ্চিত না করলে apply হয় না; হিসাব $0.01-ও না মিললে থেমে যায়, আংশিক বদল হয় না। Shahin-এর Hotel নম্বর primary থাকে, Agro নম্বর labelled customer note-এ থাকে।
+- **ইনস্টল করলেই মাইগ্রেশন হয়ে যায় না:** আগে PC ও ফোনে backup নিয়ে এই build বসাতে হবে, তারপর আলাদা ধাপে যাচাই করে মাইগ্রেশন চলবে।
+- **আপডেটের পর একবার আবার লগইন (শুধু ফোন):** versionCode বদলানোয় প্রথমবার খুললে একবার আবার লগইন চাইতে পারে — ডেটা মোছা হয় না। Google আবার লিংক করতে হবে না।
+- **Add Spend / Set Total Spend আগের মতোই আছে; `src/core.js`-এর গণিতের সূত্র বদলায়নি; লোগো/সিল আঁকা/রং বদলানো হয়নি। Portable build নেই।**
+- **পরীক্ষা:** npm test ৪৮টি ফাইল PASS (459 PASS লাইন, migration 76 checks, i18n 847 keys EN+BN), Firestore Emulator 33/33 PASS, headless smoke src 13/13 PASS (0 JS error); packaged asar/APK ভেতরের যাচাই বিল্ডের সময় করা হয়েছে।
+
 ## v2.7.5 — অটো-স্ক্রল ঠিক + ফোনে পরিষ্কার Debit/Credit ট্যাব + রসিদে সিগনেচার+সিল একসঙ্গে (11 Dec 2026)
 
 **আগের সংস্করণ:** v2.7.4। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.7.5 / Android versionCode 39।
