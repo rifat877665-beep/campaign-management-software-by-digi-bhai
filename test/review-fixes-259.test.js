@@ -160,7 +160,7 @@ chk('item 47: receipt order — logo + two titles, info, payer, table, totals, p
   const body = appSrc.slice(appSrc.indexOf('function receiptBodyHtml('), appSrc.indexOf('function invoiceBodyHtml('));
   assert.ok(body.includes("t('rc.itemDesc')") && body.includes("t('rc.itemAmount')"), 'itemized table has description + amount columns');
   assert.ok(body.includes("t('rc.payDetails')"), 'payment-details section exists');
-  assert.ok(body.includes("t('inv.totalPaid')") && body.includes("t('inv.remaining')"), 'totals block exists');
+  assert.ok(body.includes("t('inv.totalPaid')") && body.includes("t('p2.overallRemaining')"), 'totals block exists');
   // The modal and the PDF use the SAME builder, so they cannot drift apart.
   assert.ok(appSrc.includes('receiptBodyHtml(r, receiptNo,'), 'modal uses the shared receipt builder');
   assert.ok(appSrc.includes('receiptBodyHtml(r, receiptNo, db.settings.ownerName'), 'PDF uses the same receipt builder');
@@ -242,7 +242,7 @@ chk('item 49: no owner figures leak into the customer document (rate, profit, ma
 });
 
 /* ---------- Version + no-Portable ---------- */
-chk('version 2.7.4 / versionCode 39 stamped everywhere; no Portable', () => {
+chk('version 2.7.4 / versionCode 40 stamped everywhere; no Portable', () => {
   assert.strictEqual(pkg.version, '2.7.5', 'package.json version');
   assert.ok(!/portable/i.test(JSON.stringify(pkg.scripts || {})), 'no Portable in package scripts');
   assert.ok(!/portable/i.test(appSrc), 'no Portable in app.js');

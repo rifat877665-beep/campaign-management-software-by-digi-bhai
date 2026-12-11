@@ -41,9 +41,13 @@
            data URL, 200 KB-এর নিচে)। v2.7.4 — সিলের ডিফল্ট বিল্ট-ইন
            (assets/receipt-seal.png), তাই আপডেট/ইনস্টলেও হারায় না;
            স্বাক্ষর ফাঁকাই থাকে (ব্যবহার করা হয় না)। */
-        invoiceTitle: '', invoiceSubtitle: '', invoiceExtraText: '', invoiceSignature: '', invoiceSeal: ''
+        invoiceTitle: '', invoiceSubtitle: '', invoiceExtraText: '', invoiceSignature: '', invoiceSeal: '',
+        /* Phase 2: spendMatchMode changes only at approved gates; counters/retired are display projections only. */
+        spendMatchMode: 'legacy-page', modelVersion: 1, nextCustomerNumber: 0, nextCampaignNumber: 0,
+        retiredCustomerCodes: [], alertState: {}
       },
-      customers: [], tx: [], fund: [], fundCredit: [], dollarPurchases: []
+      customers: [], tx: [], fund: [], fundCredit: [], dollarPurchases: [],
+      deposits: [], expenseEvents: [], expenseAllocations: [], unmatchedExpenses: [], auditEvents: []
       /* v2.5.5 — NO profit ledger any more: Additional Profit is
          DERIVED live from Completed orders (received − used), not a
          snapshot. The v2.5.3/v2.5.4 db.profit ledger is dropped
@@ -74,6 +78,15 @@
       deviceId: typeof e.deviceId === 'string' ? e.deviceId.slice(0, 64) : ''
     }));
     db.dollarPurchases = Array.isArray(db.dollarPurchases) ? db.dollarPurchases : [];
+    for (const key of ['deposits','expenseEvents','expenseAllocations','unmatchedExpenses','auditEvents']) {
+      db[key] = Array.isArray(db[key]) ? db[key].filter(e => e && typeof e === 'object' && typeof e.id === 'string' && e.id) : [];
+    }
+    if (!['legacy-page','dual','meta-id-only'].includes(db.settings.spendMatchMode)) db.settings.spendMatchMode = 'legacy-page';
+    db.settings.modelVersion = +db.settings.modelVersion || 1;
+    db.settings.nextCustomerNumber = Math.max(0, Math.floor(+db.settings.nextCustomerNumber || 0));
+    db.settings.nextCampaignNumber = Math.max(0, Math.floor(+db.settings.nextCampaignNumber || 0));
+    db.settings.retiredCustomerCodes = Array.isArray(db.settings.retiredCustomerCodes) ? db.settings.retiredCustomerCodes.filter(x => typeof x === 'string') : [];
+    db.settings.alertState = (db.settings.alertState && typeof db.settings.alertState === 'object' && !Array.isArray(db.settings.alertState)) ? db.settings.alertState : {};
     /* v2.5.5 — migration from the Settled snapshot model: an old
        settled tx becomes a plain Completed order (its leftover is now
        Additional Profit, derived live from the order itself); the
@@ -113,7 +126,11 @@
         amount: Math.round((+e.amount || 0) * 100) / 100,
         sourceTxId: e.sourceTxId, sourceName: typeof e.sourceName === 'string' ? e.sourceName : '',
         sourcePage: typeof e.sourcePage === 'string' ? e.sourcePage : '',
-        date: typeof e.date === 'string' ? e.date.slice(0, 10) : ''
+        date: typeof e.date === 'string' ? e.date.slice(0, 10) : '',
+        ...(Array.isArray(e.slices) ? { slices: e.slices.filter(x => x && typeof x === 'object') } : {}),
+        ...(typeof e.sourceCampaignNumber === 'number' ? { sourceCampaignNumber: e.sourceCampaignNumber } : {}),
+        ...(typeof e.sourceCampaignName === 'string' ? { sourceCampaignName: e.sourceCampaignName } : {}),
+        ...(typeof e.crossBusiness === 'boolean' ? { crossBusiness: e.crossBusiness } : {})
       }));
     }
     for (const t of db.tx) {
@@ -174,7 +191,7 @@
        marginPct না থাকলে/0 হলে ডিফল্ট মার্জিন (২৩%), rate না থাকলে
        ডিফল্ট ডলার রেট। লেনদেনে নিজের মান থাকলে সেটাই থাকে — পুরনো
        সঠিক রেকর্ড কখনো বদলায় না। settings না দিলে আগের মতোই 0। */
-    const marginPct = (+tx.marginPct || 0) || (settings ? (+settings.marginPct || 0) : 0);
+    const marginPct = tx.marginExplicit === true ? (+tx.marginPct || 0) : ((+tx.marginPct || 0) || (settings ? (+settings.marginPct || 0) : 0));
     const pct = marginPct / 100;
     const marginCost = paid * pct;
     const net = paid - marginCost;
@@ -567,7 +584,7 @@
       let r = +((t && t.rate) || 0);
       if (!(r > 0)) r = settings ? (+settings.baseRate || 0) : 0;
       let m = +((t && t.marginPct) || 0);
-      if (!(m > 0)) m = settings ? (+settings.marginPct || 0) : 0;
+      if (!(m > 0) && !(t && t.marginExplicit === true)) m = settings ? (+settings.marginPct || 0) : 0;
       return { rate: r, marginPct: m };
     };
     const own = rateOf(tx);
@@ -966,13 +983,13 @@
     const s = (db.settings || {});
     const viewSettings = {
       baseRate: s.baseRate, marginPct: s.marginPct,
-      lowFundUsd: s.lowFundUsd, lowBalanceUsd: s.lowBalanceUsd,
+      lowFundUsd: s.lowFundUsd, lowBalanceUsd: s.lowBalanceUsd, spendMatchMode: s.spendMatchMode, modelVersion: s.modelVersion,
       language: s.language, theme: s.theme
     };
     return JSON.stringify({
       customers: db.customers || [], tx: db.tx || [], fund: db.fund || [],
       fundCredit: db.fundCredit || [],
-      dollarPurchases: db.dollarPurchases || [],
+      dollarPurchases: db.dollarPurchases || [], deposits: db.deposits || [], expenseEvents: db.expenseEvents || [], expenseAllocations: db.expenseAllocations || [], unmatchedExpenses: db.unmatchedExpenses || [], auditEvents: db.auditEvents || [],
       settings: viewSettings
     });
   }
@@ -1018,22 +1035,46 @@
     return { date: date, time: time };
   }
 
+  function customerThreeFigures(db, c) {
+    let remaining = 0, overallDue = 0;
+    for (const t of (db.tx || []).filter(x => x.customerId === c.id)) {
+      if (t.status === 'Completed' || t.status === 'Carry Forward' || t.lifecycleStatus === 'Archived') continue;
+      const k = calcTx(t, db.settings);
+      if (k.remaining > EPS) remaining += k.remaining;
+      else if (k.remaining < -EPS) overallDue += -k.remaining;
+    }
+    const r2 = n => Math.round(n * 100) / 100;
+    return { remaining: r2(remaining), overallDue: r2(overallDue), heldCarryForward: heldCredit(c) };
+  }
   function messageFor(db, c, kind, tx) {
     const s = customerSummary(db, c);
     const f2 = n => (+n || 0).toFixed(2);
     const type = kind || (s.status === 'Pending' ? 'paused' : s.remaining < -EPS ? 'due' : 'update');
     const tpl = db.settings.templates[type] || DEFAULT_TEMPLATES[type];
     const dt = campaignDateTime(db, c, tx);
+    const three = customerThreeFigures(db, c);
+    const k = tx ? calcTx(tx, db.settings) : null;
+    const campId = tx ? (numCamp(tx) ? 'CAMP-' + String(Math.floor(+tx.campaignNumber)).padStart(4, '0') : 'CAMP-pending') : '';
+    function numCamp(t) { return +t.campaignNumber > 0; }
     const map = {
-      name: c.name, page: c.page || '', owner: db.settings.ownerName || '',
-      /* v2.5.6 — গ্রাহককে পাঠানো মেসেজেও দেখানোর Used (usedShown):
-         Completed অর্ডারে পুরো প্রাপ্ত ডলার, অবশিষ্ট $0 — সব ভিউয়ের
-         সঙ্গে মেলে (ব্যবহৃত + অবশিষ্ট = প্রাপ্ত)। */
+      name: c.name, page: (tx && tx.page) || c.page || '', owner: db.settings.ownerName || '',
       received: f2(s.received), used: f2(s.usedShown), remaining: f2(s.remaining),
       due: f2(Math.abs(Math.min(0, s.remaining))), status: s.status,
-      date: dt.date, time: dt.time
+      date: dt.date, time: dt.time,
+      campaign: tx ? (tx.campaignName || campId) : '', campId,
+      campaignReceived: k ? f2(k.dollars) : '', campaignUsed: k ? f2(k.usedShown) : '',
+      campaignRemaining: k ? f2(k.remaining) : '', campaignDue: k ? f2(Math.abs(Math.min(0, k.remaining))) : '',
+      customerTotalBalance: f2(three.remaining), customerTotalDue: f2(three.overallDue),
+      heldCarryForward: f2(three.heldCarryForward)
     };
-    return tpl.replace(/\{(\w+)\}/g, (m, k) => (k in map ? map[k] : m));
+    let msg = tpl.replace(/\{(\w+)\}/g, (m, key) => (key in map ? map[key] : m));
+    if (tx && !/\{(campaignRemaining|customerTotalBalance|customerTotalDue|heldCarryForward)\}/.test(tpl)) {
+      msg += '\nক্যাম্পেইন: ' + map.campaign + ' (' + campId + ') — অবশিষ্ট ব্যালেন্স $' + map.campaignRemaining +
+        '\nসর্বমোট অবশিষ্ট ব্যালেন্স: $' + map.customerTotalBalance +
+        '\nসর্বমোট বকেয়া (Due): $' + map.customerTotalDue +
+        '\nCarry Forward-এ রাখা: $' + map.heldCarryForward;
+    }
+    return msg;
   }
 
   function waLink(db, c, kind, tx) {
@@ -1045,7 +1086,7 @@
   return {
     EPS, DEFAULT_TEMPLATES, DEFAULT_INVOICE_TEXT, defaultDb, ensure, uid, todayISO, nextCustId, customerRate, waNumber,
     calcTx, fundSummary, fundCreditTotal, fundNeedExtra, purchaseAvgRate, customerSummary, customerActiveSummary, txStatusRank, sortTxByStatus, custStatusRank, sortCustRows, profitOf, profitSummary, profitCreditSummary,
-    dbFingerprint, messageFor, waLink, campaignDateTime,
+    dbFingerprint, messageFor, waLink, campaignDateTime, customerThreeFigures,
     heldEntries, heldCredit, carryForwardLeftover, applyCarryForward, voidCarryForward, consumeHeldEntry,
     bdtForDollars, carryForwardSplit, finalizeCarriedSources, repairV270Carried, repairV273CarriedIn,
   };

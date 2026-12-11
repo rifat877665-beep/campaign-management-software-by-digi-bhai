@@ -22,13 +22,31 @@
    - ডাটা মডেল: একটাই ডকুমেন্ট-পার-রেকর্ড —
        users/{uid}/customers/{id}, .../tx/{id}, .../fund/{id}, .../meta/settings */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.FirebaseSync = factory();
-})(typeof self !== 'undefined' ? self : this, function () {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./sync.js'));
+  else root.FirebaseSync = factory(root.Sync);
+})(typeof self !== 'undefined' ? self : this, function (Sync) {
   'use strict';
 
   const SDK_VERSION = '10.12.2';
   const BASE = 'https://www.gstatic.com/firebasejs/' + SDK_VERSION + '/';
+
+  /* Phase 2 (Spec §2.2/§2.3): synced collections = legacy five + five
+     append-only. Numbering authority lives ONLY in meta/numbering
+     (counters + schemaVersion) with one document per reservation
+     (numberReservations/{requestId}) and per retired code
+     (retiredNumbers/{code}); settings counters are projections and
+     are never read here for allocation. */
+  const APPEND_ONLY_COLLECTIONS = ['deposits', 'expenseEvents', 'expenseAllocations', 'unmatchedExpenses', 'auditEvents'];
+  const SYNC_COLLECTIONS = ['customers', 'tx', 'fund', 'fundCredit', 'dollarPurchases', 'deposits', 'expenseEvents', 'expenseAllocations', 'unmatchedExpenses', 'auditEvents'];
+  function isAppendOnlyCollection(type) { return APPEND_ONLY_COLLECTIONS.includes(type); }
+  function formatCustCode(n) { const v = Math.floor(+n || 0); return v > 0 ? 'CUST-' + String(v).padStart(3, '0') : 'CUST-pending'; }
+  function formatCampNumber(n) { const v = Math.floor(+n || 0); return v > 0 ? 'CAMP-' + String(v).padStart(4, '0') : 'CAMP-pending'; }
+  function codeForKind(kind, n) { return kind === 'customer' ? formatCustCode(n) : formatCampNumber(n); }
+  function codedError(code, message, extra) {
+    const e = new Error(message || code); e.code = code;
+    if (extra) Object.assign(e, extra);
+    return e;
+  }
 
   function isConfigured() {
     return !!(typeof window !== 'undefined' && window.__FIREBASE_CONFIG__ && window.__FIREBASE_CONFIG__.apiKey);
@@ -289,7 +307,62 @@
     }
 
     async function push(changes, tombstones) {
+      const changeList = changes || [];
+      const tombList = tombstones || [];
+      /* Phase 2 preflight — BEFORE init or any write, so a refused
+         batch never partially pushes: tombstones and field deletions
+         aimed at append-only history are refused loud (D3). */
+      for (const t of tombList) {
+        if (isAppendOnlyCollection(t.type)) {
+          throw codedError('append-only-delete-refused',
+            'append-only-delete-refused: ' + t.type + '/' + t.id + ' can never be tombstone-deleted',
+            { type: t.type, id: t.id });
+        }
+      }
+      for (const c of changeList) {
+        if (isAppendOnlyCollection(c.type) && Array.isArray(c.deletedFields) && c.deletedFields.length) {
+          throw codedError('append-only-field-delete-refused',
+            'append-only-field-delete-refused: ' + c.type + '/' + (c.record && c.record.id),
+            { type: c.type, id: c.record && c.record.id });
+        }
+      }
       await init();
+      /* Phase 2 append-only pre-read: if the cloud already holds the
+         same id with different money content, pushing would silently
+         overwrite history — refuse the whole batch before writing
+         anything (the conflict surfaces in sync error + merge). The
+         allowed status transitions (unmatched resolution, deposit
+         supersession) push normally; a stale pending/active copy
+         never overwrites a resolved/superseded cloud copy — it is
+         skipped and reported, and the next pull brings the newer
+         state down. */
+      const skippedStale = [];
+      const skipKeys = new Set();
+      const mergedRecords = new Map();
+      for (const c of changeList) {
+        if (!isAppendOnlyCollection(c.type)) continue;
+        const ref = fns.doc(col(c.type), String(c.record.id));
+        const snap = await fns.getDoc(ref);
+        if (!snap.exists()) continue;
+        const existing = { id: String(c.record.id), ...snap.data() };
+        const decision = (Sync && typeof Sync.appendOnlyMergeDecision === 'function')
+          ? Sync.appendOnlyMergeDecision(c.type, existing, c.record)
+          : null;
+        if (!decision) continue; // no Sync module: merge layer still guards on pull
+        if (decision.action === 'conflict') {
+          throw codedError('append-only-push-conflict',
+            'append-only-push-conflict: ' + c.type + '/' + c.record.id +
+            ' already exists in the cloud with different content; nothing was pushed',
+            { type: c.type, id: c.record.id, existing, incoming: { ...c.record } });
+        }
+        if (decision.action === 'transition' && decision.kept === 'local') {
+          /* decision local = existing cloud copy is the progressed one */
+          skippedStale.push({ type: c.type, id: String(c.record.id) });
+          skipKeys.add(c.type + ':' + c.record.id);
+        } else if (decision.action === 'transition') {
+          mergedRecords.set(c.type + ':' + c.record.id, decision.record);
+        }
+      }
       /* v2.7.3 — ফিল্ড মুছে ফেলা আসলেই ক্লাউডে পৌঁছাতে হবে: সাধারণ
          `delete rec.field` {merge:true} push-এ কখনো পৌঁছায় না —
          লেখা ডকুমেন্টে ফিল্ডটি নেই বলে merge আগের মানই রেখে দেয়
@@ -299,10 +372,13 @@
          সেন্টিনেল লেখা হয় — merge সেটা প্রয়োগ করে, ফিল্ডটি মুছে
          যায়। SDK-তে deleteField না থাকলে (পুরনো মক) মুছে ফেলা
          সম্ভব নয় — তখন জোরে সতর্ক করা হয়, ভান করা হয় না।
-         ফেরত: { pushed, fieldDeletions } — কলার অডিট করতে পারে। */
+         ফেরত: { pushed, fieldDeletions, skippedStale }। */
       const fieldDeletions = [];
-      for (const c of (changes || [])) {
-        const rec = { ...c.record, _syncedAt: new Date().toISOString() };
+      let pushed = 0;
+      for (const c of changeList) {
+        if (skipKeys.has(c.type + ':' + c.record.id)) continue;
+        const base = mergedRecords.get(c.type + ':' + c.record.id) || c.record;
+        const rec = { ...base, _syncedAt: new Date().toISOString() };
         const del = (Array.isArray(c.deletedFields) ? c.deletedFields : []).filter(f => typeof f === 'string' && f);
         if (del.length) {
           if (fns && typeof fns.deleteField === 'function') {
@@ -313,11 +389,12 @@
           }
         }
         await fns.setDoc(fns.doc(col(c.type), String(c.record.id)), rec, { merge: true });
+        pushed++;
       }
-      for (const t of (tombstones || [])) {
+      for (const t of tombList) {
         await fns.deleteDoc(fns.doc(col(t.type), String(t.id)));
       }
-      if ((tombstones || []).length) {
+      if (tombList.length) {
         // মুছে ফেলার চিহ্ন (tombstone) ক্লাউডেও লেখা হয়, যাতে অন্য ডিভাইসেও
         // রেকর্ডটি মুছে যায়। আগের tombstone-এর সঙ্গে মিলিয়ে (union) লেখা হয়,
         // যাতে অন্য ডিভাইসের মুছে ফেলার তথ্য হারিয়ে না যায়।
@@ -327,22 +404,26 @@
         if (prev.exists() && Array.isArray(prev.data().tombstones)) {
           for (const t of prev.data().tombstones) seen.set(t.type + ':' + t.id, t);
         }
-        for (const t of tombstones) {
+        for (const t of tombList) {
           const k = t.type + ':' + t.id;
           if (!seen.has(k) || (t.deletedAt || '') > (seen.get(k).deletedAt || '')) seen.set(k, t);
         }
         await fns.setDoc(ref, { tombstones: Array.from(seen.values()), _updatedAt: new Date().toISOString() });
       }
-      return { pushed: (changes || []).length, fieldDeletions };
+      return { pushed, fieldDeletions, skippedStale };
     }
 
     async function pull(since) {
       await init();
       /* v2.5.5 — 'profit' কালেকশন আর টানা হয় না: Additional Profit
          এখন Completed অর্ডার থেকে live derived হয়; Firestore-এ পড়ে
-         থাকা পুরনো v2.5.4 profit সারি আর ফিরে আসে না। */
-      const out = { customers: [], tx: [], fund: [], fundCredit: [], dollarPurchases: [], settings: null, syncMeta: { tombstones: [] } };
-      for (const type of ['customers', 'tx', 'fund', 'fundCredit', 'dollarPurchases']) {
+         থাকা পুরনো v2.5.4 profit সারি আর ফিরে আসে না।
+         Phase 2: the five append-only collections pull the same way
+         (every record carries updatedAt, so the incremental query
+         sees them); mergeDb unions them and surfaces conflicts. */
+      const out = { settings: null, syncMeta: { tombstones: [] } };
+      for (const type of SYNC_COLLECTIONS) out[type] = [];
+      for (const type of SYNC_COLLECTIONS) {
         let q = col(type);
         // '>=' (not '>'): updatedAt মিলিসেকেন্ড রেজোলিউশনের — একই মিলিসেকেন্ডে
         // তৈরি রেকর্ড '>' দিলে পরের pull-এ বাদ পড়ে যেত। mergeDb idempotent,
@@ -360,6 +441,9 @@
       return out;
     }
 
+    /* Settings (incl. numbering display projections) go to
+       meta/settings only — this never writes meta/numbering, so a
+       stale projection can never become allocation authority. */
     async function pushSettings(settings) {
       await init();
       await fns.setDoc(
@@ -375,8 +459,11 @@
       try {
         await init();
         const unsubs = [];
-        /* v2.5.5 — 'profit' আর শোনা হয় না (উপরের pull-এর মতোই)। */
-        for (const type of ['customers', 'tx', 'fund', 'fundCredit', 'dollarPurchases']) {
+        /* v2.5.5 — 'profit' আর শোনা হয় না (উপরের pull-এর মতোই)।
+           Phase 2: append-only collections are listened to as well;
+           a 'removed' row for one becomes a tombstone in the caller
+           and mergeDb refuses + surfaces it (record stays). */
+        for (const type of SYNC_COLLECTIONS) {
           unsubs.push(fns.onSnapshot(col(type), snap => {
             const rows = [];
             snap.docChanges().forEach(ch => {
@@ -430,7 +517,231 @@
       await fns.deleteDoc(fns.doc(db, 'users', uid, 'devices', String(deviceId)));
     }
 
-    return { isConfigured, push, pull, pushSettings, subscribe, registerDevice, listDevices, getDevice, removeDevice, _init: init };
+    /* --- Phase 2 number reservation (Spec §2.2, D2) ---
+       Human CUST/CAMP numbers are allocated ONLY inside one Firestore
+       transaction (runTransaction from the same firebase-firestore
+       module this adapter already loads):
+         users/{uid}/numberReservations/{requestId}  (idempotency)
+         users/{uid}/meta/numbering                  (counters+schema ONLY)
+         users/{uid}/retiredNumbers/{code}           (skip retired)
+         users/{uid}/auditEvents/{id}                (same transaction)
+       Retry with the same requestId + kind + internalId returns the
+       same number and allocates nothing; a kind/internalId mismatch
+       rejects loud. A reserved number is never released or reused.
+       Seeding is migration tooling only: if meta/numbering does not
+       exist this refuses ('numbering-not-seeded') instead of guessing
+       a start value that could collide with live codes — unless the
+       caller explicitly passes bootstrap:true with start counters
+       (fresh/test account or reviewed migration seed). Settings
+       projections are never read here. */
+    function validateDocIdSegment(value, label) {
+      const v = String(value == null ? '' : value);
+      if (!v || v.includes('/') || v === '.' || v === '..' || v.length > 500) {
+        throw codedError('invalid-' + label, 'invalid-' + label + ': ' + JSON.stringify(v));
+      }
+      return v;
+    }
+    function numberingRef() { return fns.doc(db, 'users', uid, 'meta', 'numbering'); }
+    function auditActor(opts) {
+      const o = opts || {};
+      if (o.actor && typeof o.actor === 'object') {
+        return { type: String(o.actor.type || 'system'), deviceId: String(o.actor.deviceId || o.deviceId || ''), deviceName: String(o.actor.deviceName || '') };
+      }
+      return { type: 'system', deviceId: String(o.deviceId || ''), deviceName: String(o.deviceName || '') };
+    }
+    function requireRunTransaction() {
+      if (!fns || typeof fns.runTransaction !== 'function') {
+        throw codedError('run-transaction-unavailable',
+          'run-transaction-unavailable: firebase-firestore runTransaction is not loaded; refusing non-atomic number allocation');
+      }
+    }
+    function validCounter(v) { return Number.isInteger(v) && v >= 1; }
+
+    async function reserveNumber(opts) {
+      const o = opts || {};
+      const requestId = validateDocIdSegment(o.requestId, 'request-id');
+      const kind = String(o.kind || '');
+      if (kind !== 'customer' && kind !== 'campaign') {
+        throw codedError('invalid-kind', 'invalid-kind: ' + JSON.stringify(o.kind) + ' (expected customer|campaign)');
+      }
+      const internalId = validateDocIdSegment(o.internalId, 'internal-id');
+      const deviceId = String(o.deviceId || '');
+      const migrationId = String(o.migrationId || o.migrationRef || '');
+      const reservedAt = String(o.now || new Date().toISOString());
+      await init();
+      requireRunTransaction();
+      const reservationRef = fns.doc(db, 'users', uid, 'numberReservations', requestId);
+      const numRef = numberingRef();
+      const counterField = kind === 'customer' ? 'nextCustomerNumber' : 'nextCampaignNumber';
+      return fns.runTransaction(db, async (tx) => {
+        const existingSnap = await tx.get(reservationRef);
+        if (existingSnap.exists()) {
+          const ex = existingSnap.data() || {};
+          if (ex.kind !== kind || String(ex.internalId) !== internalId) {
+            throw codedError('number-reservation-mismatch',
+              'number-reservation-mismatch: requestId ' + requestId + ' already reserved ' +
+              (ex.code || ex.assignedNumber) + ' for ' + ex.kind + '/' + ex.internalId +
+              ', not ' + kind + '/' + internalId,
+              { requestId, existingKind: ex.kind, existingInternalId: ex.internalId });
+          }
+          if (!validCounter(ex.assignedNumber)) {
+            throw codedError('number-reservation-corrupt',
+              'number-reservation-corrupt: requestId ' + requestId + ' has no valid assignedNumber',
+              { requestId });
+          }
+          return {
+            ok: true, duplicate: true, requestId, kind, internalId,
+            assignedNumber: ex.assignedNumber, code: ex.code || codeForKind(kind, ex.assignedNumber),
+            state: ex.state || 'reserved', reservedAt: ex.reservedAt || ''
+          };
+        }
+        const numberingSnap = await tx.get(numRef);
+        let nextCustomerNumber, nextCampaignNumber, schemaVersion;
+        if (numberingSnap.exists()) {
+          const n = numberingSnap.data() || {};
+          if (!validCounter(n.nextCustomerNumber) || !validCounter(n.nextCampaignNumber)) {
+            throw codedError('numbering-corrupt',
+              'numbering-corrupt: meta/numbering counters must be positive integers, got ' +
+              JSON.stringify({ nextCustomerNumber: n.nextCustomerNumber, nextCampaignNumber: n.nextCampaignNumber }));
+          }
+          nextCustomerNumber = n.nextCustomerNumber;
+          nextCampaignNumber = n.nextCampaignNumber;
+          schemaVersion = Number.isInteger(n.schemaVersion) ? n.schemaVersion : 1;
+        } else if (o.bootstrap === true) {
+          nextCustomerNumber = o.startCustomerNumber == null ? 1 : o.startCustomerNumber;
+          nextCampaignNumber = o.startCampaignNumber == null ? 1 : o.startCampaignNumber;
+          if (!validCounter(nextCustomerNumber) || !validCounter(nextCampaignNumber)) {
+            throw codedError('numbering-corrupt', 'numbering-corrupt: bootstrap start counters must be positive integers');
+          }
+          schemaVersion = 1;
+        } else {
+          throw codedError('numbering-not-seeded',
+            'numbering-not-seeded: users/{uid}/meta/numbering does not exist; ' +
+            'seeding is a reviewed migration step and is never guessed from settings projections');
+        }
+        let candidate = kind === 'customer' ? nextCustomerNumber : nextCampaignNumber;
+        /* Skip retired candidates (read inside the transaction). The
+           monotonic counter already prevents reissue; retired docs are
+           the defence for restore/manual-edit cases. */
+        for (let guard = 0; guard < 100000; guard++) {
+          const candidateCode = codeForKind(kind, candidate);
+          const retiredSnap = await tx.get(fns.doc(db, 'users', uid, 'retiredNumbers', candidateCode));
+          if (!retiredSnap.exists()) break;
+          candidate++;
+          if (guard === 99999) throw codedError('numbering-exhausted', 'numbering-exhausted: too many retired candidates');
+        }
+        const assignedNumber = candidate;
+        const code = codeForKind(kind, assignedNumber);
+        if (kind === 'customer') nextCustomerNumber = assignedNumber + 1;
+        else nextCampaignNumber = assignedNumber + 1;
+        const reservation = {
+          requestId, kind, internalId, assignedNumber, code,
+          state: 'reserved', reservedAt, deviceId, migrationId,
+          updatedAt: reservedAt
+        };
+        const auditId = 'audit-reserve-' + requestId;
+        const audit = {
+          id: auditId, at: reservedAt, updatedAt: reservedAt,
+          actor: auditActor(o), action: 'identity.number-reserved',
+          entityType: kind, entityId: internalId,
+          customerId: kind === 'customer' ? internalId : '',
+          campaignId: kind === 'campaign' ? internalId : '',
+          oldValue: null,
+          newValue: { assignedNumber, code, requestId, bootstrap: !numberingSnap.exists() },
+          reason: '', sourceCommandId: '', migrationId,
+          idempotencyKey: 'reserve:' + requestId, payloadHash: '',
+          relatedIds: [requestId]
+        };
+        /* All reads are done; the three writes commit or fail together.
+           meta/numbering is written with counters + schema ONLY (no
+           reservation map, no retired arrays — Spec §2.2). */
+        tx.set(numRef, { nextCustomerNumber, nextCampaignNumber, schemaVersion });
+        tx.set(reservationRef, reservation);
+        tx.set(fns.doc(db, 'users', uid, 'auditEvents', auditId), audit);
+        return {
+          ok: true, duplicate: false, requestId, kind, internalId,
+          assignedNumber, code, state: 'reserved', reservedAt
+        };
+      });
+    }
+
+    /* Read-only view of the allocation authority (null = not seeded). */
+    async function getNumbering() {
+      await init();
+      const snap = await fns.getDoc(numberingRef());
+      if (!snap.exists()) return null;
+      const n = snap.data() || {};
+      return {
+        nextCustomerNumber: validCounter(n.nextCustomerNumber) ? n.nextCustomerNumber : null,
+        nextCampaignNumber: validCounter(n.nextCampaignNumber) ? n.nextCampaignNumber : null,
+        schemaVersion: Number.isInteger(n.schemaVersion) ? n.schemaVersion : null
+      };
+    }
+
+    async function listRetiredNumbers() {
+      await init();
+      const snap = await fns.getDocs(fns.collection(db, 'users', uid, 'retiredNumbers'));
+      const out = [];
+      snap.forEach(d => out.push({ code: d.id, ...d.data() }));
+      out.sort((a, b) => String(a.code).localeCompare(String(b.code)));
+      return out;
+    }
+
+    /* Retire a code forever (migration tooling, e.g. merged duplicate
+       CUST-012). Idempotent for the same code+kind; a kind mismatch
+       rejects. Writes the retired doc + audit event atomically. */
+    async function retireNumber(opts) {
+      const o = opts || {};
+      const code = validateDocIdSegment(o.code, 'code');
+      const kind = String(o.kind || '');
+      if (kind !== 'customer' && kind !== 'campaign') {
+        throw codedError('invalid-kind', 'invalid-kind: ' + JSON.stringify(o.kind) + ' (expected customer|campaign)');
+      }
+      const pattern = kind === 'customer' ? /^CUST-\d{3,}$/ : /^CAMP-\d{4,}$/;
+      if (!pattern.test(code)) {
+        throw codedError('invalid-code', 'invalid-code: ' + code + ' does not match kind ' + kind);
+      }
+      const retiredAt = String(o.now || new Date().toISOString());
+      const migrationId = String(o.migrationId || o.migrationRef || '');
+      await init();
+      requireRunTransaction();
+      const retiredRef = fns.doc(db, 'users', uid, 'retiredNumbers', code);
+      const auditId = 'audit-retire-' + code;
+      return fns.runTransaction(db, async (tx) => {
+        const existingSnap = await tx.get(retiredRef);
+        if (existingSnap.exists()) {
+          const ex = existingSnap.data() || {};
+          if (ex.kind && ex.kind !== kind) {
+            throw codedError('retired-number-mismatch',
+              'retired-number-mismatch: ' + code + ' already retired as ' + ex.kind + ', not ' + kind,
+              { code });
+          }
+          return { ok: true, duplicate: true, code, kind, retiredAt: ex.retiredAt || '' };
+        }
+        const rec = {
+          code, kind, retiredAt,
+          reason: String(o.reason || ''),
+          mergedIntoInternalId: String(o.mergedIntoInternalId || ''),
+          auditRef: auditId, migrationId, updatedAt: retiredAt
+        };
+        const audit = {
+          id: auditId, at: retiredAt, updatedAt: retiredAt,
+          actor: auditActor(o), action: 'identity.number-retired',
+          entityType: kind, entityId: rec.mergedIntoInternalId || code,
+          customerId: kind === 'customer' ? rec.mergedIntoInternalId : '',
+          campaignId: kind === 'campaign' ? rec.mergedIntoInternalId : '',
+          oldValue: null, newValue: { code, kind, mergedIntoInternalId: rec.mergedIntoInternalId },
+          reason: rec.reason, sourceCommandId: '', migrationId,
+          idempotencyKey: 'retire:' + code, payloadHash: '',
+          relatedIds: [code]
+        };
+        tx.set(retiredRef, rec);
+        tx.set(fns.doc(db, 'users', uid, 'auditEvents', auditId), audit);
+        return { ok: true, duplicate: false, code, kind, retiredAt };
+      });
+    }
+
+    return { isConfigured, push, pull, pushSettings, subscribe, registerDevice, listDevices, getDevice, removeDevice, reserveNumber, getNumbering, listRetiredNumbers, retireNumber, _init: init };
   }
 
   /* --- Auth: Email + Password + Google (v2.2.0 Phase C-তে Google যোগ) --- */
@@ -1091,6 +1402,8 @@
 
   return {
     SDK_VERSION, isConfigured, createAdapter,
+    SYNC_COLLECTIONS, APPEND_ONLY_COLLECTIONS, isAppendOnlyCollection,
+    formatCustCode, formatCampNumber,
     validateCredentials, authErrorKey, getCurrentUser, onAuthChanged,
     register, login, logout, sendPasswordReset,
     loginWithGoogle, linkWithGoogle, linkGoogleWithPendingCredential,

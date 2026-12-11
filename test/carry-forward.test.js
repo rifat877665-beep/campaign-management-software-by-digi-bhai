@@ -458,10 +458,10 @@ chk('UI wiring (source): NO Carry Forward button anywhere — status only via th
   assert.ok(appSrc.includes("name=\"depositType\""), 'deposit-type choice exists');
   assert.ok(appSrc.includes("name=\"carrySource\""), 'source picker exists for multiple held credits');
   assert.ok(appSrc.includes('cf.carrySourceLabel'), 'source picker label key used');
-  assert.ok(appSrc.includes('C.consumeHeldEntry(db,'), 'new campaign consumes the chosen held entry by source');
-  assert.ok(appSrc.includes('C.finalizeCarriedSources(db,'), 'using the credit finalizes its source campaign');
-  assert.ok(appSrc.includes('C.carryForwardSplit(db,'), 'the BDT split is computed from the source');
-  assert.ok(appSrc.includes('C.applyCarryForward(db, tx)'), 'edit flow applies via Core.applyCarryForward (no amount)');
+  assert.ok(appSrc.includes('Model.consumeCarryForward(db,'), 'Phase 2 new campaign consumes chosen held entry/slices by source');
+  assert.ok(appSrc.includes('Model.consumeCarryForward(db,'), 'using the credit finalizes its source campaign (model consume)');
+  assert.ok(appSrc.includes('Model.carryForwardSplit(db,'), 'the BDT split is computed from the source');
+  assert.ok(appSrc.includes('Model.applyCarryForward(db, tx'), 'edit flow applies via Model.applyCarryForward slices (no amount)');
   assert.ok(appSrc.includes("tx.status !== 'Completed' && tx.status !== 'Carry Forward'"), 'spend buttons hidden for Completed AND Carry Forward');
   assert.ok(appSrc.includes("tx.status === 'Completed' || tx.status === 'Carry Forward'"), 'alarm bell hidden for Carry Forward too');
   assert.ok(appSrc.includes('carriedFrom'), 'source line on the new campaign');

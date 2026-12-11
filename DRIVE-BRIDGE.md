@@ -1,5 +1,14 @@
 # Drive Bridge — দ্বিমুখী সংযোগ (v2.4.0)
 
+> **Phase 2 candidate (12 Dec 2026) — কমান্ড এখন ২০টি:** Meta-ID খরচ
+> ঠিকানা (`metaCampaignId` + `metaAdAccountId` + `expectedCampaignId`
+> guard), `spendMatchMode` অনুযায়ী legacy Page নিয়ম, unmatched
+> review, deposit-lot top-up (`add_topup`), binding confirmation
+> (`bind_meta_campaign`), unmatched নিষ্পত্তি
+> (`resolve_unmatched`), pending CUST/CAMP নম্বর, আর্থিক ইতিহাসের
+> সুরক্ষা। নিচের ৩.১, ৩.২০–৩.২২ দেখুন। **Candidate build only —
+> live cutover অনুমোদিত gate ছাড়া নয়।**
+
 > **v2.7.4 (11 Dec 2026) — কমান্ড এখন ১৭টি:** ফান্ড ক্রেডিট (খরচ) যোগ
 > হয়েছে — `add_fund_credit`, `update_fund_credit`, `delete_fund_credit`
 > (নিচের ৩.১৬–৩.১৮ দেখুন)। ফান্ড ফর্মে Debit/Credit টগল; Bought ($)
@@ -68,12 +77,12 @@
 | ফিল্ড | নিয়ম |
 |---|---|
 | `id` | **আবশ্যক।** ছোট অনন্য স্ট্রিং — শুধু অক্ষর, সংখ্যা, `-`, `_` (প্রথম অক্ষর অক্ষর/সংখ্যা)। `/`, `.`, ফাঁকা — কিছুই চলবে না। উদাহরণ: `mumax-20261206-013000-a1b2`। **ফাইলের নামের id আর body-র id হুবহু এক হতে হবে** — না মিললে কমান্ড চলবে না (`id-mismatch`)। |
-| `kind` | **আবশ্যক।** নিচের ১৭টির একটা — আর কিছু নয়। |
+| `kind` | **আবশ্যক।** নিচের ২০টির একটা — আর কিছু নয়। |
 | `args` | **আবশ্যক** (শুধু `get_state`-এ `{}` বা না থাকলেও চলে)। kind অনুযায়ী আকার নিচে। অচেনা key থাকলে বাতিল। |
 | `requestedAt` | ঐচ্ছিক। থাকলে ISO তারিখ-সময় হতে হবে (যেমন `2026-12-06T01:30:00.000Z`)। |
 | `requestedBy` | ঐচ্ছিক। থাকলে শুধু `"mumax"` হতে হবে — অন্য কিছু হলে বাতিল। |
 
-## ৩. অনুমোদিত কমান্ড (শুধু এই ১৭টি — v2.5.0-এ পূর্ণ করা হয়েছে; আগে MCP-র allow-list-এর হুবহু একই ছিল, v2.4.4-এ MCP তুলে দেওয়া হয়েছে, তালিকাটা এখন শুধু bridge-এর। v2.5.5-এ `settle_transaction` আর `unsettle_transaction` তুলে দেওয়া হয়েছে — নিচের ৩.১৯ দেখুন। v2.7.4-এ ফান্ড ক্রেডিটের ৩টি কমান্ড যোগ হয়েছে — নিচের ৩.১৬–৩.১৮ দেখুন।)
+## ৩. অনুমোদিত কমান্ড (শুধু এই ২০টি — Phase 2-তে `add_topup`, `bind_meta_campaign`, `resolve_unmatched` যোগ হয়েছে, নিচের ৩.২০–৩.২২ দেখুন; আগে ১৭টি ছিল — v2.5.0-এ পূর্ণ করা হয়েছে; আগে MCP-র allow-list-এর হুবহু একই ছিল, v2.4.4-এ MCP তুলে দেওয়া হয়েছে, তালিকাটা এখন শুধু bridge-এর। v2.5.5-এ `settle_transaction` আর `unsettle_transaction` তুলে দেওয়া হয়েছে — নিচের ৩.১৯ দেখুন। v2.7.4-এ ফান্ড ক্রেডিটের ৩টি কমান্ড যোগ হয়েছে — নিচের ৩.১৬–৩.১৮ দেখুন।)
 
 ### ৩.১ `add_daily_spend` — দৈনিক খরচ যোগ করা
 
@@ -89,9 +98,38 @@
 | `campaign` | **আবশ্যক।** কাস্টমারের **Page নাম, হুবহু** (case-insensitive, দুই পাশের ফাঁকা বাদ দিয়ে) — যেমন অ্যাপের Customers পাতায় Page কলামে লেখা আছে। নাম দিয়ে খোঁজা হয় না — Page না মিললে `customer-not-found`। একাধিক কাস্টমারের একই Page হলে `multiple-customers`। |
 | `amount` | **আবশ্যক।** ডলারে সংখ্যা, **০-এর বেশি** হতে হবে। |
 | `allowOverspend` | ঐচ্ছিক, `true`/`false`। না দিলে `false`। `false` থাকলে বাকি ব্যালেন্সের বেশি খরচ লেখা যায় না (`overspend`)। `true` দিলে লেখা হয় — Due তৈরি হয়। |
+| `metaCampaignId` + `metaAdAccountId` | **Meta-ID ঠিকানা (Phase 2)।** `campaign`-এর বদলে — দুটো একসঙ্গে কখনো নয় (মিশিয়ে পাঠালে `invalid-args`)। দুটোই **string** হতে হবে (সংখ্যা পাঠালে বাতিল — Meta ID কখনো সংখ্যায় রূপান্তর হয় না)। |
+| `expectedCampaignId` | ঐচ্ছিক গার্ড (শুধু Meta-ID ঠিকানায়): যে internal campaign id-তে খরচ যাওয়ার কথা — মিল না হলে খরচ **unmatched review**-তে যায় (`guard-mismatch`), অন্য কোথাও বসে না। |
+| `metaCampaignName` | ঐচ্ছিক লেবেল (শুধু Meta-ID ঠিকানায়) — মেলানোর কাজে কখনো ব্যবহার হয় না। |
 
 **কোন লেনদেনে যায়:** ওই কাস্টমারের **সর্বশেষ Running** লেনদেন। Running
 লেনদেন না থাকলে `no-running-tx` — নতুন লেনদেন বানানো হয় না।
+
+**Phase 2 — খরচ মেলানোর মোড (`settings.spendMatchMode`, bridge দিয়ে
+বদলানো যায় না — শুধু অনুমোদিত cutover gate-এ):**
+
+- **Meta-ID ঠিকানা (সব মোডে):** `amount` = ওই তারিখের **cumulative
+  daily total**। হুবহু একটাই active binding মিলতে হবে, ad account
+  মিলতে হবে, `expectedCampaignId` দিলে সেটাও মিলতে হবে, ক্যাম্পেইন
+  Running হতে হবে। একই daily total আবার এলে `duplicate: true`;
+  অঙ্ক বদলালে শুধু delta; কম total এলে negative correction event।
+  যেকোনো মিল ব্যর্থ হলে (no-match / account-mismatch /
+  guard-mismatch / duplicate-binding / not-running /
+  completed-or-archived / before-binding / identity-needs-review)
+  খরচ **কোথাও বসে না** — `unmatchedExpenses` review-তে জমে, ফলে
+  `{ "unmatched": true, "reason": "…", "unmatchedId": "…", "warning": "…" }`
+  আসে (সফল ফল, কিন্তু টাকা বসেনি)। Overspend অনুমতি ছাড়া হলেও
+  একইভাবে review-তে যায় (`overspend-not-authorized`)।
+  প্রথম Meta-ID খরচের দিনে পুরনো Page-ভিত্তিক spendLog এন্ট্রি থাকলে
+  সেটাই আগের daily total ধরা হয় — দিনের টাকা দুইবার যোগ হয় না।
+- **`legacy-page` মোডে Page ঠিকানা:** আগের আচরণ হুবহু (উপরে যেমন
+  লেখা)।
+- **`dual` মোডে Page ঠিকানা:** শুধু তখনই বসে যখন Page-এর জন্য
+  **ঠিক একটাই** eligible Running ক্যাম্পেইন থাকে; ফলে জোরালো
+  `warning: "LEGACY-PAGE-MATCH (dual mode) …"` আসে ও অডিটে লেখা হয়।
+  শূন্য বা একাধিক eligible হলে খরচ unmatched review-তে যায়।
+- **`meta-id-only` মোডে Page ঠিকানা:** সবসময় unmatched review-তে
+  বাতিল — Page নামে টাকা কখনো বসে না। Meta-ID দিয়ে আবার পাঠান।
 
 **Dedup (আগে MCP-র সঙ্গে একই পরিচয় ছিল):** খরচের পরিচয় `{date, source:'mcp'}` —
 v2.4.4-এ MCP তুলে দেওয়া হয়েছে, তবু পরিচয়টি আগের মতোই আছে (পুরনো
@@ -127,8 +165,14 @@ spendLog এন্ট্রির সঙ্গে মিল রাখতে)। 
 | `page` | ঐচ্ছিক। সর্বোচ্চ ২০০ অক্ষর। |
 | `phone` | ঐচ্ছিক। সর্বোচ্চ ৩০ অক্ষর। |
 
-কোড নিজে থেকে বসে (`CUST-003`, `CUST-004`, … — অ্যাপের নিয়মে)।
-সফল ফল: `{ "code": "CUST-003", "id": "…", "name": "…", "page": "…", "phone": "…" }`।
+**Phase 2 pending নম্বর:** bridge আর নিজে থেকে চূড়ান্ত `CUST-xxx`
+কোড বসায় না। নতুন কাস্টমার `CUST-pending` থাকে
+(`codeStatus: "pending-sync"`) যতক্ষণ না Firestore reservation আসল
+নম্বর দেয়; ফলে স্থির `numberReservationRequestId` থাকে। ঐচ্ছিক
+`pageUrl`, `defaultPage`, `defaultPageUrl`-ও দেওয়া যায় (default
+Page শুধু ফর্মের সুবিধা — পরিচয়/মেলানোর কাজে নয়)।
+সফল ফল: `{ "code": "CUST-pending", "codeStatus": "pending-sync", "numberReservationRequestId": "…", "id": "…", "name": "…", "page": "…", "phone": "…" }`।
+Pending কাস্টমারকে পরে `customer`-এ তার internal `id` দিয়ে ধরা যায়।
 
 ### ৩.৩ `update_setting` — নিরাপদ সেটিংস বদলানো
 
@@ -203,9 +247,18 @@ spendLog এন্ট্রির সঙ্গে মিল রাখতে)। 
 | `rate` | **আবশ্যক।** রেট (৳/$), ০-এর বেশি সংখ্যা। |
 | `date` | ঐচ্ছিক। বৈধ `YYYY-MM-DD`; না দিলে আজ (লোকাল)। |
 | `note` | ঐচ্ছিক। সর্বোচ্চ ৫০০ অক্ষর। |
+| `campaignName` / `country` / `page` / `pageUrl` / `pageId` | ঐচ্ছিক (Phase 2)। ক্যাম্পেইনের নাম শুধু লেবেল; `page` না দিলে কাস্টমারের Page। |
+| `marginPct` | ঐচ্ছিক, ০–৯৯। না দিলে সেটিংসের মার্জিন snapshot। `0` দিলে সত্যিকারের ০% মার্জিন (explicit)। |
+| `depositType` | ঐচ্ছিক: `"regular"` (ডিফল্ট) বা `"carry"`। `carry` হলে `paid`/`rate`/`marginPct` দেওয়া যাবে না — টাকা held carry-forward থেকে আসে; একাধিক held credit থাকলে `sourceTxId` দিয়ে বাছতে হয়। অন্য ব্যবসায় (Page বদলে) carry হলে `crossBusinessConfirmed: true` + `reason` লাগবেই, নইলে `cross-business-confirmation-required`। |
 
 অ্যাপের "নতুন লেনদেন" ফর্মের মতোই বনে: `status: "Running"`, `used: 0`,
 `marginPct` বর্তমান সেটিংস থেকে snapshot, `page` কাস্টমারের Page।
+**Phase 2:** নতুন ক্যাম্পেইন `CAMP-pending` থাকে (reservation নম্বর
+না দেওয়া পর্যন্ত Meta binding বসে না) এবং regular deposit-এর জন্য
+**initial deposit lot** লেখা হয় — `paid`/`rate`/`marginPct` সেই
+lot-এর reconciled projection। Carry হলে held FIFO slice অনুযায়ী
+target lot বনে ও source ক্যাম্পেইন তখনই Completed হয় যখন held
+টাকা সত্যিই ব্যবহৃত হয়।
 সফল ফল: `{ "transactionId": "…", "customer": { "code": "…", "name": "…" }, "date": "…", "paid": …, "rate": …, "dollars": …, "remainingUsd": …, "status": "Active" }`।
 (স্টোর করা স্ট্যাটাস `Running`; `calcTx` সেটা `Active` হিসেবে দেখায় —
 অ্যাপের নিয়ম।)
@@ -226,7 +279,20 @@ spendLog এন্ট্রির সঙ্গে মিল রাখতে)। 
 | `date` | ঐচ্ছিক। বৈধ `YYYY-MM-DD`। |
 | `note` | ঐচ্ছিক। সর্বোচ্চ ৫০০ অক্ষর। |
 
-অন্তত একটা ফিল্ড দিতে হবে। id না মিললে `not-found`। সফল ফল:
+অন্তত একটা ফিল্ড দিতে হবে। id না মিললে `not-found`।
+আরও ঐচ্ছিক ফিল্ড: `marginPct`, `used`, `campaignName`, `country`,
+`page`, `pageUrl`, `pageId`, `lifecycleStatus`
+(`Running`/`Paused`/`Completed`/`Archived` — settlement `status`-এর
+থেকে আলাদা মাত্রা), `confirmed`, `reason`, আর `status`
+(`Running`/`Completed`/`Pending`/`Due`/`Carry Forward`)।
+**Phase 2 সুরক্ষা:** যে ক্যাম্পেইনে deposit lot / expense event /
+Meta binding / CAMP নম্বর আছে, তার `paid`/`rate`/`marginPct`/`used`
+সরাসরি overwrite করা যায় না — `financial-history-protected` দিয়ে
+বাতিল হয় ও নিরাপদ পথ বলা থাকে (`add_topup`, Meta-ID
+`set_total_spend`, অ্যাপের correction)। নাম/দেশ/Page/lifecycle বদলানো
+যায় (অডিটসহ)। Archive শুধু Completed/Carry Forward থেকে,
+`confirmed: true`সহ; unarchive (`lifecycleStatus: "Running"`)
+Completed-এ ফেরায়। সফল ফল:
 `{ "transactionId": "…", "customer": { "code": "…", "name": "…" }, "changed": { "paid": { "from": …, "to": … } }, "paid": …, "rate": …, "dollars": …, "used": …, "remainingUsd": …, "status": "…" }`।
 
 ### ৩.৮ `delete_transaction` — লেনদেন মোছা (শুধু `confirm:true` থাকলে)
@@ -241,6 +307,9 @@ spendLog এন্ট্রির সঙ্গে মিল রাখতে)। 
 মিললে `not-found`। সফল ফল — ঠিক কী মোছা হয়েছে তা-ই লেখা থাকে:
 `{ "deleted": { "transactionId": "tx-2", "customer": { "code": "CUST-002", "name": "…" }, "date": "…", "paid": …, "dollars": …, "used": … } }`।
 মোছা এন্ট্রি সিঙ্কে tombstone হয়ে অন্য ডিভাইসেও মোছে।
+**Phase 2:** deposit lot / expense event / Meta binding / CAMP নম্বর
+থাকা ক্যাম্পেইন মোছা যায় না (`financial-history-protected`) —
+আর্থিক ইতিহাস append-only; Completed ক্যাম্পেইন archive করুন।
 
 ### ৩.৯ `delete_customer` — কাস্টমার মোছা (তার সব লেনদেনসহ, শুধু `confirm:true` থাকলে)
 
@@ -254,6 +323,9 @@ spendLog এন্ট্রির সঙ্গে মিল রাখতে)। 
 `confirm-required`। সফল ফল:
 `{ "deleted": { "code": "CUST-001", "id": "…", "name": "…", "page": "…", "transactions": 1, "transactionIds": ["tx-1"] } }`।
 কাস্টমার + তার সব লেনদেন — দুটোই tombstone হয়ে সিঙ্কে মোছে।
+**Phase 2:** কাস্টমারের কোনো ক্যাম্পেইনে আর্থিক ইতিহাস (lot/event/
+binding/CAMP নম্বর) বা held carry slice থাকলে মোছা বাতিল
+(`financial-history-protected`)।
 
 ### ৩.১০ `add_fund` — ফান্ডে ডলার লোড করা
 
@@ -322,7 +394,16 @@ spendLog এন্ট্রির সঙ্গে মিল রাখতে)। 
 অ্যাপের "Set Total Spend" বোতামের মতোই: ওই কাস্টমারের **সর্বশেষ
 Running** লেনদেনের `used`-এ সরাসরি বসে (কোনো উপরের সীমা নেই —
 প্রাপ্তের বেশি হলে বাড়তি অংশ Due হয়)। Running লেনদেন না থাকলে
-`no-running-tx`। সফল ফল:
+`no-running-tx`।
+**Phase 2:** `campaign`-এর বদলে Meta-ID ঠিকানা
+(`metaCampaignId` + `metaAdAccountId` + ঐচ্ছিক
+`expectedCampaignId`, ঐচ্ছিক `date`/`reason`) দেওয়া যায় — তখন
+সংশোধনটা exact ক্যাম্পেইনে **correction event** হিসেবে লেখা হয়
+(delta, FIFO consume/release), সরাসরি overwrite নয়। Binding/guard
+না মিললে total unmatched review-তে যায়। Paused/Pending
+(settling) ক্যাম্পেইনে `reason` লাগবে। Page ঠিকানায়
+`spendMatchMode`-এর নিয়ম ৩.১-এর মতোই (dual = ঠিক একটা eligible +
+জোরালো warning; meta-id-only = review-তে বাতিল)। সফল ফল:
 `{ "customer": { "code": "…", "name": "…" }, "transactionId": "…", "previousUsedUsd": …, "usedUsd": …, "remainingUsd": …, "status": "…", "dueBdt": … }`।
 
 ### ৩.১৪ `get_data` — পুরো ডাটা পড়া
@@ -332,7 +413,10 @@ Running** লেনদেনের `used`-এ সরাসরি বসে (ক�
 ```
 
 কিছুই বদলায় না — শুধু পুরো ডাটা ফেরে (লেনদেন/ফান্ডের id পেতে এটাই
-ব্যবহার করুন): `{ "generatedAt": "…", "counts": { "customers": …, "transactions": …, "fund": …, "fundCredit": …, "dollarPurchases": … }, "customers": […], "transactions": […], "fund": […], "fundCredit": […], "dollarPurchases": […], "additionalProfit": { "total": …, "count": …, "entries": […] } }`।
+ব্যবহার করুন): `{ "generatedAt": "…", "counts": { "customers": …, "transactions": …, "fund": …, "fundCredit": …, "dollarPurchases": …, "deposits": …, "expenseEvents": …, "expenseAllocations": …, "unmatchedExpenses": …, "auditEvents": … }, "spendMatchMode": "…", "unmatchedPending": …, "customers": […], "transactions": […], "fund": […], "fundCredit": […], "dollarPurchases": […], "deposits": […], "expenseEvents": […], "expenseAllocations": […], "unmatchedExpenses": […], "auditEvents": […], "additionalProfit": { "total": …, "count": …, "entries": […] } }`।
+Phase 2-র পাঁচটি append-only collection-ও (deposit lot, expense
+event/allocation, unmatched, audit) এতে থাকে — unmatched review-র
+id এখান থেকেই পাওয়া যায়।
 v2.5.5 — `profit` লেজার আর নেই: Additional Profit এখন live হিসাব
 (সব Completed অর্ডারের প্রাপ্ত − ব্যবহৃত-র যোগফল), তাই `get_data`
 সেটাই ফেরে। এতে টোকেন/পাসওয়ার্ড/কনফিগ কিছু থাকে না — শুধু
@@ -397,6 +481,73 @@ Additional Profit হয় (live হিসাব — কোনো লেজা�
 হিসাব ফিরে আসে — আলাদা করে "খুলতে" হয় না। **ফান্ড কখনো ছোঁয়া হয়
 না।** পুরনো `settle_transaction` / `unsettle_transaction` কমান্ড
 পাঠালে `unknown-kind` দিয়ে বাতিল হয়।
+
+### ৩.২০ `add_topup` — ক্যাম্পেইনে নতুন deposit lot (Phase 2)
+
+```json
+{ "id": "…", "kind": "add_topup",
+  "args": { "campaignId": "tx-1", "paid": 5000, "rate": 136.5, "marginPct": 23, "date": "2026-12-12" },
+  "requestedAt": "…", "requestedBy": "mumax" }
+```
+
+| arg | নিয়ম |
+|---|---|
+| `campaignId` | **আবশ্যক।** Internal campaign id (`get_data`/`state.json` থেকে)। |
+| `paid` / `rate` | **আবশ্যক।** টাকা (৳) ও রেট (৳/$), ০-এর বেশি। |
+| `marginPct` | ঐচ্ছিক, ০–৯৯ (`0` = সত্যিকারের ০%)। না দিলে সেটিংসের মার্জিন। |
+| `date` / `note` / `reason` | ঐচ্ছিক। |
+| `backdatedApproved` | ঐচ্ছিক। সর্বশেষ lot-এর আগের তারিখ হলে preview দেখে ব্যবহারকারীর অনুমোদনের পরই `true` — নইলে `backdated-approval-required`। |
+
+নতুন টাকা সবসময় **নতুন lot** হিসেবে যোগ হয় (পুরনো lot বদলায় না);
+Due থাকলে top-up আগে Due শোধ করে। Completed/Carry
+Forward/Archived ক্যাম্পেইনে top-up বসে না — আগে reopen বা নতুন
+ক্যাম্পেইন। সফল ফলে `depositLotId`, আগের/পরের remaining ও
+`campaignNumber` থাকে।
+
+### ৩.২১ `bind_meta_campaign` — Meta Campaign ID binding (Phase 2)
+
+```json
+{ "id": "…", "kind": "bind_meta_campaign",
+  "args": { "campaignId": "tx-1", "metaCampaignId": "120001", "metaAdAccountId": "act_9",
+            "metaCampaignName": "Hotel Leads", "country": "Bahrain", "pageName": "Hotel Page",
+            "effectiveFrom": "2026-12-01", "reason": "user confirmed the binding",
+            "confirmation": { "confirmed": true, "campaignId": "tx-1", "metaCampaignId": "120001",
+                              "metaAdAccountId": "act_9", "remainingUsd": 100 } },
+  "requestedAt": "…", "requestedBy": "mumax" }
+```
+
+- **Confirmation payload + `reason` ছাড়া binding হয় না**
+  (`confirm-required` / `invalid-args`)। Confirmation-এ customer
+  নাম/কোড, campaign নাম/CAMP নম্বর, দেশ, Page নাম/ID, Meta
+  Campaign ID, ad account, Meta নাম/status, remaining ও
+  effective-from পড়ে শুনিয়ে ব্যবহারকারীর স্পষ্ট সম্মতি নিতে হয়;
+  ব্যর্থ ফলের `message`-এ সেই confirmation data লেখা থাকে।
+- `CAMP-pending` ক্যাম্পেইনে binding বসে না
+  (`pending-campaign-number`)। একই Meta Campaign ID-র দ্বিতীয়
+  active binding বাতিল (`duplicate-binding`)।
+- Unbind: `"action": "unbind"`, `confirmed: true` + `reason`
+  আবশ্যক। পুরনো binding `superseded` হয়, ID ফাঁকা string দিয়ে
+  মোছে — ইতিহাসের খরচ কখনো সরে না।
+
+### ৩.২২ `resolve_unmatched` — unmatched খরচের নিষ্পত্তি (Phase 2)
+
+```json
+{ "id": "…", "kind": "resolve_unmatched",
+  "args": { "unmatchedId": "unmatched-…", "action": "assign", "campaignId": "tx-1",
+            "confirmed": true, "reason": "binding confirmed, amount verified" },
+  "requestedAt": "…", "requestedBy": "mumax" }
+```
+
+| `action` | নিয়ম |
+|---|---|
+| `assign` | `campaignId` আবশ্যক; ওই ক্যাম্পেইনে এই Meta Campaign ID-র **confirmed active binding** আগে থাকতে হবে (`binding-not-confirmed` নইলে)। Expense event + allocation বনে, রেকর্ড `assigned` হয়। |
+| `resolved-duplicate` | `existingExpenseEventId` আবশ্যক — যে event-এ এই টাকা আগেই লেখা হয়েছে। |
+| `resolved-invalid-source` | `reason`-এ প্রমাণ/কারণ লিখতে হবে। রেকর্ড ইতিহাসে থেকে যায়। |
+
+সব action-এ `confirmed: true` + `reason` লাগে। **Delete/Ignore
+বলে কোনো action নেই** — unmatched বা audit/আর্থিক রেকর্ড মোছার
+কোনো bridge কমান্ড নেই। একবার নিষ্পত্তি হলে আবার হয় না
+(`already-resolved`)।
 
 ## ৪. ফল ফাইলের আকার
 
@@ -477,7 +628,7 @@ Additional Profit হয় (live হিসাব — কোনো লেজা�
 | `not-an-object` | JSON অবজেক্ট নয় (অ্যারে/সংখ্যা/লেখা) |
 | `invalid-id` | id নেই বা ভুল আকারের |
 | `id-mismatch` | ফাইলের নামের id আর body-র id মেলে না |
-| `unknown-kind` | kind ১৭টির একটা নয় |
+| `unknown-kind` | kind ২০টির একটা নয় |
 | `invalid-requested-by` | `requestedBy` `"mumax"` নয় |
 | `invalid-args` | args ভুল আকারের / অচেনা key / `get_state`/`get_data`-এ args আছে / বদলানোর মতো কিছু দেওয়া হয়নি |
 | `invalid-date` | `date` বৈধ `YYYY-MM-DD` নয় |
@@ -492,6 +643,20 @@ Additional Profit হয় (live হিসাব — কোনো লেজা�
 | `confirm-required` | মোছার কমান্ডে `confirm: true` নেই — কিছুই মোছে না |
 | `not-found` | ওই id-র লেনদেন/ফান্ড এন্ট্রি নেই (`get_data` দিয়ে id দেখুন) |
 | `execution-failed` | চালাতে গিয়ে অন্য কোনো ব্যর্থতা |
+| `financial-history-protected` | lot/event/binding/CAMP নম্বর থাকা ক্যাম্পেইনের টাকা overwrite বা মোছা বাতিল — নিরাপদ পথ message-এ |
+| `cross-business-confirmation-required` | অন্য ব্যবসায় carry — `crossBusinessConfirmed:true` + `reason` লাগবে |
+| `backdated-approval-required` | পেছনের তারিখের top-up — preview অনুমোদন লাগবে |
+| `pending-campaign-number` | `CAMP-pending` ক্যাম্পেইনে binding বসে না |
+| `duplicate-binding` | একই Meta Campaign ID-র active binding আগেই আছে |
+| `binding-not-confirmed` | unmatched assign-এর আগে confirmed binding নেই |
+| `already-resolved` | unmatched রেকর্ড আগেই নিষ্পত্তি হয়েছে |
+| `reason-required` | Paused/Pending settling খরচে কারণ লাগবে |
+| `campaign-model-unavailable` | অ্যাপে `campaign-model.js` লোড হয়নি (Phase 2 wiring অসম্পূর্ণ) |
+
+**Unmatched ফল error নয়:** Meta-ID/dual/meta-id-only পথে মিল ব্যর্থ
+হলে ফল `ok: true` কিন্তু `result.unmatched: true` + `reason` +
+জোরালো `warning` — টাকা কোথাও বসেনি, review-তে আছে। Sender-কে
+এটা অবশ্যই পড়তে হবে; `ok: true` মানেই খরচ বসেছে নয়।
 
 কোনো ভুল কমান্ড **আংশিক চলে না** — যাচাইয়ে আটকালে কিছুই বদলায় না,
 শুধু ফল ফাইলে error কোড লেখা হয়।
@@ -514,7 +679,16 @@ Additional Profit হয় (live হিসাব — কোনো লেজা�
   স্ট্যাটাস বদলানো বা WhatsApp পাঠানোর কোনো কমান্ড নেই।
 - **টাকা সরাসরি ছোঁয়া হয় না** — খরচ শুধু `add_daily_spend`-এর
   নির্ধারিত পথে (Running লেনদেনে, dedup-সহ) বা `set_total_spend`-এ
-  (Running লেনদেনের `used`-এ সরাসরি) যোগ হয়।
+  যোগ হয়। Phase 2-তে lot/bound/numbered ক্যাম্পেইনের টাকা কখনো
+  overwrite/মোছা হয় না; নতুন টাকা `add_topup` lot হিসেবে, সংশোধন
+  correction event হিসেবে যায়। Unmatched/audit/আর্থিক রেকর্ড
+  মোছার কোনো কমান্ড নেই।
+- **`state.json` whitelist (Phase 2)** — ক্যাম্পেইনের সারাংশ
+  (CAMP নম্বর/নাম, customer কোড/নাম, Page, দেশ, lifecycle/settlement
+  status, remaining, Meta Campaign ID/account, binding status) ও
+  `unmatchedPending` সংখ্যা যোগ হয়েছে। ফোন, নোট, proof, token,
+  deposit lot ও নতুন `auditEvents` কখনো `state.json`-এ যায় না
+  (আগের শেষ-২০ local audit summary আগের মতোই থাকে)।
 - **গোপন কিছু কখনো Drive-এ যায় না** — `state.json` আগের মতোই
   whitelist + sanitizer + assertNoSecrets দিয়ে বানানো হয়; কমান্ড
   বা ফল ফাইলে টোকেন/পাসওয়ার্ড/কনফিগ থাকে না।
@@ -535,8 +709,8 @@ Activity log-এ অডিট এন্ট্রি হিসেবে থাক
 2. ফাইলের নাম: `cmd-<id>.json` — id ছোট, অনন্য, শুধু
    অক্ষর/সংখ্যা/`-`/`_`।
 3. body-র `id` আর ফাইলের নামের `id` **একই** হতে হবে।
-4. `kind` শুধু ১৭টির একটা; `args` ঠিক আকারে; `requestedBy: "mumax"`।
-5. `campaign` = Page নাম **হুবহু** (অ্যাপে যেমন লেখা আছে)।
+4. `kind` শুধু ২০টির একটা; `args` ঠিক আকারে (অচেনা arg থাকলেই বাতিল); `requestedBy: "mumax"`।
+5. খরচে Page নাম আর Meta ID **কখনো মেশাবেন না** — Meta-ID ঠিকানাই নিয়ম (`metaCampaignId` + `metaAdAccountId` + `expectedCampaignId` guard); Page ঠিকানা শুধু `spendMatchMode` অনুযায়ী। `result.unmatched: true` এলে টাকা বসেনি — review দেখুন।
 6. ফল দেখতে `cmd-<id>.result.json` পড়ুন — `ok: true` হলে চলেছে,
    `ok: false` হলে `error` কোড দেখুন (উপরে ৭ নম্বর)।
 7. অ্যাপ খোলা + Google লিংক থাকলেই কমান্ড চলবে — সাধারণত পরের

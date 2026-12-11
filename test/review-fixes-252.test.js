@@ -24,7 +24,7 @@
       (.apk) -> browser download -> clear next-step messaging; an
       available release with no installer for this device now explains
       itself instead of showing an update with no download button.
-   11. Version 2.7.5 / versionCode 39 everywhere; no Portable. */
+   11. Version 2.7.5 / versionCode 40 everywhere; no Portable. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -127,8 +127,8 @@ check('search is an icon toggle (same ids, same filtering); filter toggle shares
    Edit and Delete now live in the profile modal / edit form. */
 check('customer card: Set Total Spend first + pri, Edit + Delete removed (both stay in the profile modal / edit form)', () => {
   const body = fnBody(appSrc, 'function custCards()');
-  assert.ok(body.indexOf('setTotalSpend') < body.indexOf('addUse'), 'Set Total Spend comes before Add Spend in the card');
-  assert.ok(body.includes('class="btn pri" data-act="setTotalSpend"'), 'Set Total Spend is the primary button');
+  assert.ok(body.indexOf('data-mode="total"') < body.indexOf('data-mode="add"'), 'Phase 2 picker: Set Total Spend comes before Add Spend in the card');
+  assert.ok(body.includes('class="btn pri" data-act="pickSpend" data-id="${c.id}" data-mode="total"'), 'Set Total Spend picker is the primary button');
   assert.ok(!body.includes('editCust'), 'duplicate Edit button is gone from the customer card');
   assert.ok(!body.includes('delCust'), 'Delete is gone from the customer card (view-first)');
   assert.ok(appSrc.includes('data-act="editCust"'), 'Edit still exists somewhere (profile modal)');
@@ -214,7 +214,7 @@ check('WhatsApp on the phone opens via location.assign (no window.open on the ph
   assert.ok(helper.includes('window.Capacitor') && helper.includes('window.location.assign(url)'), 'phone/Capacitor uses location.assign');
   assert.ok(helper.includes("window.open(url, '_blank')"), 'plain web still opens a new tab');
   const wa = fnBody(appSrc, 'wa: d => {');
-  assert.ok(wa.includes('openWaUrl(url)'), 'wa action uses the helper');
+  assert.ok(wa.includes('openWa(') && appSrc.includes('function openWa(customerId, kind, txId)'), 'Phase 2 wa action uses campaign-aware openWa helper');
   assert.ok(!wa.includes('window.open'), 'wa action has no window.open left');
   const share = fnBody(appSrc, 'receiptShare: d => {');
   assert.ok(share.includes('openWaUrl(url)'), 'receipt share uses the helper');
@@ -274,13 +274,13 @@ check('no Portable anywhere in the build config', () => {
   assert.ok(pkg.build.win.signAndEditExecutable === true, 'signAndEditExecutable stays true');
 });
 
-/* ---------- 12. Version 2.7.5 / versionCode 39 everywhere ---------- */
-check('version 2.7.4 / versionCode 39 stamped everywhere', () => {
+/* ---------- 12. Version 2.7.5 / versionCode 40 everywhere ---------- */
+check('version 2.7.4 / versionCode 40 stamped everywhere', () => {
   assert.strictEqual(pkg.version, '2.7.5', 'package.json version');
   assert.strictEqual(DU.APP_VERSION, '2.7.5', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 39, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 39\b/.test(gradle), 'build.gradle versionCode 39');
-  assert.ok(/versionName "2.7.5"/.test(gradle), 'build.gradle versionName 2.7.4');
+  assert.strictEqual(DU.APP_VERSION_CODE, 40, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 40\b/.test(gradle), 'build.gradle versionCode 40');
+  assert.ok(/versionName "2.7.5-phase2-candidate"/.test(gradle), 'build.gradle versionName 2.7.5-phase2-candidate');
   assert.ok(mainActivity.includes('?v=2.7.5'), 'MainActivity error.html ?v=2.7.5');
   assert.ok(htmlSrc.includes('Version 2.7.5'), 'index.html verTxt 2.5.5');
   assert.ok(!/2\.5\.2/.test(appSrc.replace(/v2\.5\.2/g, '')), 'no bare 2.5.2 version stamp left in app.js (comments aside)');

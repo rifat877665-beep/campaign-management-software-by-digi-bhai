@@ -29,7 +29,7 @@
       strings are gone.
    7. Alignment: card action rows share one height/centering; toast
       sits above the FAB; no overflow at 360/320 (guards + min-width:0).
-   8. Version 2.7.5 / versionCode 39 everywhere; no Portable. */
+   8. Version 2.7.5 / versionCode 40 everywhere; no Portable. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -194,7 +194,7 @@ check('due: Completed but overspent shows Due, profit $0, usedShown = real used;
 check('bridge: settle_transaction / unsettle_transaction are unknown-kind; get_data returns derived additionalProfit, no profit ledger', () => {
   assert.ok(!Bridge.COMMAND_KINDS.includes('settle_transaction'), 'settle_transaction is not a known command kind');
   assert.ok(!Bridge.COMMAND_KINDS.includes('unsettle_transaction'), 'unsettle_transaction is not a known command kind');
-  assert.strictEqual(Bridge.COMMAND_KINDS.length, 17, '17 command kinds');
+  assert.strictEqual(Bridge.COMMAND_KINDS.length, 20, '20 command kinds (Phase 2)');
   assert.strictEqual(Bridge.parseCommandFile(JSON.stringify({ id: 's-1', kind: 'settle_transaction', args: { id: 'tx-2' } })).ok, false, 'old settle command is rejected at parse');
   assert.strictEqual(Bridge.parseCommandFile(JSON.stringify({ id: 's-2', kind: 'unsettle_transaction', args: { id: 'tx-2' } })).ok, false, 'old unsettle command is rejected at parse');
   const db = seedDb();
@@ -217,7 +217,7 @@ check('sync: profit is NOT a synced collection any more (sync.js + sync-firebase
   assert.ok(!appSrc.includes('profit: []'), 'app.js handleRemoteRows has no profit block');
   assert.ok(!coreSrc.includes('profit: []'), 'core.js defaultDb has no profit ledger');
   assert.ok(coreSrc.includes('function profitSummary'), 'core.js still exports profitSummary (derived)');
-  assert.ok(driveUpdSrc.includes('settings, fund, customers, sync, audit, profit'), 'drive-updater buildBridgeState still carries the (derived) profit block');
+  assert.ok(driveUpdSrc.includes('settings, fund, customers, campaigns, unmatchedPending, sync, audit, profit'), 'drive-updater buildBridgeState still carries the (derived) profit block');
   assert.ok(!driveUpdSrc.includes('Profit ledger'), 'no stale Profit-ledger comment in drive-updater');
 });
 
@@ -295,10 +295,10 @@ check('"View Profile" button on tx rows/cards + Dashboard recent list, opening t
   assert.ok(appSrc.includes('actions[a.dataset.act](a.dataset, a)'), 'click dispatch passes the dataset to the action');
 });
 
-check('customer cards/table always show spend buttons for the latest order (no settled gating)', () => {
+check('customer cards/table show spend picker buttons (Phase 2, no latest-order auto-target)', () => {
   const cards = fnBody(appSrc, 'function custCards()');
   assert.ok(!cards.includes('C.calcTx(lt).settled'), 'customer cards never check settled');
-  assert.ok(cards.includes('data-act="setTotalSpend"'), 'customer card offers Set Total Spend for the latest order');
+  assert.ok(cards.includes('data-act="pickSpend"') && cards.includes('data-mode="total"'), 'customer card offers Set Total Spend via campaign picker');
   const table = fnBody(appSrc, 'function custTable()');
   assert.ok(!table.includes('!C.calcTx(lt).settled'), 'customer table never hides spend buttons for settled latest orders');
 });
@@ -348,13 +348,13 @@ check('CSS: BLUE Completed badge, no Settled/Settling classes, aligned card acti
   assert.ok(cssSrc.includes('min-width:0'), 'flex children can shrink (no overflow from long names)');
 });
 
-/* ---------- 8. Version 2.7.5 / versionCode 39 everywhere; no Portable ---------- */
-check('version 2.7.4 / versionCode 39 stamped everywhere; no Portable', () => {
+/* ---------- 8. Version 2.7.5 / versionCode 40 everywhere; no Portable ---------- */
+check('version 2.7.4 / versionCode 40 stamped everywhere; no Portable', () => {
   assert.strictEqual(pkg.version, '2.7.5', 'package.json version');
   assert.strictEqual(DU.APP_VERSION, '2.7.5', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 39, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 39\b/.test(gradle), 'build.gradle versionCode 39');
-  assert.ok(/versionName "2.7.5"/.test(gradle), 'build.gradle versionName 2.7.4');
+  assert.strictEqual(DU.APP_VERSION_CODE, 40, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 40\b/.test(gradle), 'build.gradle versionCode 40');
+  assert.ok(/versionName "2.7.5-phase2-candidate"/.test(gradle), 'build.gradle versionName 2.7.5-phase2-candidate');
   assert.ok(mainActivity.includes('?v=2.7.5'), 'MainActivity error.html ?v=2.7.5');
   assert.ok(htmlSrc.includes('Version 2.7.5'), 'index.html verTxt 2.5.5');
   assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.5'"), 'app.js fallback version 2.7.4');

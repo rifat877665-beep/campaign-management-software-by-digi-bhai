@@ -354,7 +354,7 @@ chk('273-9 sync layer: markChanged records deletedFields, pendingChanges carries
   assert.strictEqual(written[0].data.alarm, sentinel, 'alarm written as the deleteField sentinel');
   assert.strictEqual(written[0].options.merge, true, 'still a merge push');
   assert.strictEqual(written[0].data.paid, 966, 'the rest of the record is untouched');
-  assert.deepStrictEqual(res, { pushed: 1, fieldDeletions: [{ type: 'tx', id: 't1', fields: ['carriedIn', 'alarm'] }] }, 'push returns the field-deletion summary for auditing');
+  assert.deepStrictEqual(res, { pushed: 1, fieldDeletions: [{ type: 'tx', id: 't1', fields: ['carriedIn', 'alarm'] }], skippedStale: [] }, 'push returns the field-deletion summary for auditing');
   /* push without deletedFields: no sentinel, empty summary. */
   const m2 = makeMockAdapter();
   const res2 = await m2.adapter.push([{ type: 'tx', record: { id: 't2', paid: 100 } }], []);
@@ -421,15 +421,15 @@ chk('273-11 wiring: 273 repair runs on launch + restore, audits cf.repair273, sy
   assert.ok(syncFirebaseSrc.includes('fieldDeletions'), 'sync-firebase.js returns the field-deletion summary');
 });
 
-chk('273-12 version is 2.7.5 / code 39 everywhere it matters + changelogs carry the v2.7.4 section', () => {
+chk('273-12 version is 2.7.5 / code 40 everywhere it matters + changelogs carry the v2.7.4 section', () => {
   const DriveUpdater = require('../src/drive-updater.js');
   assert.strictEqual(DriveUpdater.APP_VERSION, '2.7.5');
-  assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 39);
+  assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 40);
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
   assert.strictEqual(pkg.version, '2.7.5');
   const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-  assert.ok(gradle.includes('versionCode 39'), 'gradle versionCode 39');
-  assert.ok(gradle.includes('versionName "2.7.5"'), 'gradle versionName 2.7.4');
+  assert.ok(gradle.includes('versionCode 40'), 'gradle versionCode 40');
+  assert.ok(gradle.includes('versionName "2.7.5-phase2-candidate"'), 'gradle versionName 2.7.5-phase2-candidate');
   const html = fs.readFileSync(path.join(SRC, 'index.html'), 'utf8');
   assert.ok(html.includes('Version 2.7.5'), 'index.html version text 2.7.4');
   const changelog = fs.readFileSync(path.join(REPO, 'CHANGELOG.md'), 'utf8');

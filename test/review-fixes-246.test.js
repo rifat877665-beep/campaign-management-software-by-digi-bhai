@@ -252,12 +252,12 @@ check('NEW customer pageUrl field + photo (local-only) wired', () => {
   assert.ok(I18n.STRINGS.bn['cust.pageUrlLabel'] && I18n.STRINGS.en['cust.pageUrlLabel'], 'pageUrl label EN+BN');
   assert.ok(appSrc.includes('custPhotoDeleteBestEffort(d.id)'), 'photo deleted best-effort with the customer');
 });
-check('NEW Spend buttons added unchanged to profile + PC customers row', () => {
-  assert.ok(appSrc.includes("data-act=\"addUse\" data-id=\"${txs[0].id}\""), 'profile modal has Add Spend on the latest tx');
-  assert.ok(appSrc.includes("data-act=\"setTotalSpend\" data-id=\"${txs[0].id}\""), 'profile modal has Set Total Spend on the latest tx');
-  const custTable = appSrc.slice(appSrc.indexOf('function custTable()'), appSrc.indexOf('function custTable()') + 2500);
-  assert.ok(custTable.includes('data-act="addUse"') && custTable.includes('data-act="setTotalSpend"'), 'PC customers row has both Spend buttons');
-  assert.ok(custTable.includes('latestTx(c.id)'), 'row buttons target the latest tx');
+check('NEW Spend buttons on profile + PC customers row (Phase 2 picker)', () => {
+  assert.ok(appSrc.includes('data-act="pickSpend" data-id="${id}" data-mode="add"'), 'profile modal Add Spend opens campaign picker');
+  assert.ok(appSrc.includes('data-act="pickSpend" data-id="${id}" data-mode="total"'), 'profile modal Set Total opens campaign picker');
+  const custTable = appSrc.slice(appSrc.indexOf('function custTable()'), appSrc.indexOf('function custCards()'));
+  assert.ok(custTable.includes('data-act="pickSpend"'), 'PC customers row Spend buttons open picker');
+  assert.ok(!custTable.includes('latestTx(c.id)'), 'Phase 2: row buttons never target latest tx automatically');
 });
 
 /* ---------- Versions ---------- */
@@ -265,7 +265,7 @@ check('V1 version is 2.5.6 / code 29 everywhere', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
   assert.strictEqual(pkg.version, '2.7.5');
   const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-  assert.ok(gradle.includes('versionCode 39') && gradle.includes('versionName "2.7.5"'));
+  assert.ok(gradle.includes('versionCode 40') && gradle.includes('versionName "2.7.5-phase2-candidate"'));
   const main = fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8');
   assert.ok(main.includes('error.html?v=2.7.5'));
   assert.ok(htmlSrc.includes('Version 2.7.5'));

@@ -68,7 +68,11 @@
      না মিললে ফোনে একবার আবার লগইন করতে হয় (sync-firebase.js-এর
      shouldForceRelogin দেখুন)। শুধু ফোনের (Capacitor) পথে ব্যবহৃত হয়;
      PC (Electron) এই কোড দেখে না। */
-  const APP_VERSION_CODE = 39;
+  const APP_VERSION_CODE = 40;
+  /* Phase 2 build candidate (not a release): APP_VERSION stays 2.7.5 so
+     the updater keeps working; BUILD_MARKER distinguishes the candidate
+     in UI, state.json and inside-file verification. */
+  const BUILD_MARKER = 'phase2-candidate';
   const GITHUB_REPO = 'rifat877665-beep/campaign-management-software-by-digi-bhai';
   const RELEASES_API_URL = 'https://api.github.com/repos/' + GITHUB_REPO + '/releases/latest';
   const RELEASES_PAGE_URL = 'https://github.com/' + GITHUB_REPO + '/releases/latest';
@@ -474,7 +478,7 @@
   // state.json-এ যাওয়া সেটিংসের whitelist — নিরাপদ key ছাড়া আর কিছু
   // কখনো ঢুকতে পারে না (টোকেন/পাসওয়ার্ড/কনফিগ তো দূরের কথা,
   // driveLastBackupAt-এর মতো অপ্রয়োজনীয় key-ও নয়)।
-  const BRIDGE_SETTINGS_KEYS = ['baseRate', 'marginPct', 'lowFundUsd', 'lowBalanceUsd', 'ownerName', 'theme', 'driveAutoBackup', 'mcpEnabled', 'reportTime', 'dailyReportEnabled', 'lowBalanceAlertsEnabled'];
+  const BRIDGE_SETTINGS_KEYS = ['baseRate', 'marginPct', 'lowFundUsd', 'lowBalanceUsd', 'ownerName', 'theme', 'driveAutoBackup', 'mcpEnabled', 'reportTime', 'dailyReportEnabled', 'lowBalanceAlertsEnabled', 'spendMatchMode', 'modelVersion'];
 
   // ব্রিজের state.json অবজেক্ট বানানো (pure): শুধু সারাংশ — কোনো
   // ফোন নম্বর নয়, কোনো নোট নয়, কোনো গোপন কিছু নয়। শেষে
@@ -528,13 +532,43 @@
         amount: num(e && e.amount)
       })) : []
     };
+    /* Phase 2 (spec §2.11): whitelisted campaign summary + unmatched
+       pending count ONLY. Input may be summary rows or raw campaign
+       records — either way only the fields below survive; phone,
+       notes, proofs, tokens, deposit lots and the new auditEvents
+       collection are never copied. The existing last-20 LOCAL audit
+       summaries above are retained for bridge compatibility
+       (design-decisions #11) — they are not auditEvents. */
+    const str = (v, max) => String(v == null ? '' : v).slice(0, max || 200);
+    const campaigns = Array.isArray(i.campaigns) ? i.campaigns.slice(0, 500).map(tx => {
+      const t = (tx && typeof tx === 'object') ? tx : {};
+      const n = Math.floor(num(t.campaignNumber));
+      return {
+        campaignId: str(t.campaignId || t.id, 100),
+        campaignNumber: str(t.campaignNumberDisplay || (typeof t.campaignNumber === 'string' && /^CAMP-(\d+|pending)$/.test(t.campaignNumber) ? t.campaignNumber : (n > 0 ? 'CAMP-' + String(n).padStart(4, '0') : 'CAMP-pending')), 20),
+        campaignName: str(t.campaignName),
+        customerCode: str(t.customerCode || t.code, 20),
+        customerName: str(t.customerName || t.name),
+        page: str(t.page),
+        country: str(t.country, 100),
+        lifecycleStatus: str(t.lifecycleStatus, 20),
+        settlementStatus: str(t.settlementStatus || t.status, 20),
+        remainingUsd: num(t.remainingUsd != null ? t.remainingUsd : t.remaining),
+        metaCampaignId: str(t.metaCampaignId, 100),
+        metaAdAccountId: str(t.metaAdAccountId, 100),
+        metaBindingStatus: str(t.metaBindingStatus || 'unbound', 20)
+      };
+    }) : [];
+    let unmatchedPending = 0;
+    if (typeof i.unmatchedPending === 'number' && isFinite(i.unmatchedPending)) unmatchedPending = Math.max(0, Math.floor(i.unmatchedPending));
+    else if (Array.isArray(i.unmatchedExpenses)) unmatchedPending = i.unmatchedExpenses.filter(x => x && x.status === 'pending').length;
     const out = {
       app: 'CM Software',
       feature: 'show-mumax',
       version: String(i.version || ''),
       view: String(i.view || ''),
       generatedAt: String(i.generatedAt || new Date().toISOString()),
-      settings, fund, customers, sync, audit, profit
+      settings, fund, customers, campaigns, unmatchedPending, sync, audit, profit
     };
     assertNoSecrets(out);
     return sanitizeBridgeValue(out);
@@ -893,7 +927,7 @@
   }
 
   return {
-    APP_VERSION, APP_VERSION_CODE, GITHUB_REPO, RELEASES_API_URL, RELEASES_PAGE_URL,
+    APP_VERSION, APP_VERSION_CODE, BUILD_MARKER, GITHUB_REPO, RELEASES_API_URL, RELEASES_PAGE_URL,
     DRIVE_SCOPE, DRIVE_FILE_SCOPE, DRIVE_FULL_SCOPE, DRIVE_FILE_NAME, DRIVE_API_BASE, DRIVE_AUTO_BACKUP_THROTTLE_MS,
     BRIDGE_FOLDER_NAME, BRIDGE_SCREEN_NAME, BRIDGE_STATE_NAME, BRIDGE_FOLDER_MIME,
     BRIDGE_COMMAND_PREFIX, BRIDGE_COMMAND_SUFFIX, BRIDGE_RESULT_SUFFIX,

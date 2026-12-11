@@ -22,9 +22,12 @@
      execute-এ ব্যর্থ হলে, error কোডসহ result ফাইল লেখা হয়, অ্যাপ
      কখনো crash করে না। */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.BridgeCommands = factory();
-})(typeof self !== 'undefined' ? self : this, function () {
+  if (typeof module === 'object' && module.exports) {
+    let CM = null;
+    try { CM = require('./campaign-model.js'); } catch (e) { CM = null; }
+    module.exports = factory(root, CM);
+  } else root.BridgeCommands = factory(root, null);
+})(typeof self !== 'undefined' ? self : this, function (root, CampaignModelNode) {
   'use strict';
 
   /* ---------- কমান্ডের আকার ---------- */
@@ -33,7 +36,10 @@
     'update_customer', 'add_transaction', 'update_transaction', 'delete_transaction',
     'delete_customer', 'add_fund', 'update_fund', 'delete_fund', 'set_total_spend', 'get_data',
     /* v2.7.4 — Fund Credit (খরচ) এন্ট্রি: ফান্ড থেকে বাদ যায়। */
-    'add_fund_credit', 'update_fund_credit', 'delete_fund_credit'];
+    'add_fund_credit', 'update_fund_credit', 'delete_fund_credit',
+    /* Phase 2 — deposit-lot top-up, Meta binding, unmatched review.
+       No command deletes/ignores unmatched or audit/financial records. */
+    'add_topup', 'bind_meta_campaign', 'resolve_unmatched'];
   const COMMAND_FILE_PREFIX = 'cmd-';
   const COMMAND_FILE_SUFFIX = '.json';
   const RESULT_FILE_SUFFIX = '.result.json';
@@ -110,7 +116,11 @@
     baseRate: 'the dollar rate (baseRate) can only be changed by hand in the app — never via MCP',
     mcpEnabled: 'MCP itself cannot be switched on or off through MCP',
     deviceName: 'device name is set by hand in the app',
-    token: 'secrets are never handled through MCP'
+    token: 'secrets are never handled through MCP',
+    spendMatchMode: 'spend matching mode changes only at an approved cutover gate in the app — never via bridge',
+    nextCustomerNumber: 'numbering counters are projections of the reservation authority — never set via bridge',
+    nextCampaignNumber: 'numbering counters are projections of the reservation authority — never set via bridge',
+    retiredCustomerCodes: 'retired codes are managed by the reservation authority — never via bridge'
   };
   function forbiddenSettingReason(key) {
     if (FORBIDDEN_SETTINGS[key]) return key + ' — ' + FORBIDDEN_SETTINGS[key];
@@ -167,20 +177,49 @@
     return Object.keys(args).filter(k => !allowed.includes(k));
   }
 
+  /* Phase 2 spend addressing: EITHER legacy Page (campaign) OR Meta ID
+     (metaCampaignId + metaAdAccountId, optional expectedCampaignId
+     guard) — never both in one command (spec §6.6, X-22). Meta IDs are
+     strings; a JSON number is rejected, never coerced. */
+  function validateMetaAddressArgs(args, kind) {
+    const hasPage = args.campaign !== undefined;
+    const hasMeta = args.metaCampaignId !== undefined || args.metaAdAccountId !== undefined;
+    if (hasPage && hasMeta) throw bridgeError('invalid-args', kind + ': never mix Page (campaign) and Meta ID keys in one command — send one addressing mode only');
+    if (!hasPage && !hasMeta) throw bridgeError('invalid-args', kind + ' needs either campaign (legacy Page name) or metaCampaignId + metaAdAccountId');
+    if (hasPage) {
+      if (typeof args.campaign !== 'string' || !args.campaign.trim()) throw bridgeError('invalid-args', kind + ' needs a campaign (Page name)');
+      if (args.campaign.trim().length > 200) throw bridgeError('invalid-args', kind + ': campaign name is too long');
+      if (args.expectedCampaignId !== undefined) throw bridgeError('invalid-args', kind + ': expectedCampaignId is a Meta-ID guard — it cannot ride on a Page command');
+      if (args.metaCampaignName !== undefined) throw bridgeError('invalid-args', kind + ': metaCampaignName belongs to Meta-ID addressing only');
+    } else {
+      for (const k of ['metaCampaignId', 'metaAdAccountId']) {
+        if (typeof args[k] !== 'string' || !args[k].trim()) throw bridgeError('invalid-args', kind + ' needs ' + k + ' as a non-empty string (Meta IDs are never numbers)');
+        if (args[k].trim().length > 100) throw bridgeError('invalid-args', kind + ': ' + k + ' is too long');
+      }
+      if (args.expectedCampaignId !== undefined && (typeof args.expectedCampaignId !== 'string' || !args.expectedCampaignId.trim())) throw bridgeError('invalid-args', kind + ': expectedCampaignId must be an internal campaign id string');
+      if (args.metaCampaignName !== undefined && (typeof args.metaCampaignName !== 'string' || args.metaCampaignName.length > 300)) throw bridgeError('invalid-args', kind + ': metaCampaignName must be text of at most 300 characters');
+    }
+    return hasMeta ? 'meta-id' : 'legacy-page';
+  }
   function validateSpendArgs(args) {
-    const extra = unknownArgs(args, ['date', 'campaign', 'amount', 'allowOverspend']);
+    const extra = unknownArgs(args, ['date', 'campaign', 'amount', 'allowOverspend', 'metaCampaignId', 'metaAdAccountId', 'expectedCampaignId', 'metaCampaignName']);
     if (extra.length) throw bridgeError('invalid-args', 'add_daily_spend: unknown arg(s): ' + extra.join(', '));
     if (typeof args.date !== 'string' || !isValidDateString(args.date)) throw bridgeError('invalid-date', 'add_daily_spend needs a valid date YYYY-MM-DD (got: ' + JSON.stringify(args.date) + ')');
-    if (typeof args.campaign !== 'string' || !args.campaign.trim()) throw bridgeError('invalid-args', 'add_daily_spend needs a campaign (Page name)');
-    if (args.campaign.trim().length > 200) throw bridgeError('invalid-args', 'add_daily_spend: campaign name is too long');
+    validateMetaAddressArgs(args, 'add_daily_spend');
     if (typeof args.amount !== 'number' || !isFinite(args.amount) || args.amount <= 0) throw bridgeError('invalid-amount', 'amount must be a number greater than 0 (got: ' + JSON.stringify(args.amount) + ')');
     if (args.allowOverspend !== undefined && typeof args.allowOverspend !== 'boolean') throw bridgeError('invalid-args', 'allowOverspend must be true or false');
   }
   function validateCustomerArgs(args) {
-    const extra = unknownArgs(args, ['name', 'page', 'phone']);
+    const extra = unknownArgs(args, ['name', 'page', 'phone', 'pageUrl', 'defaultPage', 'defaultPageUrl']);
     if (extra.length) throw bridgeError('invalid-args', 'add_customer: unknown arg(s): ' + extra.join(', '));
     if (typeof args.name !== 'string' || !args.name.trim() || args.name.trim().length > 100) throw bridgeError('invalid-args', 'add_customer needs a name of 1–100 characters');
-    if (args.page !== undefined && (typeof args.page !== 'string' || args.page.length > 200)) throw bridgeError('invalid-args', 'add_customer: page must be text of at most 200 characters');
+    for (const k of ['page', 'defaultPage']) {
+      if (args[k] !== undefined && (typeof args[k] !== 'string' || args[k].length > 200)) throw bridgeError('invalid-args', 'add_customer: ' + k + ' must be text of at most 200 characters');
+    }
+    for (const k of ['pageUrl', 'defaultPageUrl']) {
+      if (args[k] !== undefined && (typeof args[k] !== 'string' || args[k].length > 500)) throw bridgeError('invalid-args', 'add_customer: ' + k + ' must be text of at most 500 characters');
+      if (args[k] !== undefined && args[k].trim() !== '' && !/^https?:\/\//i.test(args[k].trim())) throw bridgeError('invalid-args', 'add_customer: ' + k + ' must start with http:// or https:// (or be empty)');
+    }
     if (args.phone !== undefined && (typeof args.phone !== 'string' || args.phone.length > 30)) throw bridgeError('invalid-args', 'add_customer: phone must be text of at most 30 characters');
   }
   function validateUpdateSettingArgs(args) {
@@ -197,19 +236,34 @@
     if (args.customer.trim().length > 200) throw bridgeError('invalid-args', kind + ': customer reference is too long');
   }
   function validateUpdateCustomerArgs(args) {
-    const extra = unknownArgs(args, ['customer', 'name', 'page', 'pageUrl', 'phone']);
+    const extra = unknownArgs(args, ['customer', 'name', 'page', 'pageUrl', 'phone', 'defaultPage', 'defaultPageUrl']);
     if (extra.length) throw bridgeError('invalid-args', 'update_customer: unknown arg(s): ' + extra.join(', '));
     validateCustomerRef(args, 'update_customer');
-    const fields = ['name', 'page', 'pageUrl', 'phone'].filter(k => args[k] !== undefined);
-    if (!fields.length) throw bridgeError('invalid-args', 'update_customer: nothing to change — pass at least one of name, page, pageUrl, phone');
+    const fields = ['name', 'page', 'pageUrl', 'phone', 'defaultPage', 'defaultPageUrl'].filter(k => args[k] !== undefined);
+    if (!fields.length) throw bridgeError('invalid-args', 'update_customer: nothing to change — pass at least one of name, page, pageUrl, phone, defaultPage, defaultPageUrl');
     if (args.name !== undefined && (typeof args.name !== 'string' || !args.name.trim() || args.name.trim().length > 100)) throw bridgeError('invalid-args', 'update_customer: name must be text of 1–100 characters');
     if (args.page !== undefined && (typeof args.page !== 'string' || args.page.length > 200)) throw bridgeError('invalid-args', 'update_customer: page must be text of at most 200 characters');
     if (args.pageUrl !== undefined && (typeof args.pageUrl !== 'string' || args.pageUrl.length > 500)) throw bridgeError('invalid-args', 'update_customer: pageUrl must be text of at most 500 characters');
     if (args.pageUrl !== undefined && args.pageUrl.trim() !== '' && !/^https?:\/\//i.test(args.pageUrl.trim())) throw bridgeError('invalid-args', 'update_customer: pageUrl must start with http:// or https:// (or be empty to clear it)');
     if (args.phone !== undefined && (typeof args.phone !== 'string' || args.phone.length > 30)) throw bridgeError('invalid-args', 'update_customer: phone must be text of at most 30 characters');
+    if (args.defaultPage !== undefined && (typeof args.defaultPage !== 'string' || args.defaultPage.length > 200)) throw bridgeError('invalid-args', 'update_customer: defaultPage must be text of at most 200 characters');
+    if (args.defaultPageUrl !== undefined && (typeof args.defaultPageUrl !== 'string' || args.defaultPageUrl.length > 500)) throw bridgeError('invalid-args', 'update_customer: defaultPageUrl must be text of at most 500 characters');
+    if (args.defaultPageUrl !== undefined && args.defaultPageUrl.trim() !== '' && !/^https?:\/\//i.test(args.defaultPageUrl.trim())) throw bridgeError('invalid-args', 'update_customer: defaultPageUrl must start with http:// or https:// (or be empty to clear it)');
+  }
+  function validateTextArg(args, kind, key, max, required) {
+    if (args[key] === undefined) { if (required) throw bridgeError('invalid-args', kind + ' needs ' + key); return; }
+    if (typeof args[key] !== 'string' || args[key].length > max || (required && !args[key].trim())) throw bridgeError('invalid-args', kind + ': ' + key + ' must be text of at most ' + max + ' characters');
+  }
+  function validateCampaignLabelArgs(args, kind) {
+    validateTextArg(args, kind, 'campaignName', 200);
+    validateTextArg(args, kind, 'country', 100);
+    validateTextArg(args, kind, 'page', 200);
+    validateTextArg(args, kind, 'pageId', 100);
+    validateTextArg(args, kind, 'pageUrl', 500);
+    if (args.pageUrl !== undefined && args.pageUrl.trim() !== '' && !/^https?:\/\//i.test(args.pageUrl.trim())) throw bridgeError('invalid-args', kind + ': pageUrl must start with http:// or https:// (or be empty)');
   }
   function validateAddTransactionArgs(args) {
-    const extra = unknownArgs(args, ['customer', 'paid', 'rate', 'date', 'note', 'depositType', 'sourceTxId']);
+    const extra = unknownArgs(args, ['customer', 'paid', 'rate', 'date', 'note', 'depositType', 'sourceTxId', 'campaignName', 'country', 'page', 'pageUrl', 'pageId', 'marginPct', 'crossBusinessConfirmed', 'reason']);
     if (extra.length) throw bridgeError('invalid-args', 'add_transaction: unknown arg(s): ' + extra.join(', '));
     validateCustomerRef(args, 'add_transaction');
     /* v2.7.1 — depositType 'carry': the new campaign is funded from
@@ -228,22 +282,88 @@
     }
     if (args.date !== undefined && (typeof args.date !== 'string' || !isValidDateString(args.date))) throw bridgeError('invalid-date', 'add_transaction needs a valid date YYYY-MM-DD (got: ' + JSON.stringify(args.date) + ')');
     if (args.note !== undefined && (typeof args.note !== 'string' || args.note.length > 500)) throw bridgeError('invalid-args', 'add_transaction: note must be text of at most 500 characters');
+    validateCampaignLabelArgs(args, 'add_transaction');
+    if (args.marginPct !== undefined && (typeof args.marginPct !== 'number' || !isFinite(args.marginPct) || args.marginPct < 0 || args.marginPct > 99)) throw bridgeError('invalid-args', 'add_transaction: marginPct must be a number 0–99 (0 is a genuine 0% margin)');
+    if (args.depositType === 'carry' && args.marginPct !== undefined) throw bridgeError('invalid-args', 'add_transaction: depositType "carry" takes no marginPct — margin comes from the carried slices');
+    if (args.crossBusinessConfirmed !== undefined && typeof args.crossBusinessConfirmed !== 'boolean') throw bridgeError('invalid-args', 'add_transaction: crossBusinessConfirmed must be true or false');
+    validateTextArg(args, 'add_transaction', 'reason', 500);
   }
   /* v2.5.5 — status বদলানো যায় (Running / Completed / Pending / Due):
      'Settled' আর নেই — Complete করলেই হিসাব শেষ (live Additional
      Profit), আর Running/Pending-এ ফেরালেই আগের হিসাব ফিরে আসে। */
   const TX_STATUSES = ['Running', 'Completed', 'Pending', 'Due', 'Carry Forward'];
+  const LIFECYCLE_STATUSES = ['Running', 'Paused', 'Completed', 'Archived'];
   function validateUpdateTransactionArgs(args) {
-    const extra = unknownArgs(args, ['id', 'paid', 'rate', 'date', 'note', 'status']);
+    const extra = unknownArgs(args, ['id', 'paid', 'rate', 'date', 'note', 'status', 'marginPct', 'used', 'campaignName', 'country', 'page', 'pageUrl', 'pageId', 'lifecycleStatus', 'confirmed', 'reason']);
     if (extra.length) throw bridgeError('invalid-args', 'update_transaction: unknown arg(s): ' + extra.join(', '));
     if (typeof args.id !== 'string' || !args.id.trim()) throw bridgeError('invalid-args', 'update_transaction needs a transaction id (from get_data)');
-    const fields = ['paid', 'rate', 'date', 'note', 'status'].filter(k => args[k] !== undefined);
-    if (!fields.length) throw bridgeError('invalid-args', 'update_transaction: nothing to change — pass at least one of paid, rate, date, note, status');
+    const fields = ['paid', 'rate', 'date', 'note', 'status', 'marginPct', 'used', 'campaignName', 'country', 'page', 'pageUrl', 'pageId', 'lifecycleStatus'].filter(k => args[k] !== undefined);
+    if (!fields.length) throw bridgeError('invalid-args', 'update_transaction: nothing to change — pass at least one of paid, rate, date, note, status, marginPct, used, campaignName, country, page, pageUrl, pageId, lifecycleStatus');
     if (args.status !== undefined && (typeof args.status !== 'string' || !TX_STATUSES.includes(args.status))) throw bridgeError('invalid-args', 'update_transaction: status must be one of ' + TX_STATUSES.join(', ') + ' (got: ' + JSON.stringify(args.status) + ')');
     if (args.paid !== undefined && (typeof args.paid !== 'number' || !isFinite(args.paid) || args.paid <= 0)) throw bridgeError('invalid-amount', 'update_transaction: paid must be a number greater than 0 (got: ' + JSON.stringify(args.paid) + ')');
     if (args.rate !== undefined && (typeof args.rate !== 'number' || !isFinite(args.rate) || args.rate <= 0)) throw bridgeError('invalid-args', 'update_transaction: rate must be a number greater than 0 (got: ' + JSON.stringify(args.rate) + ')');
     if (args.date !== undefined && (typeof args.date !== 'string' || !isValidDateString(args.date))) throw bridgeError('invalid-date', 'update_transaction needs a valid date YYYY-MM-DD (got: ' + JSON.stringify(args.date) + ')');
     if (args.note !== undefined && (typeof args.note !== 'string' || args.note.length > 500)) throw bridgeError('invalid-args', 'update_transaction: note must be text of at most 500 characters');
+    if (args.marginPct !== undefined && (typeof args.marginPct !== 'number' || !isFinite(args.marginPct) || args.marginPct < 0 || args.marginPct > 99)) throw bridgeError('invalid-args', 'update_transaction: marginPct must be a number 0–99');
+    if (args.used !== undefined && (typeof args.used !== 'number' || !isFinite(args.used) || args.used < 0)) throw bridgeError('invalid-amount', 'update_transaction: used must be a number of 0 or more');
+    if (args.lifecycleStatus !== undefined && !LIFECYCLE_STATUSES.includes(args.lifecycleStatus)) throw bridgeError('invalid-args', 'update_transaction: lifecycleStatus must be one of ' + LIFECYCLE_STATUSES.join(', ') + ' (got: ' + JSON.stringify(args.lifecycleStatus) + ')');
+    if (args.confirmed !== undefined && typeof args.confirmed !== 'boolean') throw bridgeError('invalid-args', 'update_transaction: confirmed must be true or false');
+    validateCampaignLabelArgs(args, 'update_transaction');
+    validateTextArg(args, 'update_transaction', 'reason', 500);
+  }
+  /* Phase 2 new-command validators. Confirmation + reason are part of
+     the wire shape: a binding/top-up/unmatched command without them
+     is rejected at parse time, before db is touched. */
+  function validateAddTopupArgs(args) {
+    const extra = unknownArgs(args, ['campaignId', 'paid', 'rate', 'marginPct', 'date', 'note', 'reason', 'backdatedApproved']);
+    if (extra.length) throw bridgeError('invalid-args', 'add_topup: unknown arg(s): ' + extra.join(', '));
+    if (typeof args.campaignId !== 'string' || !args.campaignId.trim()) throw bridgeError('invalid-args', 'add_topup needs campaignId (internal campaign id from get_data/state)');
+    if (typeof args.paid !== 'number' || !isFinite(args.paid) || args.paid <= 0) throw bridgeError('invalid-amount', 'add_topup needs paid (BDT) as a number greater than 0');
+    if (typeof args.rate !== 'number' || !isFinite(args.rate) || args.rate <= 0) throw bridgeError('invalid-args', 'add_topup needs rate (৳/$) as a number greater than 0');
+    if (args.marginPct !== undefined && (typeof args.marginPct !== 'number' || !isFinite(args.marginPct) || args.marginPct < 0 || args.marginPct > 99)) throw bridgeError('invalid-args', 'add_topup: marginPct must be a number 0–99 (0 is a genuine 0% margin)');
+    if (args.date !== undefined && (typeof args.date !== 'string' || !isValidDateString(args.date))) throw bridgeError('invalid-date', 'add_topup needs a valid date YYYY-MM-DD');
+    if (args.backdatedApproved !== undefined && typeof args.backdatedApproved !== 'boolean') throw bridgeError('invalid-args', 'add_topup: backdatedApproved must be true or false');
+    validateTextArg(args, 'add_topup', 'note', 500);
+    validateTextArg(args, 'add_topup', 'reason', 500);
+  }
+  const BINDING_CONFIRMATION_KEYS = ['confirmed', 'campaignId', 'metaCampaignId', 'metaAdAccountId', 'customerName', 'customerCode', 'campaignName', 'campaignNumber', 'country', 'pageName', 'pageId', 'metaCampaignName', 'metaAdAccountName', 'metaStatus', 'remainingUsd', 'effectiveFrom'];
+  function validateBindMetaCampaignArgs(args) {
+    const extra = unknownArgs(args, ['campaignId', 'action', 'metaCampaignId', 'metaAdAccountId', 'metaCampaignName', 'metaAdAccountName', 'metaCountries', 'metaStatus', 'country', 'pageName', 'pageId', 'pageUrl', 'effectiveFrom', 'confirmation', 'confirmed', 'reason']);
+    if (extra.length) throw bridgeError('invalid-args', 'bind_meta_campaign: unknown arg(s): ' + extra.join(', '));
+    if (typeof args.campaignId !== 'string' || !args.campaignId.trim()) throw bridgeError('invalid-args', 'bind_meta_campaign needs campaignId (internal campaign id)');
+    if (args.action !== undefined && args.action !== 'bind' && args.action !== 'unbind') throw bridgeError('invalid-args', 'bind_meta_campaign: action must be "bind" or "unbind"');
+    if (typeof args.reason !== 'string' || !args.reason.trim() || args.reason.length > 500) throw bridgeError('invalid-args', 'bind_meta_campaign needs a reason (1–500 characters) — binding changes are always explained');
+    if (args.action === 'unbind') {
+      if (args.confirmed !== true) throw bridgeError('confirm-required', 'bind_meta_campaign unbind needs confirmed:true plus a reason');
+      return;
+    }
+    for (const k of ['metaCampaignId', 'metaAdAccountId']) {
+      if (typeof args[k] !== 'string' || !args[k].trim() || args[k].trim().length > 100) throw bridgeError('invalid-args', 'bind_meta_campaign needs ' + k + ' as a non-empty string (Meta IDs are never numbers)');
+    }
+    for (const k of ['metaCampaignName', 'metaAdAccountName', 'metaStatus', 'country', 'pageName', 'pageId']) validateTextArg(args, 'bind_meta_campaign', k, 300);
+    validateTextArg(args, 'bind_meta_campaign', 'pageUrl', 500);
+    if (args.metaCountries !== undefined && (!Array.isArray(args.metaCountries) || args.metaCountries.length > 50 || args.metaCountries.some(x => typeof x !== 'string' || x.length > 100))) throw bridgeError('invalid-args', 'bind_meta_campaign: metaCountries must be an array of country strings');
+    if (args.effectiveFrom !== undefined && (typeof args.effectiveFrom !== 'string' || !isValidDateString(args.effectiveFrom))) throw bridgeError('invalid-date', 'bind_meta_campaign: effectiveFrom must be YYYY-MM-DD');
+    const c = args.confirmation;
+    if (!c || typeof c !== 'object' || Array.isArray(c)) throw bridgeError('confirm-required', 'bind_meta_campaign needs a confirmation payload — read the confirmation data (customer, campaign/CAMP, country, Page, Meta Campaign ID, ad account, remaining) back and send confirmation:{confirmed:true, campaignId, metaCampaignId, ...}');
+    const cExtra = unknownArgs(c, BINDING_CONFIRMATION_KEYS);
+    if (cExtra.length) throw bridgeError('invalid-args', 'bind_meta_campaign: unknown confirmation arg(s): ' + cExtra.join(', '));
+    if (c.confirmed !== true) throw bridgeError('confirm-required', 'bind_meta_campaign: confirmation.confirmed must be true');
+    if (c.campaignId !== args.campaignId) throw bridgeError('invalid-args', 'bind_meta_campaign: confirmation.campaignId must equal campaignId');
+    if (typeof c.metaCampaignId !== 'string' || c.metaCampaignId.trim() !== args.metaCampaignId.trim()) throw bridgeError('invalid-args', 'bind_meta_campaign: confirmation.metaCampaignId must equal metaCampaignId');
+    if (c.metaAdAccountId !== undefined && (typeof c.metaAdAccountId !== 'string' || c.metaAdAccountId.trim() !== args.metaAdAccountId.trim())) throw bridgeError('invalid-args', 'bind_meta_campaign: confirmation.metaAdAccountId must equal metaAdAccountId');
+    if (c.remainingUsd !== undefined && (typeof c.remainingUsd !== 'number' || !isFinite(c.remainingUsd))) throw bridgeError('invalid-args', 'bind_meta_campaign: confirmation.remainingUsd must be a number');
+  }
+  function validateResolveUnmatchedArgs(args) {
+    const extra = unknownArgs(args, ['unmatchedId', 'action', 'campaignId', 'existingExpenseEventId', 'amountUsd', 'confirmed', 'reason']);
+    if (extra.length) throw bridgeError('invalid-args', 'resolve_unmatched: unknown arg(s): ' + extra.join(', '));
+    if (typeof args.unmatchedId !== 'string' || !args.unmatchedId.trim()) throw bridgeError('invalid-args', 'resolve_unmatched needs unmatchedId (from get_data)');
+    if (!['assign', 'resolved-duplicate', 'resolved-invalid-source'].includes(args.action)) throw bridgeError('invalid-args', 'resolve_unmatched: action must be assign, resolved-duplicate or resolved-invalid-source — there is no delete/ignore');
+    if (args.confirmed !== true) throw bridgeError('confirm-required', 'resolve_unmatched needs confirmed:true plus a reason');
+    if (typeof args.reason !== 'string' || !args.reason.trim() || args.reason.length > 500) throw bridgeError('invalid-args', 'resolve_unmatched needs a reason (1–500 characters)');
+    if (args.action === 'assign' && (typeof args.campaignId !== 'string' || !args.campaignId.trim())) throw bridgeError('invalid-args', 'resolve_unmatched assign needs campaignId (the confirmed-bound campaign)');
+    if (args.action === 'resolved-duplicate' && (typeof args.existingExpenseEventId !== 'string' || !args.existingExpenseEventId.trim())) throw bridgeError('invalid-args', 'resolve_unmatched resolved-duplicate needs existingExpenseEventId (the event that already recorded this money)');
+    if (args.amountUsd !== undefined && (typeof args.amountUsd !== 'number' || !isFinite(args.amountUsd))) throw bridgeError('invalid-amount', 'resolve_unmatched: amountUsd must be a number');
   }
   function validateConfirmArgs(args, kind, what) {
     if (args.confirm !== true) throw bridgeError('confirm-required', kind + ' is destructive — it deletes ' + what + '. Pass confirm:true only when the user explicitly asked for this exact deletion.');
@@ -315,11 +435,12 @@
     validateConfirmArgs(args, 'delete_fund_credit', 'a fund credit entry');
   }
   function validateSetTotalSpendArgs(args) {
-    const extra = unknownArgs(args, ['campaign', 'total']);
+    const extra = unknownArgs(args, ['campaign', 'total', 'metaCampaignId', 'metaAdAccountId', 'expectedCampaignId', 'metaCampaignName', 'date', 'reason']);
     if (extra.length) throw bridgeError('invalid-args', 'set_total_spend: unknown arg(s): ' + extra.join(', '));
-    if (typeof args.campaign !== 'string' || !args.campaign.trim()) throw bridgeError('invalid-args', 'set_total_spend needs a campaign (Page name)');
-    if (args.campaign.trim().length > 200) throw bridgeError('invalid-args', 'set_total_spend: campaign name is too long');
+    validateMetaAddressArgs(args, 'set_total_spend');
     if (typeof args.total !== 'number' || !isFinite(args.total) || args.total < 0) throw bridgeError('invalid-amount', 'set_total_spend needs total (cumulative used $) as a number of 0 or more (got: ' + JSON.stringify(args.total) + ')');
+    if (args.date !== undefined && (typeof args.date !== 'string' || !isValidDateString(args.date))) throw bridgeError('invalid-date', 'set_total_spend needs a valid date YYYY-MM-DD');
+    validateTextArg(args, 'set_total_spend', 'reason', 500);
   }
   /* কমান্ড অবজেক্ট যাচাই → সাধারণীকৃত কমান্ড (args ডিফল্ট {}),
      অথবা bridgeError throw। */
@@ -347,6 +468,9 @@
       case 'update_fund_credit': validateUpdateFundCreditArgs(args); break;
       case 'delete_fund_credit': validateDeleteFundCreditArgs(args); break;
       case 'set_total_spend': validateSetTotalSpendArgs(args); break;
+      case 'add_topup': validateAddTopupArgs(args); break;
+      case 'bind_meta_campaign': validateBindMetaCampaignArgs(args); break;
+      case 'resolve_unmatched': validateResolveUnmatchedArgs(args); break;
       case 'get_data':
         if (Object.keys(args).length) throw bridgeError('invalid-args', 'get_data takes no args');
         break;
@@ -432,72 +556,314 @@
      ফেরত: { result, changed, outbox } — changed=false মানে db-তে
      কিছু বদলায়নি (ডুপ্লিকেট খরচ), তবু result ফেরে। */
 
+
+  /* ---------- Phase 2 helpers ---------- */
+  function campaignModel(deps) {
+    const CM = (deps && deps.CampaignModel) || CampaignModelNode || (root && root.CampaignModel) || null;
+    if (!CM) throw bridgeError('campaign-model-unavailable', 'Phase 2 campaign model is not loaded — campaign-model.js must load before bridge-commands.js');
+    return CM;
+  }
+  function spendMatchMode(db) {
+    const m = db && db.settings && db.settings.spendMatchMode;
+    return ['legacy-page', 'dual', 'meta-id-only'].includes(m) ? m : 'legacy-page';
+  }
+  function actor(deps) { return { type: 'mumax', deviceId: '', deviceName: 'drive-bridge' }; }
+  function cmdKey(deps, suffix) {
+    const id = deps && deps.commandId;
+    return id ? 'bridge:' + id + (suffix ? ':' + suffix : '') : '';
+  }
+  function ensurePhase2Collections(db) {
+    for (const k of ['deposits', 'expenseEvents', 'expenseAllocations', 'unmatchedExpenses', 'auditEvents']) {
+      if (!Array.isArray(db[k])) db[k] = [];
+    }
+  }
+  function displayCode(CM, c) { return c ? (CM ? CM.displayCustomerCode(c) : (c.code || 'CUST-pending')) : ''; }
+  function tryCampaignModel(deps) { return (deps && deps.CampaignModel) || CampaignModelNode || (root && root.CampaignModel) || null; }
+  function campaignSummaryFields(CM, tx) {
+    return {
+      campaignId: tx ? tx.id : '',
+      campaignNumber: tx ? (CM ? CM.displayCampaignNumber(tx) : (+tx.campaignNumber > 0 ? 'CAMP-' + String(Math.floor(+tx.campaignNumber)).padStart(4, '0') : 'CAMP-pending')) : '',
+      campaignName: tx ? (tx.campaignName || '') : '',
+      lifecycleStatus: tx ? (CM ? CM.lifecycleOf(tx) : (tx.lifecycleStatus || '')) : '',
+      metaCampaignId: tx ? (tx.metaCampaignId || '') : '',
+      metaAdAccountId: tx ? (tx.metaAdAccountId || '') : '',
+      metaBindingStatus: tx ? (tx.metaBindingStatus || 'unbound') : ''
+    };
+  }
+  function hasFinancialHistory(db, tx) {
+    if (!tx) return false;
+    if (+tx.campaignNumber > 0) return true;
+    if (tx.metaBindingStatus && tx.metaBindingStatus !== 'unbound') return true;
+    if (String(tx.metaCampaignId || '').trim()) return true;
+    const hit = list => (list || []).some(r => r && r.campaignId === tx.id);
+    return hit(db.deposits) || hit(db.expenseEvents) || hit(db.expenseAllocations) ||
+      (db.unmatchedExpenses || []).some(r => r && r.assignedCampaignId === tx.id);
+  }
+  function protectedError(what) {
+    return bridgeError('financial-history-protected',
+      what + ' — this campaign has deposit lots / expense events / a Meta binding / an assigned CAMP number, so paid, rate, margin and used are never overwritten directly. Safe path: add_topup for new money, set_total_spend (Meta-ID addressed) for a spend correction, bind_meta_campaign for binding, or the correction flow in the app. Nothing was changed.');
+  }
+  /* Eligible automated-spend campaigns for a Page name (dual mode):
+     settlement Running + lifecycle Running + identity not needs-review,
+     across every customer carrying that Page. Exactly one may match. */
+  function eligiblePageCampaigns(db, CM, page) {
+    const out = [];
+    for (const c of db.customers || []) {
+      if (normPage(c.page) !== normPage(page)) continue;
+      if (c.identityReviewStatus === 'needs-review') continue;
+      for (const tx of db.tx || []) {
+        if (tx.customerId !== c.id) continue;
+        if (tx.identityReviewStatus === 'needs-review') continue;
+        if (!CM.expenseEligibility(tx, 'automated').ok) continue;
+        out.push({ customer: c, tx });
+      }
+    }
+    return out;
+  }
+  function unmatchedResult(db, deps, CM, args, reason, amountUsd, dailyTotalUsd, extra) {
+    ensurePhase2Collections(db);
+    const un = CM.createUnmatched(db, {
+      expenseDate: args.date || deps.Core.todayISO(),
+      amountUsd, dailyTotalUsd: dailyTotalUsd == null ? null : dailyTotalUsd,
+      metaCampaignId: String(args.metaCampaignId || '').trim(),
+      metaAdAccountId: String(args.metaAdAccountId || '').trim(),
+      metaCampaignName: args.metaCampaignName || '',
+      reason, source: 'bridge', sourceCommandId: (deps && deps.commandId) || '',
+      dedupKey: [String(args.metaCampaignId || '').trim(), String(args.metaAdAccountId || '').trim(), args.date || '', args.campaign || ''].join('|')
+    }, { actor: actor(deps), idempotencyKey: cmdKey(deps, 'unmatched'), now: deps.nowISO });
+    return {
+      result: {
+        unmatched: true, assigned: false, reason,
+        unmatchedId: un.record ? un.record.id : '',
+        unmatchedStatus: un.record ? un.record.status : 'pending',
+        duplicate: !!un.duplicate,
+        amountUsd: r2(amountUsd),
+        dailyTotalUsd: dailyTotalUsd == null ? null : r2(dailyTotalUsd),
+        date: args.date || deps.Core.todayISO(),
+        spendMatchMode: spendMatchMode(db),
+        warning: 'UNMATCHED — spend was NOT assigned to any campaign; it is held in the unmatched review area (' + reason + '). Fix the binding/mapping, then resolve_unmatched.',
+        ...(extra || {})
+      },
+      changed: !un.duplicate, outbox: un.changed || []
+    };
+  }
+
   function execAddDailySpend(db, args, deps) {
     const Core = deps.Core, SpendImport = deps.SpendImport;
     const amount = Math.round((+args.amount || 0) * 100) / 100;
     if (!isFinite(amount) || amount <= 0) throw bridgeError('invalid-amount', 'amount must be a number greater than 0 (got: ' + JSON.stringify(args.amount) + ')');
-    /* MCP-র মতোই: বৈধ YYYY-MM-DD হলে সেটাই, না হলে আজ (লোকাল)।
-       Bridge-এর validate আগেই বৈধ তারিখ চায়, তাই bridge পথে
-       ডিফল্ট কখনো লাগে না — MCP পথে লাগে (সেখানে date ঐচ্ছিক)। */
     const date = (typeof args.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.date)) ? args.date : Core.todayISO();
-    const target = deps.resolveSpendCustomer(db, args);
+    const mode = spendMatchMode(db);
+    const isMeta = args.metaCampaignId !== undefined || args.metaAdAccountId !== undefined;
+    if (isMeta && args.campaign !== undefined) throw bridgeError('invalid-args', 'add_daily_spend: never mix Page (campaign) and Meta ID keys in one command');
+    ensurePhase2Collections(db);
+
+    /* ---- Meta-ID addressing (any mode): exact resolver, daily-total
+       delta/dedup, overspend guard; any failure -> unmatched review,
+       never a guess and never a silent error. ---- */
+    if (isMeta) {
+      const CM = campaignModel(deps);
+      if (typeof args.metaCampaignId !== 'string' || typeof args.metaAdAccountId !== 'string') {
+        throw bridgeError('invalid-args', 'add_daily_spend: metaCampaignId and metaAdAccountId must both be strings');
+      }
+      /* First Meta-ID write for a date that already has a legacy
+         {date, source:'mcp'} entry: that entry is the previous daily
+         total — upgrade its identity so the delta is not double-added.
+         Only after the resolver proves the binding. */
+      const resolved = CM.resolveMetaExpense(db, {
+        metaCampaignId: args.metaCampaignId, metaAdAccountId: args.metaAdAccountId,
+        expectedCampaignId: args.expectedCampaignId, expenseDate: date
+      });
+      if (resolved.ok) {
+        const tx0 = resolved.tx;
+        const hasMetaEntry = (tx0.spendLog || []).some(e => e && e.date === date && String(e.source || '') === SPEND_SOURCE &&
+          String(e.metaCampaignId || '').trim() === args.metaCampaignId.trim());
+        if (!hasMetaEntry) {
+          const legacy = (tx0.spendLog || []).find(e => e && e.date === date && String(e.source || '') === SPEND_SOURCE && !String(e.metaCampaignId || '').trim());
+          if (legacy) {
+            legacy.metaCampaignId = args.metaCampaignId.trim();
+            legacy.metaAdAccountId = args.metaAdAccountId.trim();
+            legacy.campaignId = tx0.id;
+            legacy.bindingVersion = 2;
+          }
+        }
+      }
+      const r = CM.recordAutomatedMetaSpend(db, {
+        date, dailyTotalUsd: amount,
+        metaCampaignId: args.metaCampaignId, metaAdAccountId: args.metaAdAccountId,
+        metaCampaignName: args.metaCampaignName || '',
+        expectedCampaignId: args.expectedCampaignId,
+        allowOverspend: !!args.allowOverspend,
+        source: SPEND_SOURCE, sourceCommandId: (deps && deps.commandId) || ''
+      }, { actor: actor(deps), idempotencyKey: cmdKey(deps, 'meta-spend'), now: deps.nowISO });
+      if (!r.ok) {
+        return {
+          result: {
+            unmatched: true, assigned: false, reason: r.reason,
+            unmatchedId: r.record ? r.record.id : '',
+            unmatchedStatus: r.record ? r.record.status : 'pending',
+            date, amountUsd: amount, dailyTotalUsd: amount,
+            metaCampaignId: args.metaCampaignId.trim(), metaAdAccountId: args.metaAdAccountId.trim(),
+            spendMatchMode: mode, matchMode: 'meta-id',
+            warning: 'UNMATCHED — spend was NOT assigned to any campaign; it is held in the unmatched review area (' + r.reason + '). Fix the binding/mapping, then resolve_unmatched.'
+          },
+          changed: true, outbox: r.changed || []
+        };
+      }
+      const tx = r.tx;
+      const c = (db.customers || []).find(x => x.id === tx.customerId);
+      const after = Core.calcTx(tx, db.settings);
+      tx.updatedAt = deps.nowISO || new Date().toISOString();
+      return {
+        result: {
+          customer: c ? { code: displayCode(CM, c), name: c.name } : null,
+          transactionId: tx.id, date, amountAddedUsd: r2(r.delta || 0),
+          dailyTotalUsd: amount, previousDailyTotalUsd: r2(r.previousDailyTotalUsd || 0),
+          usedUsd: r2(after.used), remainingUsd: r2(after.remaining),
+          status: after.status, dueBdt: r2(Math.max(0, -after.remaining) * Core.customerRate(db.settings)),
+          overspend: after.remaining < -Core.EPS, duplicate: !!r.duplicate,
+          spendMatchMode: mode, matchMode: 'meta-id',
+          ...campaignSummaryFields(CM, tx)
+        },
+        changed: !r.duplicate, outbox: r.duplicate ? [] : (r.changed || [{ type: 'tx', id: tx.id }])
+      };
+    }
+
+    /* ---- Legacy Page addressing, governed by spendMatchMode ---- */
+    if (mode === 'meta-id-only') {
+      const CM = campaignModel(deps);
+      return unmatchedResult(db, deps, CM, { ...args, date }, 'no-match', amount, amount, {
+        matchMode: 'legacy-page-rejected', campaign: args.campaign,
+        warning: 'UNMATCHED — spendMatchMode is meta-id-only: Page-name spend is rejected to the unmatched review area, never assigned. Resend with metaCampaignId + metaAdAccountId + expectedCampaignId.'
+      });
+    }
+    let target;
+    let warning = null;
+    if (mode === 'dual') {
+      const CM = campaignModel(deps);
+      const eligible = eligiblePageCampaigns(db, CM, args.campaign);
+      if (eligible.length !== 1) {
+        return unmatchedResult(db, deps, CM, { ...args, date }, eligible.length ? 'duplicate-binding' : 'no-match', amount, amount, {
+          matchMode: 'legacy-page', campaign: args.campaign, eligibleCampaigns: eligible.map(e => e.tx.id),
+          warning: 'UNMATCHED — dual mode: legacy Page spend must resolve to exactly one eligible Running campaign; found ' + eligible.length + ' for Page "' + args.campaign + '". Nothing was assigned; resend Meta-ID addressed or resolve_unmatched after fixing the mapping.'
+        });
+      }
+      target = eligible[0];
+      warning = 'LEGACY-PAGE-MATCH (dual mode) — spend matched by Page name "' + args.campaign + '" to exactly one eligible campaign. This path is temporary: switch the sender to metaCampaignId + metaAdAccountId + expectedCampaignId.';
+    } else {
+      target = deps.resolveSpendCustomer(db, args);
+    }
     const c = target.customer, tx = target.tx;
     if (!c || !tx) throw bridgeError('invalid-args', 'add_daily_spend needs a customer with a Running transaction');
     const before = Core.calcTx(tx, db.settings);
-    /* নির্ধারিত পরিচয় {date, source:'mcp'} — একই দিনের খরচ দুইবার
-       লেখা হলেও (চক্র আবার চললে, বা MCP + bridge দুই পথে লেখা হলে)
-       টাকা দুইবার যোগ হয় না; অঙ্ক বদলালে শুধু পার্থক্যটুকু যোগ হয়। */
-    const prevEntry = (tx.spendLog || []).find(e => e && e.date === date && String(e.source || '') === SPEND_SOURCE);
+    const prevEntry = (tx.spendLog || []).find(e => e && e.date === date && String(e.source || '') === SPEND_SOURCE && !String(e.metaCampaignId || '').trim());
     const prevAmt = prevEntry ? (+prevEntry.amount || 0) : 0;
     const delta = Math.round((amount - prevAmt) * 100) / 100;
+    const CM2 = tryCampaignModel(deps);
     if (delta === 0 && prevEntry) {
       return {
         result: {
-          customer: { code: c.code, name: c.name },
+          customer: { code: displayCode(CM2, c), name: c.name },
           transactionId: tx.id, date: date, amountAddedUsd: 0,
           usedUsd: r2(before.used), remainingUsd: r2(before.remaining),
           status: before.status, dueBdt: r2(Math.max(0, -before.remaining) * Core.customerRate(db.settings)),
-          overspend: before.remaining < -Core.EPS, duplicate: true
+          overspend: before.remaining < -Core.EPS, duplicate: true,
+          spendMatchMode: mode, matchMode: 'legacy-page', ...(warning ? { warning } : {}),
+          ...campaignSummaryFields(CM2, tx)
         },
         changed: false, outbox: []
       };
     }
     if (delta > before.remaining + Core.EPS && !args.allowOverspend) {
+      if (mode === 'dual') {
+        return unmatchedResult(db, deps, CM2, { ...args, date }, 'guard-mismatch', delta, amount, {
+          matchMode: 'legacy-page', campaign: args.campaign, transactionId: tx.id,
+          warning: 'UNMATCHED — dual mode legacy Page spend $' + r2(delta).toFixed(2) + ' exceeds remaining $' + r2(before.remaining).toFixed(2) + ' and allowOverspend was not set. Nothing was assigned.'
+        });
+      }
       throw bridgeError('overspend',
         'spend $' + r2(delta).toFixed(2) + ' for ' + date + ' exceeds the remaining balance $' + r2(before.remaining).toFixed(2) +
-        ' for ' + c.code + ' (' + c.name + '). Pass allowOverspend:true to record it anyway (it will create a Due).',
-        { code: 'overspend', customerCode: c.code, transactionId: tx.id, amount: r2(delta), remainingUsd: r2(before.remaining) });
+        ' for ' + displayCode(CM2, c) + ' (' + c.name + '). Pass allowOverspend:true to record it anyway (it will create a Due).',
+        { code: 'overspend', customerCode: displayCode(CM2, c), transactionId: tx.id, amount: r2(delta), remainingUsd: r2(before.remaining) });
     }
-    const applied = SpendImport.applyDatedSpend(tx, date, amount, SPEND_SOURCE);
-    if (!applied.applied) throw bridgeError('invalid-amount', 'could not record spend for ' + date + ' (invalid date or amount)');
+    /* Lot/bound/numbered campaigns record an expense event (FIFO
+       allocations); a plain legacy campaign keeps the exact old
+       applyDatedSpend path. */
+    let outbox;
+    if (hasFinancialHistory(db, tx)) {
+      if (!CM2) throw bridgeError('campaign-model-unavailable', 'Phase 2 campaign model is not loaded — campaign-model.js must load before bridge-commands.js');
+      const ev = CM2.recordExpense(db, {
+        tx, amountUsd: delta, kind: 'automated-daily-delta', date,
+        actor: actor(deps), source: SPEND_SOURCE, mode: 'automated',
+        dedupKey: ['', '', date, SPEND_SOURCE].join('|'),
+        idempotencyKey: cmdKey(deps, 'page-spend'),
+        sourceCommandId: (deps && deps.commandId) || '',
+        createOpeningIfNeeded: true,
+        spendLogEntry: { date, amount, source: SPEND_SOURCE, campaignId: tx.id },
+        now: deps.nowISO, reason: warning || ''
+      });
+      if (!ev.ok) throw bridgeError(ev.error || 'execution-failed', 'could not record spend: ' + (ev.error || 'unknown'));
+      outbox = ev.changed || [{ type: 'tx', id: tx.id }];
+      if (warning) {
+        const audit = CM2.appendAudit(db, { action: 'spend.legacy-page-match', entityType: 'campaign', entityId: tx.id, customerId: c.id, campaignId: tx.id, newValue: { page: args.campaign, date, amount, delta }, reason: warning, actor: actor(deps), sourceCommandId: (deps && deps.commandId) || '', idempotencyKey: cmdKey(deps, 'legacy-page-audit'), now: deps.nowISO });
+        outbox = CM2.mergeChanged(outbox, audit.changed);
+      }
+    } else {
+      const applied = SpendImport.applyDatedSpend(tx, date, amount, SPEND_SOURCE);
+      if (!applied.applied) throw bridgeError('invalid-amount', 'could not record spend for ' + date + ' (invalid date or amount)');
+      outbox = [{ type: 'tx', id: tx.id }];
+      if (warning && CM2) {
+        const audit = CM2.appendAudit(db, { action: 'spend.legacy-page-match', entityType: 'campaign', entityId: tx.id, customerId: c.id, campaignId: tx.id, newValue: { page: args.campaign, date, amount, delta: applied.delta }, reason: warning, actor: actor(deps), sourceCommandId: (deps && deps.commandId) || '', idempotencyKey: cmdKey(deps, 'legacy-page-audit'), now: deps.nowISO });
+        outbox = CM2.mergeChanged(outbox, audit.changed);
+      }
+    }
     tx.updatedAt = deps.nowISO || new Date().toISOString();
     const after = Core.calcTx(tx, db.settings);
     return {
       result: {
-        customer: { code: c.code, name: c.name },
-        transactionId: tx.id, date: date, amountAddedUsd: r2(applied.delta),
+        customer: { code: displayCode(CM2, c), name: c.name },
+        transactionId: tx.id, date: date, amountAddedUsd: r2(delta),
         usedUsd: r2(after.used), remainingUsd: r2(after.remaining),
         status: after.status, dueBdt: r2(Math.max(0, -after.remaining) * Core.customerRate(db.settings)),
-        overspend: after.remaining < -Core.EPS, duplicate: false
+        overspend: after.remaining < -Core.EPS, duplicate: false,
+        spendMatchMode: mode, matchMode: 'legacy-page', ...(warning ? { warning } : {}),
+        ...campaignSummaryFields(CM2, tx)
       },
-      changed: true, outbox: [{ type: 'tx', id: tx.id }]
+      changed: true, outbox
     };
   }
 
   function execAddCustomer(db, args, deps) {
     const Core = deps.Core;
+    const CM = campaignModel(deps);
+    ensurePhase2Collections(db);
     const custName = String(args.name || '').trim();
     if (!custName) throw bridgeError('invalid-args', 'add_customer needs a name');
     const dup = (db.customers || []).find(x => (x.name || '').toLowerCase() === custName.toLowerCase());
-    if (dup) throw bridgeError('duplicate-customer', 'a customer named "' + custName + '" already exists (' + dup.code + ') — use that customer instead of adding a duplicate', { code: 'duplicate', existingCode: dup.code });
+    if (dup) throw bridgeError('duplicate-customer', 'a customer named "' + custName + '" already exists (' + displayCode(CM, dup) + ') — use that customer instead of adding a duplicate', { code: 'duplicate', existingCode: displayCode(CM, dup) });
+    /* Phase 2 pending-number flow: NO final CUST code is allocated
+       locally (nextCustId is retired as an allocator). The customer is
+       CUST-pending until the Firestore reservation assigns a number;
+       the stable reservation request id is retained for audit/retry. */
+    const page = String(args.page || args.defaultPage || '').trim();
     const nc = {
-      id: Core.uid(), code: Core.nextCustId(db), name: custName,
-      page: String(args.page || '').trim(), phone: String(args.phone || '').trim()
+      id: Core.uid(), code: '', codeStatus: 'pending-sync', name: custName,
+      page, pageUrl: String(args.pageUrl || args.defaultPageUrl || '').trim(),
+      defaultPage: String(args.defaultPage || page).trim(),
+      defaultPageUrl: String(args.defaultPageUrl || args.pageUrl || '').trim(),
+      phone: String(args.phone || '').trim(), carriedForward: [],
+      identityVersion: 2, updatedAt: deps.nowISO || new Date().toISOString()
     };
+    CM.preparePendingCustomer(nc);
     db.customers.push(nc);
+    const audit = CM.appendAudit(db, { action: 'customer.create-pending', entityType: 'customer', entityId: nc.id, customerId: nc.id, newValue: { name: nc.name, codeStatus: nc.codeStatus, numberReservationRequestId: nc.numberReservationRequestId }, actor: actor(deps), sourceCommandId: (deps && deps.commandId) || '', idempotencyKey: cmdKey(deps, 'add-customer-audit'), now: deps.nowISO });
     return {
-      result: { code: nc.code, id: nc.id, name: nc.name, page: nc.page, phone: nc.phone },
-      changed: true, outbox: [{ type: 'customers', id: nc.id }]
+      result: {
+        code: displayCode(CM, nc), codeStatus: nc.codeStatus,
+        numberReservationRequestId: nc.numberReservationRequestId,
+        id: nc.id, name: nc.name, page: nc.page, pageUrl: nc.pageUrl, phone: nc.phone
+      },
+      changed: true, outbox: CM.mergeChanged([{ type: 'customers', id: nc.id }], audit.changed)
     };
   }
 
@@ -546,7 +912,9 @@
   function resolveCustomerByCodeOrPage(db, ref) {
     const q = String(ref || '').trim();
     if (!q) throw bridgeError('invalid-args', 'customer reference is empty');
-    const byCode = (db.customers || []).find(c => String(c.code || '').trim().toLowerCase() === q.toLowerCase());
+    const byId = (db.customers || []).find(c => c.id === q);
+    if (byId) return byId;
+    const byCode = (db.customers || []).find(c => String(c.code || '').trim() && String(c.code || '').trim().toLowerCase() === q.toLowerCase());
     if (byCode) return byCode;
     const matches = (db.customers || []).filter(c => normPage(c.page) === normPage(q));
     if (!matches.length) throw bridgeError('customer-not-found', 'no customer with code or Page "' + q + '"');
@@ -554,7 +922,11 @@
     return matches[0];
   }
   function customerPublic(c) {
-    return { code: c.code, id: c.id, name: c.name, page: c.page || '', pageUrl: c.pageUrl || '', phone: c.phone || '' };
+    return {
+      code: c.code || 'CUST-pending', codeStatus: c.codeStatus || (c.code ? 'assigned' : 'pending-sync'),
+      id: c.id, name: c.name, page: c.page || '', pageUrl: c.pageUrl || '',
+      defaultPage: c.defaultPage || '', defaultPageUrl: c.defaultPageUrl || '', phone: c.phone || ''
+    };
   }
 
   function execUpdateCustomer(db, args, deps) {
@@ -563,123 +935,246 @@
     if (args.name !== undefined) {
       const nm = String(args.name).trim();
       const dup = (db.customers || []).find(x => x.id !== c.id && (x.name || '').toLowerCase() === nm.toLowerCase());
-      if (dup) throw bridgeError('duplicate-customer', 'a customer named "' + nm + '" already exists (' + dup.code + ') — rename to a different name', { code: 'duplicate', existingCode: dup.code });
+      if (dup) throw bridgeError('duplicate-customer', 'a customer named "' + nm + '" already exists (' + (dup.code || 'CUST-pending') + ') — rename to a different name', { code: 'duplicate', existingCode: dup.code || 'CUST-pending' });
       changed.name = { from: c.name, to: nm }; c.name = nm;
     }
     if (args.page !== undefined) { changed.page = { from: c.page || '', to: String(args.page).trim() }; c.page = String(args.page).trim(); }
     if (args.pageUrl !== undefined) { changed.pageUrl = { from: c.pageUrl || '', to: String(args.pageUrl).trim() }; c.pageUrl = String(args.pageUrl).trim(); }
     if (args.phone !== undefined) { changed.phone = { from: c.phone || '', to: String(args.phone).trim() }; c.phone = String(args.phone).trim(); }
+    if (args.defaultPage !== undefined) { changed.defaultPage = { from: c.defaultPage || '', to: String(args.defaultPage).trim() }; c.defaultPage = String(args.defaultPage).trim(); }
+    if (args.defaultPageUrl !== undefined) { changed.defaultPageUrl = { from: c.defaultPageUrl || '', to: String(args.defaultPageUrl).trim() }; c.defaultPageUrl = String(args.defaultPageUrl).trim(); }
     c.updatedAt = deps.nowISO || new Date().toISOString();
     return { result: { customer: customerPublic(c), changed }, changed: true, outbox: [{ type: 'customers', id: c.id }] };
   }
 
   function execAddTransaction(db, args, deps) {
     const Core = deps.Core;
+    const CM = campaignModel(deps);
+    ensurePhase2Collections(db);
     const c = resolveCustomerByCodeOrPage(db, args.customer);
-    /* v2.7.1 — depositType 'carry': only a campaign created this way
-       USES the held fund; a regular-funded campaign leaves it
-       untouched. The chosen held credit (the single entry, or the
-       one named by sourceTxId) is taken in FULL; its source
-       finalizes to Completed with Received = Used and Paid = the BDT
-       of the used dollars. */
+    const now = deps.nowISO || new Date().toISOString();
+    const page = String(args.page !== undefined ? args.page : (c.page || c.defaultPage || '')).trim();
+    function newCampaignShell(extra) {
+      const nt = {
+        id: Core.uid(), createdAt: now,
+        date: args.date || Core.todayISO(), customerId: c.id, page,
+        pageUrl: String(args.pageUrl !== undefined ? args.pageUrl : (c.pageUrl || c.defaultPageUrl || '')).trim(),
+        pageId: String(args.pageId || '').trim(),
+        campaignName: String(args.campaignName || '').trim(),
+        country: String(args.country || '').trim(),
+        used: 0, status: 'Running', lifecycleStatus: 'Running',
+        note: String(args.note || '').trim(),
+        metaCampaignId: '', metaCampaignName: '', metaAdAccountId: '', metaAdAccountName: '',
+        metaCountries: [], metaBindingStatus: 'unbound',
+        updatedAt: now, ...(extra || {})
+      };
+      /* CAMP-pending until the reservation assigns a number; binding,
+         receipt and WhatsApp stay blocked while pending (D2). */
+      CM.preparePendingCampaign(nt);
+      return nt;
+    }
+    /* depositType 'carry': only a campaign created this way USES the
+       held fund. Slice path (lot campaigns) creates one target lot per
+       FIFO slice and finalizes the source; legacy held entries keep
+       the aggregate split (CM.consumeCarryForward delegates to
+       Core.consumeHeldEntry + Core.finalizeCarriedSources there). Cross-business transfer needs explicit
+       confirmation + reason, checked BEFORE anything mutates. */
     if (args.depositType === 'carry') {
+      if (args.paid !== undefined || args.rate !== undefined) throw bridgeError('invalid-args', 'add_transaction: depositType "carry" takes no paid/rate — the BDT comes from the carried source');
       const entries = Core.heldEntries(c);
       const sourceTxId = args.sourceTxId || (entries.length === 1 ? entries[0].sourceTxId : undefined);
       if (!sourceTxId) throw bridgeError('invalid-args', 'add_transaction: depositType "carry" needs sourceTxId — the customer has ' + entries.length + ' held credit(s), pick one (use get_data to list them)');
-      const split = Core.carryForwardSplit(db, c, sourceTxId);
+      const split = CM.carryForwardSplit(db, c, sourceTxId);
       if (!split.ok) throw bridgeError('invalid-args', 'add_transaction: no held credit for sourceTxId "' + sourceTxId + '"');
-      const use = Core.consumeHeldEntry(db, c, sourceTxId);
-      if (!use.ok) throw bridgeError('invalid-args', 'add_transaction: could not use the held credit for sourceTxId "' + sourceTxId + '"');
-      const nt = {
-        id: Core.uid(), createdAt: deps.nowISO || new Date().toISOString(),
-        date: args.date || Core.todayISO(), customerId: c.id, page: c.page || '',
+      const sourceTx = (db.tx || []).find(x => x.id === sourceTxId);
+      const crossBusiness = !!(sourceTx && String(sourceTx.page || '').trim() && page && String(sourceTx.page).trim() !== page);
+      if (crossBusiness && (!args.crossBusinessConfirmed || !String(args.reason || '').trim())) {
+        throw bridgeError('cross-business-confirmation-required',
+          'add_transaction: carry-forward from "' + String(sourceTx.page).trim() + '" to "' + page + '" crosses businesses — pass crossBusinessConfirmed:true and a reason, with source/target shown to the user first. Nothing was changed.');
+      }
+      const nt = newCampaignShell({
         paid: split.paid, rate: split.rate, marginPct: split.marginPct,
-        used: 0, status: 'Running', note: String(args.note || '').trim(), carriedFrom: use.sources
-      };
+        marginExplicit: split.marginExplicit === true,
+        carriedFrom: split.sources
+      });
       db.tx.push(nt);
-      const finalized = Core.finalizeCarriedSources(db, use.sources);
+      const consumed = CM.consumeCarryForward(db, c, sourceTxId, nt, {
+        actor: actor(deps), crossBusiness, crossBusinessConfirmed: !!args.crossBusinessConfirmed,
+        reason: args.reason || '', date: nt.date, now: deps.nowISO,
+        idempotencyKey: cmdKey(deps, 'carry-consume')
+      });
+      if (!consumed.ok) {
+        db.tx = db.tx.filter(x => x.id !== nt.id);
+        throw bridgeError(consumed.error || 'execution-failed', 'add_transaction: could not use the held credit (' + (consumed.error || 'unknown') + ')');
+      }
       const k = Core.calcTx(nt, db.settings);
       return {
         result: {
-          transactionId: nt.id, customer: { code: c.code, name: c.name },
+          transactionId: nt.id, customer: { code: displayCode(CM, c), name: c.name },
           date: nt.date, paid: nt.paid, rate: nt.rate,
           dollars: r2(k.dollars), remainingUsd: r2(k.remaining), status: k.status,
-          depositType: 'carry',
-          carriedFrom: use.sources.map(s => ({ amount: s.amount, sourceTxId: s.sourceTxId, sourceName: s.sourceName })),
-          finalizedSourceIds: finalized.map(f => f.id)
+          depositType: 'carry', crossBusiness,
+          carriedFrom: (consumed.sources || split.sources).map(sx => ({ amount: sx.amount, sourceTxId: sx.sourceTxId, sourceName: sx.sourceName || '' })),
+          finalizedSourceIds: (consumed.finalized || []).map(f => f.id),
+          depositLotIds: (consumed.targetLots || []).map(l => l.id),
+          ...campaignSummaryFields(CM, nt)
         },
-        changed: true, outbox: [{ type: 'tx', id: nt.id }, { type: 'customers', id: c.id }].concat(finalized.map(f => ({ type: 'tx', id: f.id })))
+        changed: true,
+        outbox: CM.mergeChanged([{ type: 'tx', id: nt.id }, { type: 'customers', id: c.id }], consumed.changed)
       };
     }
-    const nt = {
-      id: Core.uid(), createdAt: deps.nowISO || new Date().toISOString(),
-      date: args.date || Core.todayISO(), customerId: c.id, page: c.page || '',
-      paid: +args.paid, rate: +args.rate, marginPct: +((db.settings || {}).marginPct || 0),
-      used: 0, status: 'Running', note: String(args.note || '').trim()
-    };
+    const marginPct = args.marginPct !== undefined ? +args.marginPct : +((db.settings || {}).marginPct || 0);
+    const nt = newCampaignShell({
+      paid: +args.paid, rate: +args.rate, marginPct, marginExplicit: true
+    });
     db.tx.push(nt);
+    /* Initial deposit lot — the campaign's money history starts here;
+       tx.paid/rate/marginPct are its reconciled projection. */
+    const lot = CM.recordDepositLot(db, {
+      tx: nt, kind: 'initial', paidBdt: +args.paid, marginPct, marginExplicit: true,
+      rate: +args.rate, date: nt.date, actor: actor(deps),
+      note: nt.note, reason: args.reason || '',
+      idempotencyKey: cmdKey(deps, 'initial-lot'), now: deps.nowISO, settleDue: false
+    });
+    if (!lot.ok) {
+      db.tx = db.tx.filter(x => x.id !== nt.id);
+      throw bridgeError(lot.error || 'execution-failed', 'add_transaction: could not record the initial deposit lot (' + (lot.error || 'unknown') + ')');
+    }
     const k = Core.calcTx(nt, db.settings);
     return {
       result: {
-        transactionId: nt.id, customer: { code: c.code, name: c.name },
-        date: nt.date, paid: nt.paid, rate: nt.rate,
-        dollars: r2(k.dollars), remainingUsd: r2(k.remaining), status: k.status
+        transactionId: nt.id, customer: { code: displayCode(CM, c), name: c.name },
+        date: nt.date, paid: nt.paid, rate: nt.rate, marginPct: nt.marginPct,
+        dollars: r2(k.dollars), remainingUsd: r2(k.remaining), status: k.status,
+        depositType: 'regular', depositLotId: lot.record ? lot.record.id : '',
+        ...campaignSummaryFields(CM, nt)
       },
-      changed: true, outbox: [{ type: 'tx', id: nt.id }]
+      changed: true, outbox: CM.mergeChanged([{ type: 'tx', id: nt.id }], lot.changed)
     };
   }
 
   function execUpdateTransaction(db, args, deps) {
     const Core = deps.Core;
-    /* v2.5.5 — defense in depth: the executor validates the status too
-       (commands normally come via parseCommandFile, which validates
-       first — but a direct executeCommand call must not write a bad
-       status either). */
+    const CM = campaignModel(deps);
+    ensurePhase2Collections(db);
     if (args.status !== undefined && (typeof args.status !== 'string' || !TX_STATUSES.includes(args.status))) throw bridgeError('invalid-args', 'update_transaction: status must be one of ' + TX_STATUSES.join(', ') + ' (got: ' + JSON.stringify(args.status) + ')');
+    if (args.lifecycleStatus !== undefined && !LIFECYCLE_STATUSES.includes(args.lifecycleStatus)) throw bridgeError('invalid-args', 'update_transaction: lifecycleStatus must be one of ' + LIFECYCLE_STATUSES.join(', '));
     const tx = (db.tx || []).find(x => x.id === args.id);
     if (!tx) throw bridgeError('not-found', 'no transaction with id "' + args.id + '" (use get_data to list transaction ids)');
-    const changed = {};
-    if (args.paid !== undefined) { changed.paid = { from: +tx.paid || 0, to: +args.paid }; tx.paid = +args.paid; }
-    if (args.rate !== undefined) { changed.rate = { from: +tx.rate || 0, to: +args.rate }; tx.rate = +args.rate; }
-    if (args.date !== undefined) { changed.date = { from: tx.date || '', to: args.date }; tx.date = args.date; }
-    if (args.note !== undefined) { changed.note = { from: tx.note || '', to: String(args.note).trim() }; tx.note = String(args.note).trim(); }
-    if (args.status !== undefined) {
-      changed.status = { from: tx.status || '', to: args.status };
-      /* v2.7.1 — Carry Forward is a HOLDING status: the campaign
-         keeps its ORIGINAL numbers; the leftover is HELD (not moved)
-         until a new campaign actually USES it. The leftover is
-         validated from the NEW values BEFORE anything is mutated —
-         a $0 leftover cannot be carried. Flipping away (or
-         re-holding) voids the old held entry first; the re-hold
-         below adds the current leftover. */
-      if (args.status === 'Carry Forward') {
-        const lf = Core.carryForwardLeftover(tx, db.settings);
-        if (!(lf > 0)) throw bridgeError('invalid-args', 'update_transaction: no leftover to carry forward (remaining $' + lf.toFixed(2) + ')');
-      }
-      if (tx.status === 'Carry Forward') Core.voidCarryForward(db, tx);
-      tx.status = args.status;
+    const c = (db.customers || []).find(x => x.id === tx.customerId);
+    const isProtected = hasFinancialHistory(db, tx);
+    /* D3: once lots/events/binding/CAMP number exist, money fields are
+       never direct-overwritten — fail loud with the safe path, change
+       nothing. Legacy no-history campaigns keep the old edit. */
+    const moneyFields = ['paid', 'rate', 'marginPct', 'used'].filter(k => args[k] !== undefined);
+    if (isProtected && moneyFields.length) throw protectedError('update_transaction cannot overwrite ' + moneyFields.join(', '));
+    const nextStatus = args.status !== undefined ? args.status : (tx.status || 'Running');
+    const nextLifecycle = args.lifecycleStatus;
+    if (nextLifecycle === 'Archived') {
+      if (args.confirmed !== true) throw bridgeError('confirm-required', 'update_transaction: archiving needs confirmed:true (history is preserved; unarchive returns to Completed)');
+      if (nextStatus !== 'Completed' && nextStatus !== 'Carry Forward') throw bridgeError('invalid-args', 'update_transaction: only a Completed or finalized Carry Forward campaign can be archived');
     }
-    /* Re-hold: a Carry Forward campaign's held amount must match its
-       current leftover — paid/rate/status may have changed in this
-       same command. */
-    if (tx.status === 'Carry Forward') {
-      const r = Core.applyCarryForward(db, tx);
+    if (nextLifecycle === 'Completed' && nextStatus !== 'Completed' && nextStatus !== 'Carry Forward') throw bridgeError('invalid-args', 'update_transaction: lifecycleStatus Completed conflicts with status ' + nextStatus + ' — complete the campaign (status Completed) or keep lifecycle Running/Paused');
+    if ((nextLifecycle === 'Running' || nextLifecycle === 'Paused') && (nextStatus === 'Completed' || nextStatus === 'Carry Forward') && CM.lifecycleOf(tx) !== 'Archived') throw bridgeError('invalid-args', 'update_transaction: lifecycleStatus ' + nextLifecycle + ' conflicts with status ' + nextStatus + ' — reopen first (status Running), then set lifecycle');
+    /* Carry-forward leftover is validated on prospective values BEFORE
+       anything mutates. */
+    if (nextStatus === 'Carry Forward' && (args.status !== undefined || moneyFields.length)) {
+      const prospective = { ...tx };
+      for (const k of moneyFields) prospective[k] = +args[k];
+      if (args.marginPct !== undefined) prospective.marginExplicit = true;
+      const lf = CM.hasLots(db, tx.id)
+        ? CM.remainingSlices(db, tx).reduce((sum, x) => sum + x.dollars, 0)
+        : Core.carryForwardLeftover(prospective, db.settings);
+      if (!(lf > Core.EPS)) throw bridgeError('invalid-args', 'update_transaction: no leftover to carry forward (remaining $' + r2(lf).toFixed(2) + ')');
+    }
+    const changed = {};
+    let outbox = [{ type: 'tx', id: tx.id }];
+    const setField = (key, value) => { changed[key] = { from: tx[key] === undefined ? '' : tx[key], to: value }; tx[key] = value; };
+    if (args.paid !== undefined) setField('paid', +args.paid);
+    if (args.rate !== undefined) setField('rate', +args.rate);
+    if (args.marginPct !== undefined) { setField('marginPct', +args.marginPct); tx.marginExplicit = true; }
+    if (args.used !== undefined) setField('used', +args.used);
+    if (args.date !== undefined) setField('date', args.date);
+    if (args.note !== undefined) setField('note', String(args.note).trim());
+    if (args.campaignName !== undefined) setField('campaignName', String(args.campaignName).trim());
+    if (args.country !== undefined) setField('country', String(args.country).trim());
+    if (args.page !== undefined) setField('page', String(args.page).trim());
+    if (args.pageUrl !== undefined) setField('pageUrl', String(args.pageUrl).trim());
+    if (args.pageId !== undefined) setField('pageId', String(args.pageId).trim());
+
+    const wasCf = tx.status === 'Carry Forward';
+    if (args.status !== undefined && args.status !== tx.status) {
+      changed.status = { from: tx.status || '', to: args.status };
+      if (wasCf) {
+        const v = CM.voidCarryForward(db, tx, { actor: actor(deps), reason: args.reason || '', idempotencyKey: cmdKey(deps, 'void-carry'), now: deps.nowISO });
+        outbox = CM.mergeChanged(outbox, v.changed);
+      }
+      if (args.status === 'Carry Forward') {
+        const r = CM.applyCarryForward(db, tx, { actor: actor(deps), reason: args.reason || '', idempotencyKey: cmdKey(deps, 'hold-carry'), now: deps.nowISO });
+        if (!r.ok) throw bridgeError('invalid-args', 'update_transaction: no leftover to carry forward (' + (r.error || 'unknown') + ')');
+        outbox = CM.mergeChanged(outbox, r.changed);
+      } else {
+        tx.status = args.status;
+        if (args.status === 'Completed') tx.lifecycleStatus = 'Completed';
+        else if (args.status === 'Pending') tx.lifecycleStatus = 'Paused';
+        else if (args.status === 'Running' || args.status === 'Due') tx.lifecycleStatus = 'Running';
+      }
+    } else if (tx.status === 'Carry Forward' && moneyFields.length) {
+      /* Legacy re-hold: held amount must match the new leftover. */
+      const v = CM.voidCarryForward(db, tx, { actor: actor(deps), reason: args.reason || '', idempotencyKey: cmdKey(deps, 'void-carry'), now: deps.nowISO });
+      outbox = CM.mergeChanged(outbox, v.changed);
+      const r = CM.applyCarryForward(db, tx, { actor: actor(deps), reason: args.reason || '', idempotencyKey: cmdKey(deps, 'hold-carry'), now: deps.nowISO });
       if (!r.ok) throw bridgeError('invalid-args', 'update_transaction: no leftover to carry forward (remaining $' + Core.calcTx(tx, db.settings).remaining.toFixed(2) + ')');
+      outbox = CM.mergeChanged(outbox, r.changed);
+    }
+    if (nextLifecycle !== undefined && nextLifecycle !== CM.lifecycleOf(tx)) {
+      const from = CM.lifecycleOf(tx);
+      /* setLifecycle also reconciles settlement for Completed/Running;
+         archive/unarchive keep settlement history. When status was set
+         in the same command it already agrees (validated above). */
+      if (!(nextLifecycle === 'Running' && (tx.status === 'Completed' || tx.status === 'Carry Forward') && args.status === undefined && CM.lifecycleOf(tx) === 'Archived')) {
+        const r = CM.setLifecycle(db, tx, nextLifecycle, {
+          actor: actor(deps), confirmed: args.confirmed === true, reason: args.reason || '',
+          idempotencyKey: cmdKey(deps, 'lifecycle'), now: deps.nowISO
+        });
+        if (!r.ok) throw bridgeError(r.error || 'invalid-args', 'update_transaction: lifecycle change rejected (' + (r.error || 'unknown') + ')');
+        outbox = CM.mergeChanged(outbox, r.changed);
+      } else {
+        /* Unarchive: Archived -> Completed settlement display. */
+        const r = CM.setLifecycle(db, tx, 'Completed', {
+          actor: actor(deps), confirmed: true, reason: args.reason || 'Unarchive',
+          idempotencyKey: cmdKey(deps, 'lifecycle'), now: deps.nowISO
+        });
+        if (!r.ok) throw bridgeError(r.error || 'invalid-args', 'update_transaction: unarchive rejected (' + (r.error || 'unknown') + ')');
+        outbox = CM.mergeChanged(outbox, r.changed);
+      }
+      changed.lifecycleStatus = { from, to: tx.lifecycleStatus };
+    }
+    if (isProtected || args.campaignName !== undefined || args.country !== undefined || args.page !== undefined) {
+      const audit = CM.appendAudit(db, {
+        action: 'campaign.update', entityType: 'campaign', entityId: tx.id,
+        customerId: tx.customerId, campaignId: tx.id,
+        oldValue: Object.fromEntries(Object.entries(changed).map(([k, v]) => [k, v.from])),
+        newValue: Object.fromEntries(Object.entries(changed).map(([k, v]) => [k, v.to])),
+        reason: args.reason || '', actor: actor(deps),
+        sourceCommandId: (deps && deps.commandId) || '',
+        idempotencyKey: cmdKey(deps, 'update-audit'), now: deps.nowISO
+      });
+      outbox = CM.mergeChanged(outbox, audit.changed);
     }
     tx.updatedAt = deps.nowISO || new Date().toISOString();
     const k = Core.calcTx(tx, db.settings);
-    const c = (db.customers || []).find(x => x.id === tx.customerId);
-    /* v2.7.1 — carriedForwardUsd is the dollars HELD for THIS
-       campaign (its held entries), not carriedOut (always $0 now). */
-    const heldForTx = c ? Core.heldEntries(c).filter(e => e.sourceTxId === tx.id).reduce((s, e) => s + (+e.amount || 0), 0) : 0;
+    const heldForTx = c ? Core.heldEntries(c).filter(e => e.sourceTxId === tx.id).reduce((sum, e) => sum + (+e.amount || 0), 0) : 0;
+    if (tx.status === 'Carry Forward' || wasCf) outbox = CM.mergeChanged(outbox, [{ type: 'customers', id: tx.customerId }]);
     return {
       result: {
-        transactionId: tx.id, customer: c ? { code: c.code, name: c.name } : null, changed,
+        transactionId: tx.id, customer: c ? { code: displayCode(CM, c), name: c.name } : null, changed,
         paid: k.paid, rate: k.rate, dollars: r2(k.dollars), used: r2(k.used),
-        remainingUsd: r2(k.remaining), status: k.status,
-        carriedForwardUsd: r2(heldForTx), heldCreditUsd: c ? r2(Core.heldCredit(c)) : 0
+        remainingUsd: r2(k.remaining), status: k.status, settlementStatus: tx.status,
+        carriedForwardUsd: r2(heldForTx), heldCreditUsd: c ? r2(Core.heldCredit(c)) : 0,
+        ...campaignSummaryFields(CM, tx)
       },
-      changed: true, outbox: [{ type: 'tx', id: tx.id }].concat(tx.status === 'Carry Forward' || changed.status && changed.status.from === 'Carry Forward' ? [{ type: 'customers', id: tx.customerId }] : [])
+      changed: true, outbox
     };
   }
 
@@ -687,6 +1182,8 @@
     const Core = deps.Core;
     const tx = (db.tx || []).find(x => x.id === args.id);
     if (!tx) throw bridgeError('not-found', 'no transaction with id "' + args.id + '" (use get_data to list transaction ids)');
+    ensurePhase2Collections(db);
+    if (hasFinancialHistory(db, tx)) throw protectedError('delete_transaction is blocked');
     const k = Core.calcTx(tx, db.settings);
     const c = (db.customers || []).find(x => x.id === tx.customerId);
     const deleted = {
@@ -704,9 +1201,16 @@
 
   function execDeleteCustomer(db, args, deps) {
     const c = resolveCustomerByCodeOrPage(db, args.customer);
+    ensurePhase2Collections(db);
     const txs = (db.tx || []).filter(x => x.customerId === c.id);
+    const protectedTxs = txs.filter(x => hasFinancialHistory(db, x));
+    const sliceHeld = (c.carriedForward || []).some(e => e && Array.isArray(e.slices) && e.slices.length);
+    if (protectedTxs.length || sliceHeld) {
+      throw bridgeError('financial-history-protected',
+        'delete_customer is blocked — customer ' + (c.code || 'CUST-pending') + ' has ' + protectedTxs.length + ' campaign(s) with deposit lots / expense events / Meta binding / CAMP number' + (sliceHeld ? ' and held carry-forward slices' : '') + '. Financial history is append-only and is never hard-deleted; archive completed campaigns instead. Nothing was changed.');
+    }
     const deleted = {
-      code: c.code, id: c.id, name: c.name, page: c.page || '',
+      code: c.code || 'CUST-pending', id: c.id, name: c.name, page: c.page || '',
       transactions: txs.length, transactionIds: txs.map(x => x.id)
     };
     db.tx = (db.tx || []).filter(x => x.customerId !== c.id);
@@ -827,22 +1331,206 @@
 
   function execSetTotalSpend(db, args, deps) {
     const Core = deps.Core;
-    const target = deps.resolveSpendCustomer(db, args);
-    const c = target.customer, tx = target.tx;
-    if (!c || !tx) throw bridgeError('invalid-args', 'set_total_spend needs a customer with a Running transaction');
-    const before = Core.calcTx(tx, db.settings);
+    const CM = campaignModel(deps);
+    ensurePhase2Collections(db);
+    const mode = spendMatchMode(db);
     const total = Math.max(0, +args.total || 0);
-    tx.used = total;
+    const date = args.date || Core.todayISO();
+    const isMeta = args.metaCampaignId !== undefined || args.metaAdAccountId !== undefined;
+    if (isMeta && args.campaign !== undefined) throw bridgeError('invalid-args', 'set_total_spend: never mix Page (campaign) and Meta ID keys in one command');
+
+    function applyTotal(c, tx, matchMode, warning) {
+      const before = Core.calcTx(tx, db.settings);
+      let outbox;
+      if (hasFinancialHistory(db, tx) || matchMode === 'meta-id') {
+        /* Exact-campaign correction event (delta vs current used,
+           FIFO consume/release) — never a direct used overwrite.
+           Paused/Pending settling spend needs a reason (§8.3). */
+        const ev = CM.recordExpense(db, {
+          tx, totalUsd: total, kind: 'set-total-delta', date,
+          actor: actor(deps), source: 'bridge-set-total', mode: 'manual',
+          metaCampaignId: String(args.metaCampaignId || tx.metaCampaignId || '').trim(),
+          metaAdAccountId: String(args.metaAdAccountId || tx.metaAdAccountId || '').trim(),
+          idempotencyKey: cmdKey(deps, 'set-total'),
+          sourceCommandId: (deps && deps.commandId) || '',
+          createOpeningIfNeeded: true, reason: args.reason || warning || '', now: deps.nowISO
+        });
+        if (!ev.ok) {
+          if (ev.error === 'reason-required') throw bridgeError('reason-required', 'set_total_spend: campaign is Paused/Pending (settling) — pass a reason for this final-spend correction');
+          throw bridgeError(ev.error || 'execution-failed', 'set_total_spend rejected (' + (ev.error || 'unknown') + ') — Completed/Archived/Carry Forward campaigns cannot receive spend; reopen first if truly needed');
+        }
+        outbox = ev.changed || [{ type: 'tx', id: tx.id }];
+        if (warning) {
+          const audit = CM.appendAudit(db, { action: 'spend.legacy-page-match', entityType: 'campaign', entityId: tx.id, customerId: c.id, campaignId: tx.id, newValue: { page: args.campaign, total }, reason: warning, actor: actor(deps), sourceCommandId: (deps && deps.commandId) || '', idempotencyKey: cmdKey(deps, 'legacy-page-audit'), now: deps.nowISO });
+          outbox = CM.mergeChanged(outbox, audit.changed);
+        }
+      } else {
+        tx.used = total;
+        outbox = [{ type: 'tx', id: tx.id }];
+        if (warning) {
+          const audit = CM.appendAudit(db, { action: 'spend.legacy-page-match', entityType: 'campaign', entityId: tx.id, customerId: c.id, campaignId: tx.id, newValue: { page: args.campaign, total }, reason: warning, actor: actor(deps), sourceCommandId: (deps && deps.commandId) || '', idempotencyKey: cmdKey(deps, 'legacy-page-audit'), now: deps.nowISO });
+          outbox = CM.mergeChanged(outbox, audit.changed);
+        }
+      }
+      tx.updatedAt = deps.nowISO || new Date().toISOString();
+      const after = Core.calcTx(tx, db.settings);
+      return {
+        result: {
+          customer: { code: displayCode(CM, c), name: c.name },
+          transactionId: tx.id, previousUsedUsd: r2(before.used), usedUsd: r2(after.used),
+          remainingUsd: r2(after.remaining), status: after.status,
+          dueBdt: r2(Math.max(0, -after.remaining) * Core.customerRate(db.settings)),
+          spendMatchMode: mode, matchMode, ...(warning ? { warning } : {}),
+          ...campaignSummaryFields(CM, tx)
+        },
+        changed: true, outbox
+      };
+    }
+
+    if (isMeta) {
+      if (typeof args.metaCampaignId !== 'string' || typeof args.metaAdAccountId !== 'string') throw bridgeError('invalid-args', 'set_total_spend: metaCampaignId and metaAdAccountId must both be strings');
+      const metaId = args.metaCampaignId.trim();
+      const matches = (db.tx || []).filter(x => x.metaBindingStatus === 'active' && String(x.metaCampaignId || '').trim() === metaId);
+      let reason = null, tx = null;
+      if (!matches.length) reason = 'no-match';
+      else if (matches.length > 1) reason = 'duplicate-binding';
+      else {
+        tx = matches[0];
+        if (String(tx.metaAdAccountId || '').trim() !== args.metaAdAccountId.trim()) reason = 'account-mismatch';
+        else if (args.expectedCampaignId && args.expectedCampaignId !== tx.id) reason = 'guard-mismatch';
+        else if (tx.identityReviewStatus === 'needs-review') reason = 'identity-needs-review';
+      }
+      if (reason) {
+        return unmatchedResult(db, deps, CM, { ...args, date }, reason, total, null, {
+          matchMode: 'meta-id', totalUsd: total,
+          warning: 'UNMATCHED — set_total_spend was NOT applied to any campaign (' + reason + '); the total is held in the unmatched review area. Fix the binding/guard, then resolve_unmatched or resend.'
+        });
+      }
+      const c = (db.customers || []).find(x => x.id === tx.customerId);
+      return applyTotal(c, tx, 'meta-id', null);
+    }
+
+    if (mode === 'meta-id-only') {
+      return unmatchedResult(db, deps, CM, { ...args, date }, 'no-match', total, null, {
+        matchMode: 'legacy-page-rejected', campaign: args.campaign, totalUsd: total,
+        warning: 'UNMATCHED — spendMatchMode is meta-id-only: Page-name set_total_spend is rejected to the unmatched review area, never applied. Resend Meta-ID addressed.'
+      });
+    }
+    if (mode === 'dual') {
+      const eligible = eligiblePageCampaigns(db, CM, args.campaign);
+      if (eligible.length !== 1) {
+        return unmatchedResult(db, deps, CM, { ...args, date }, eligible.length ? 'duplicate-binding' : 'no-match', total, null, {
+          matchMode: 'legacy-page', campaign: args.campaign, totalUsd: total, eligibleCampaigns: eligible.map(e => e.tx.id),
+          warning: 'UNMATCHED — dual mode: legacy Page set_total_spend must resolve to exactly one eligible Running campaign; found ' + eligible.length + '. Nothing was applied.'
+        });
+      }
+      return applyTotal(eligible[0].customer, eligible[0].tx, 'legacy-page',
+        'LEGACY-PAGE-MATCH (dual mode) — set_total_spend matched by Page name "' + args.campaign + '" to exactly one eligible campaign. Switch the sender to Meta-ID addressing.');
+    }
+    const target = deps.resolveSpendCustomer(db, args);
+    if (!target.customer || !target.tx) throw bridgeError('invalid-args', 'set_total_spend needs a customer with a Running transaction');
+    return applyTotal(target.customer, target.tx, 'legacy-page', null);
+  }
+
+  /* ---------- Phase 2 new commands ---------- */
+  function execAddTopup(db, args, deps) {
+    const Core = deps.Core;
+    const CM = campaignModel(deps);
+    ensurePhase2Collections(db);
+    const tx = (db.tx || []).find(x => x.id === args.campaignId);
+    if (!tx) throw bridgeError('not-found', 'no campaign with id "' + args.campaignId + '" (use get_data to list campaign ids)');
+    if (tx.status === 'Completed' || tx.status === 'Carry Forward' || CM.lifecycleOf(tx) === 'Archived') {
+      throw bridgeError('invalid-args', 'add_topup: campaign is ' + tx.status + '/' + CM.lifecycleOf(tx) + ' — reopen it first, or create a new campaign; a top-up never silently reopens settlement');
+    }
+    const date = args.date || Core.todayISO();
+    const lots = CM.activeLots(db, tx.id);
+    const latestLotDate = lots.reduce((m, l) => (String(l.date || '') > m ? String(l.date) : m), '');
+    if (latestLotDate && date < latestLotDate && !args.backdatedApproved) {
+      const preview = CM.backdatedPreview(db, tx, { paidBdt: +args.paid, marginPct: args.marginPct !== undefined ? +args.marginPct : +((db.settings || {}).marginPct || 0), rate: +args.rate, date });
+      throw bridgeError('backdated-approval-required',
+        'add_topup: date ' + date + ' is before the latest deposit lot (' + latestLotDate + ') — backdated deposits can reallocate FIFO consumption. Preview: used $' + preview.usedUsd + ', due $' + preview.dueBalance + ', wouldReallocate=' + preview.wouldReallocate + '. Resend with backdatedApproved:true only after the user approves this preview.');
+    }
+    const marginPct = args.marginPct !== undefined ? +args.marginPct : +((db.settings || {}).marginPct || 0);
+    const before = Core.calcTx(tx, db.settings);
+    const lot = CM.recordDepositLot(db, {
+      tx, kind: 'topup', paidBdt: +args.paid, marginPct, marginExplicit: true,
+      rate: +args.rate, date, actor: actor(deps), note: String(args.note || '').trim(),
+      reason: args.reason || '', createOpeningIfNeeded: true,
+      backdatedApproved: !!args.backdatedApproved,
+      idempotencyKey: cmdKey(deps, 'topup-lot'), now: deps.nowISO
+    });
+    if (!lot.ok) throw bridgeError(lot.error || 'execution-failed', 'add_topup rejected (' + (lot.error || 'unknown') + ')');
     tx.updatedAt = deps.nowISO || new Date().toISOString();
     const after = Core.calcTx(tx, db.settings);
+    const c = (db.customers || []).find(x => x.id === tx.customerId);
     return {
       result: {
-        customer: { code: c.code, name: c.name },
-        transactionId: tx.id, previousUsedUsd: r2(before.used), usedUsd: r2(after.used),
-        remainingUsd: r2(after.remaining), status: after.status,
-        dueBdt: r2(Math.max(0, -after.remaining) * Core.customerRate(db.settings))
+        transactionId: tx.id, customer: c ? { code: displayCode(CM, c), name: c.name } : null,
+        depositLotId: lot.record ? lot.record.id : '', duplicate: !!lot.duplicate,
+        paid: tx.paid, rate: tx.rate, marginPct: tx.marginPct,
+        dollars: r2(after.dollars), usedUsd: r2(after.used),
+        previousRemainingUsd: r2(before.remaining), remainingUsd: r2(after.remaining),
+        status: after.status, ...campaignSummaryFields(CM, tx)
       },
-      changed: true, outbox: [{ type: 'tx', id: tx.id }]
+      changed: !lot.duplicate, outbox: lot.changed || []
+    };
+  }
+
+  function execBindMetaCampaign(db, args, deps) {
+    const CM = campaignModel(deps);
+    ensurePhase2Collections(db);
+    const tx = (db.tx || []).find(x => x.id === args.campaignId);
+    if (!tx) throw bridgeError('not-found', 'no campaign with id "' + args.campaignId + '" (use get_data to list campaign ids)');
+    if (args.action === 'unbind') {
+      if (args.confirmed !== true || !String(args.reason || '').trim()) throw bridgeError('confirm-required', 'bind_meta_campaign unbind needs confirmed:true plus a reason');
+      const r = CM.unbindMetaCampaign(db, tx, { actor: actor(deps), reason: args.reason, idempotencyKey: cmdKey(deps, 'unbind'), now: deps.nowISO });
+      if (!r.ok) throw bridgeError(r.error || 'execution-failed', 'bind_meta_campaign unbind rejected (' + (r.error || 'unknown') + ')');
+      tx.updatedAt = deps.nowISO || new Date().toISOString();
+      return { result: { transactionId: tx.id, action: 'unbind', ...campaignSummaryFields(CM, tx) }, changed: true, outbox: r.changed };
+    }
+    const binding = {
+      metaCampaignId: args.metaCampaignId, metaAdAccountId: args.metaAdAccountId,
+      metaCampaignName: args.metaCampaignName || '', metaAdAccountName: args.metaAdAccountName || '',
+      metaCountries: args.metaCountries || [], metaStatus: args.metaStatus || '',
+      country: args.country || '', pageName: args.pageName || '', pageId: args.pageId || '',
+      pageUrl: args.pageUrl || '', effectiveFrom: args.effectiveFrom || ''
+    };
+    const r = CM.bindMetaCampaign(db, tx, binding, args.confirmation, {
+      actor: actor(deps), reason: args.reason,
+      sourceCommandId: (deps && deps.commandId) || '',
+      idempotencyKey: cmdKey(deps, 'bind'), now: deps.nowISO
+    });
+    if (!r.ok) {
+      const d = r.confirmationData || CM.bindingConfirmationData(db, tx, binding);
+      throw bridgeError(r.error || 'execution-failed',
+        'bind_meta_campaign rejected (' + (r.error || 'unknown') + '). Confirmation data to read back and confirm: customer ' + d.customerName + ' (' + d.customerCode + '), campaign "' + d.campaignName + '" ' + d.campaignNumber + ' [' + d.campaignId + '], country ' + (d.country || '-') + ', Page ' + (d.pageName || '-') + (d.pageId ? ' (' + d.pageId + ')' : '') + ', Meta Campaign ID ' + d.metaCampaignId + ', ad account ' + d.metaAdAccountId + (d.metaAdAccountName ? ' (' + d.metaAdAccountName + ')' : '') + ', Meta name "' + (d.metaCampaignName || '-') + '", Meta status ' + (d.metaStatus || '-') + ', remaining $' + d.remainingUsd + ', effective from ' + d.effectiveFrom + '. Nothing was bound.');
+    }
+    tx.updatedAt = deps.nowISO || new Date().toISOString();
+    return {
+      result: { transactionId: tx.id, action: 'bind', confirmationData: r.confirmationData, ...campaignSummaryFields(CM, tx) },
+      changed: true, outbox: r.changed
+    };
+  }
+
+  function execResolveUnmatched(db, args, deps) {
+    const CM = campaignModel(deps);
+    ensurePhase2Collections(db);
+    const r = CM.resolveUnmatched(db, args.unmatchedId, {
+      action: args.action, campaignId: args.campaignId,
+      existingExpenseEventId: args.existingExpenseEventId,
+      amountUsd: args.amountUsd, confirmed: args.confirmed === true, reason: args.reason
+    }, { actor: actor(deps), idempotencyKey: cmdKey(deps, 'resolve-unmatched'), now: deps.nowISO });
+    if (!r.ok) throw bridgeError(r.error || 'execution-failed', 'resolve_unmatched rejected (' + (r.error || 'unknown') + ') — assign requires the campaign to already carry the confirmed active binding for this Meta Campaign ID');
+    const rec = r.record;
+    return {
+      result: {
+        unmatchedId: rec.id, status: rec.status,
+        assignedCampaignId: rec.assignedCampaignId || '',
+        assignedExpenseEventId: rec.assignedExpenseEventId || '',
+        amountUsd: r2(rec.amountUsd), reason: rec.reason,
+        unmatchedPending: (db.unmatchedExpenses || []).filter(x => x.status === 'pending').length
+      },
+      changed: true, outbox: r.changed
     };
   }
 
@@ -862,10 +1550,19 @@
         generatedAt: deps.nowISO || new Date().toISOString(),
         counts: {
           customers: (db.customers || []).length, transactions: (db.tx || []).length,
-          fund: (db.fund || []).length, fundCredit: (db.fundCredit || []).length, dollarPurchases: (db.dollarPurchases || []).length
+          fund: (db.fund || []).length, fundCredit: (db.fundCredit || []).length, dollarPurchases: (db.dollarPurchases || []).length,
+          deposits: (db.deposits || []).length, expenseEvents: (db.expenseEvents || []).length,
+          expenseAllocations: (db.expenseAllocations || []).length,
+          unmatchedExpenses: (db.unmatchedExpenses || []).length,
+          auditEvents: (db.auditEvents || []).length
         },
+        spendMatchMode: spendMatchMode(db),
+        unmatchedPending: (db.unmatchedExpenses || []).filter(x => x && x.status === 'pending').length,
         customers: copy(db.customers), transactions: copy(db.tx),
         fund: copy(db.fund), fundCredit: copy(db.fundCredit), dollarPurchases: copy(db.dollarPurchases),
+        deposits: copy(db.deposits), expenseEvents: copy(db.expenseEvents),
+        expenseAllocations: copy(db.expenseAllocations),
+        unmatchedExpenses: copy(db.unmatchedExpenses), auditEvents: copy(db.auditEvents),
         /* v2.5.5 — Additional Profit is derived (Completed orders), not a
            ledger: the live total + per-order entries, same shape as before. */
         additionalProfit: deps.Core.profitSummary(db)
@@ -878,6 +1575,10 @@
      parseCommandFile আগেই যাচাই করেছে; MCP পথে নিজের args আসে। */
   function executeCommand(db, command, deps) {
     if (!command || typeof command !== 'object' || Array.isArray(command)) throw bridgeError('not-an-object', 'command must be a JSON object');
+    /* Command id drives per-record idempotency keys + sourceCommandId,
+       so a replayed command cannot create a second money event even
+       if the executed-id memory was lost. */
+    deps = { ...(deps || {}), commandId: (deps && deps.commandId) || command.id || '' };
     switch (command.kind) {
       case 'add_daily_spend': return execAddDailySpend(db, command.args || {}, deps);
       case 'add_customer': return execAddCustomer(db, command.args || {}, deps);
@@ -894,6 +1595,9 @@
       case 'update_fund_credit': return execUpdateFundCredit(db, command.args || {}, deps);
       case 'delete_fund_credit': return execDeleteFundCredit(db, command.args || {}, deps);
       case 'set_total_spend': return execSetTotalSpend(db, command.args || {}, deps);
+      case 'add_topup': return execAddTopup(db, command.args || {}, deps);
+      case 'bind_meta_campaign': return execBindMetaCampaign(db, command.args || {}, deps);
+      case 'resolve_unmatched': return execResolveUnmatched(db, command.args || {}, deps);
       case 'get_data': return execGetData(db, command.args || {}, deps);
       case 'get_state':
         /* no-op — আসল state লেখা app.js-এর কাজ (refreshBridgeStateFile),
@@ -916,6 +1620,8 @@
     execAddDailySpend, execAddCustomer, execUpdateSetting, executeCommand,
     execUpdateCustomer, execAddTransaction, execUpdateTransaction, execDeleteTransaction,
     execDeleteCustomer, execAddFund, execUpdateFund, execDeleteFund, execSetTotalSpend, execGetData,
-    execAddFundCredit, execUpdateFundCredit, execDeleteFundCredit
+    execAddFundCredit, execUpdateFundCredit, execDeleteFundCredit,
+    execAddTopup, execBindMetaCampaign, execResolveUnmatched,
+    spendMatchMode, hasFinancialHistory, eligiblePageCampaigns, LIFECYCLE_STATUSES
   };
 });

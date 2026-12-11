@@ -10,7 +10,7 @@
    Financial rules (absolute): usedShown (Completed Used = full
    dollars) unchanged; Customer List active-only via a SEPARATE
    aggregation; Dashboard/Reports keep all values. Version 2.7.5 /
-   versionCode 39. */
+   versionCode 40. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -173,10 +173,10 @@ check('item 6: buildReceipt/buildInvoice show usedShown (customer view)', () => 
 /* ---------- Items 1+24: updater — auto-check + cache-buster ---------- */
 check('item 1+24: version constants are 2.7.4 / 38 everywhere', () => {
   assert.strictEqual(DU.APP_VERSION, '2.7.5');
-  assert.strictEqual(DU.APP_VERSION_CODE, 39);
+  assert.strictEqual(DU.APP_VERSION_CODE, 40);
   assert.strictEqual(pkg.version, '2.7.5');
-  assert.ok(/versionCode 39/.test(gradle), 'gradle versionCode 39');
-  assert.ok(/versionName "2.7.5"/.test(gradle), 'gradle versionName 2.7.4');
+  assert.ok(/versionCode 40/.test(gradle), 'gradle versionCode 40');
+  assert.ok(/versionName "2.7.5-phase2-candidate"/.test(gradle), 'gradle versionName 2.7.5-phase2-candidate');
   assert.ok(htmlSrc.includes('Version 2.7.5'), 'index.html verTxt 2.7.4');
 });
 check('item 1: auto update check scheduled once after launch (~30s), silent unless an update exists', () => {

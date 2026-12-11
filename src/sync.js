@@ -23,10 +23,107 @@
      তুলে দেওয়া হয়েছে (core.js ensure() পুরনো লেজার মুছে দেয়)।
      পুরনো ডিভাইসের (v2.5.4) Profit সারি ক্লাউডে থাকলেও এখানে
      আর টানা হয় না — সেগুলো কখনো পড়া হয় না। */
-  const COLLECTIONS = ['customers', 'tx', 'fund', 'fundCredit', 'dollarPurchases'];
+  /* Phase 2 (Spec §2.3, D3): five append-only collections sync alongside
+     the legacy ones. They merge by UNION, never last-write-wins: a
+     financial/audit record is never overwritten or tombstone-deleted;
+     corrections are new linked records. Same id + different content is
+     a visible conflict (syncMeta.appendOnlyConflicts), never a silent
+     overwrite. The only in-place transitions allowed are deposit
+     supersession (status/supersededByDepositId) and unmatched-expense
+     resolution (status, assigned/resolved fields, auditEventIds)
+     with every receipt/financial field byte-identical. */
+  const APPEND_ONLY_COLLECTIONS = ['deposits', 'expenseEvents', 'expenseAllocations', 'unmatchedExpenses', 'auditEvents'];
+  const COLLECTIONS = ['customers', 'tx', 'fund', 'fundCredit', 'dollarPurchases', 'deposits', 'expenseEvents', 'expenseAllocations', 'unmatchedExpenses', 'auditEvents'];
   const STATUS = { OFFLINE: 'offline', SYNCED: 'synced', SYNCING: 'syncing', ERROR: 'error', CLOUD_OFF: 'cloud-off' };
+  /* Settings counter/retired fields are display PROJECTIONS of
+     meta/numbering + retiredNumbers/{code} only (Spec §2.2/§2.10) —
+     never an allocation authority. Merge keeps them monotonic (max /
+     union) so a stale device can never move a projection backward. */
+  const PROJECTION_COUNTERS = ['nextCustomerNumber', 'nextCampaignNumber'];
+  const TRANSITION_FIELDS = {
+    deposits: ['status', 'supersededByDepositId'],
+    unmatchedExpenses: ['status', 'assignedCampaignId', 'assignedExpenseEventId', 'resolvedAt', 'resolvedBy', 'resolutionNote', 'auditEventIds']
+  };
+  const VOLATILE_FIELDS = ['updatedAt', '_syncedAt'];
 
   function nowISO() { return new Date().toISOString(); }
+  function isAppendOnly(type) { return APPEND_ONLY_COLLECTIONS.includes(type); }
+  function appendOnlyError(action, type, id) {
+    const e = new Error('append-only-' + action + '-refused: ' + type + '/' + id +
+      ' is append-only history and can never be deleted or overwritten; add a reversal/correction record instead');
+    e.code = 'append-only-' + action + '-refused'; e.type = type; e.id = id;
+    return e;
+  }
+  function stableStringify(v) {
+    if (v === undefined) return 'undefined';
+    if (v === null || typeof v !== 'object') return JSON.stringify(v);
+    if (Array.isArray(v)) return '[' + v.map(stableStringify).join(',') + ']';
+    return '{' + Object.keys(v).sort()
+      .filter(k => v[k] !== undefined)
+      .map(k => JSON.stringify(k) + ':' + stableStringify(v[k])).join(',') + '}';
+  }
+  /* Content identity of an append-only record: everything except the
+     volatile sync stamps (and, when asked, the transition fields). */
+  function appendOnlyContentKey(rec, omitFields) {
+    const omit = new Set([...VOLATILE_FIELDS, ...(omitFields || [])]);
+    const copy = {};
+    for (const k of Object.keys(rec || {})) if (!omit.has(k)) copy[k] = rec[k];
+    return stableStringify(copy);
+  }
+  function transitionRank(type, rec) {
+    if (type === 'deposits') return (rec.status && rec.status !== 'active') ? 1 : 0;
+    if (type === 'unmatchedExpenses') return (rec.status && rec.status !== 'pending') ? 1 : 0;
+    return 0;
+  }
+  function unionIds(a, b) {
+    const out = [];
+    for (const v of [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])]) {
+      const s = String(v); if (s && !out.includes(s)) out.push(s);
+    }
+    return out;
+  }
+  /* Decide how two same-id append-only records combine.
+     Returns { action: 'same'|'transition'|'conflict', record, kept }
+     where record is the deterministic display winner. 'transition'
+     means one side is the allowed status progression of the other
+     (receipt/financial fields identical); 'conflict' means the money
+     content itself differs and a human must resolve it — both copies
+     are preserved in the conflict entry by the caller. */
+  function appendOnlyMergeDecision(type, local, remote) {
+    const lt = local.updatedAt || '', rt = remote.updatedAt || '';
+    const newer = rt > lt ? remote : local;
+    if (appendOnlyContentKey(local) === appendOnlyContentKey(remote)) {
+      return { action: 'same', record: { ...newer }, kept: newer === remote ? 'remote' : 'local' };
+    }
+    const tFields = TRANSITION_FIELDS[type] || [];
+    if (tFields.length && appendOnlyContentKey(local, tFields) === appendOnlyContentKey(remote, tFields)) {
+      const lr = transitionRank(type, local), rr = transitionRank(type, remote);
+      if (lr !== rr) {
+        const winner = rr > lr ? remote : local;
+        const record = { ...winner, updatedAt: lt > rt ? lt : rt };
+        if (type === 'unmatchedExpenses') record.auditEventIds = unionIds(local.auditEventIds, remote.auditEventIds);
+        return { action: 'transition', record, kept: winner === remote ? 'remote' : 'local' };
+      }
+      /* Same rank: an unmatched record whose only difference is the
+         audit-id list is still the same receipt — union the ids. */
+      if (type === 'unmatchedExpenses' &&
+          appendOnlyContentKey(local, [...tFields, 'auditEventIds']) === appendOnlyContentKey(remote, [...tFields, 'auditEventIds']) &&
+          TRANSITION_FIELDS.unmatchedExpenses.filter(f => f !== 'auditEventIds')
+            .every(f => stableStringify(local[f]) === stableStringify(remote[f]))) {
+        const record = { ...newer, auditEventIds: unionIds(local.auditEventIds, remote.auditEventIds) };
+        return { action: 'transition', record, kept: newer === remote ? 'remote' : 'local' };
+      }
+    }
+    /* Deterministic winner (smaller content key) so every device
+       displays the same record while the conflict stays visible. */
+    const lk = appendOnlyContentKey(local), rk = appendOnlyContentKey(remote);
+    const winner = lk <= rk ? local : remote;
+    return {
+      action: 'conflict',
+      record: { ...winner, updatedAt: lt > rt ? lt : rt },
+      kept: winner === remote ? 'remote' : 'local'
+    };
+  }
 
   function isOnline() {
     if (typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean') return navigator.onLine;
@@ -41,6 +138,11 @@
      না (লেখা ডকুমেন্টে ফিল্ডটি নেই বলে merge আগের মানই রেখে দেয় —
      carriedIn বাগ, 10 Dec 2026)। */
   function markChanged(db, type, id, deletedFields) {
+    /* Phase 2: field deletion on append-only history is an overwrite —
+       refused loud, before anything is queued or re-stamped. */
+    if (isAppendOnly(type) && Array.isArray(deletedFields) && deletedFields.length) {
+      throw appendOnlyError('field-delete', type, id);
+    }
     if (!db.syncMeta) db.syncMeta = { deviceId: '', outbox: [], tombstones: [], lastSyncAt: null, lastPulledAt: null };
     const m = db.syncMeta;
     if (!Array.isArray(m.outbox)) m.outbox = [];
@@ -57,6 +159,9 @@
   }
 
   function markDeleted(db, type, id) {
+    /* Phase 2 (D3): append-only records can never be tombstoned —
+       refused loud, before outbox/tombstones are touched. */
+    if (isAppendOnly(type)) throw appendOnlyError('delete', type, id);
     if (!db.syncMeta) db.syncMeta = { deviceId: '', outbox: [], tombstones: [], lastSyncAt: null, lastPulledAt: null };
     const m = db.syncMeta;
     if (!Array.isArray(m.tombstones)) m.tombstones = [];
@@ -69,21 +174,69 @@
   }
 
   /* একই কালেকশনের দুই পক্ষের রেকর্ড মার্জ: updatedAt নতুনটা জেতে।
-     মুছে ফেলা (tombstone) থাকলে সেটা জেতে, যদি না রেকর্ডটি tombstone-এর পরে বদলে থাকে। */
-  function mergeCollection(local, remote, tombstones) {
+     মুছে ফেলা (tombstone) থাকলে সেটা জেতে, যদি না রেকর্ডটি tombstone-এর পরে বদলে থাকে।
+     Phase 2: append-only collections (type given) merge by union instead —
+     see appendOnlyMergeDecision. The returned array carries a `.conflicts`
+     list (same-id/different-content + refused tombstones) so callers can
+     surface them; it is empty for legacy collections. */
+  function mergeCollection(local, remote, tombstones, type) {
     const byId = new Map();
-    for (const r of (local || [])) byId.set(r.id, { ...r });
-    for (const r of (remote || [])) {
+    const conflicts = [];
+    for (const r of (local || [])) {
+      if (!r || (isAppendOnly(type) && r.id == null)) continue;
       const cur = byId.get(r.id);
       if (!cur) { byId.set(r.id, { ...r }); continue; }
+      /* Duplicate id inside one side: append-only keeps the decision
+         rules (and reports a conflict); legacy keeps the last copy,
+         exactly as before. */
+      if (isAppendOnly(type)) {
+        const d = appendOnlyMergeDecision(type, cur, r);
+        byId.set(r.id, d.record);
+        if (d.action === 'conflict') conflicts.push(conflictEntry(type, cur, r, d));
+      } else byId.set(r.id, { ...r });
+    }
+    for (const r of (remote || [])) {
+      if (!r || (isAppendOnly(type) && r.id == null)) continue;
+      const cur = byId.get(r.id);
+      if (!cur) { byId.set(r.id, { ...r }); continue; }
+      if (isAppendOnly(type)) {
+        const d = appendOnlyMergeDecision(type, cur, r);
+        byId.set(r.id, d.record);
+        if (d.action === 'conflict') conflicts.push(conflictEntry(type, cur, r, d));
+        continue;
+      }
       const lt = cur.updatedAt || '', rt = r.updatedAt || '';
       if (rt > lt) byId.set(r.id, { ...r });
     }
     for (const t of (tombstones || [])) {
+      if (t.type && type && t.type !== type) continue;
+      if (isAppendOnly(type) || isAppendOnly(t.type)) {
+        /* A tombstone aimed at append-only history is refused and
+           surfaced — the record stays. */
+        conflicts.push({
+          type: t.type || type, id: t.id, reason: 'append-only-tombstone-refused',
+          deletedAt: t.deletedAt || '', detectedAt: nowISO()
+        });
+        continue;
+      }
       const cur = byId.get(t.id);
       if (cur && (cur.updatedAt || '') <= (t.deletedAt || '')) byId.delete(t.id);
     }
-    return Array.from(byId.values());
+    const out = Array.from(byId.values());
+    out.conflicts = conflicts;
+    return out;
+  }
+  function conflictEntry(type, local, remote, decision) {
+    return {
+      type, id: local.id, reason: 'append-only-content-conflict',
+      kept: decision.kept, local: { ...local }, remote: { ...remote },
+      detectedAt: nowISO()
+    };
+  }
+  function conflictKey(c) {
+    if (c.reason === 'append-only-tombstone-refused') return c.type + ':' + c.id + ':' + c.reason + ':' + (c.deletedAt || '');
+    return c.type + ':' + c.id + ':' + c.reason + ':' +
+      appendOnlyContentKey(c.local || {}) + '|' + appendOnlyContentKey(c.remote || {});
   }
 
   /* পুরো ডাটাবেজ মার্জ: রিমোট রেকর্ড + রিমোট tombstone প্রয়োগ করে।
@@ -93,24 +246,54 @@
     const out = localDb;
     const remoteTomb = (remoteDb.syncMeta && remoteDb.syncMeta.tombstones) || [];
     const localTomb = (localDb.syncMeta && localDb.syncMeta.tombstones) || [];
+    const conflicts = [];
     for (const col of COLLECTIONS) {
-      out[col] = mergeCollection(localDb[col] || [], remoteDb[col] || [], remoteTomb);
+      out[col] = mergeCollection(localDb[col] || [], remoteDb[col] || [], remoteTomb, col);
+      conflicts.push(...(out[col].conflicts || []));
       // নিজের tombstone-ও রিমোটের নতুন রেকর্ডে প্রয়োগ করি
-      out[col] = mergeCollection(out[col], [], localTomb);
+      out[col] = mergeCollection(out[col], [], localTomb, col);
+      conflicts.push(...(out[col].conflicts || []));
+      delete out[col].conflicts;
     }
+    if (!out.settings) out.settings = {};
+    const localSettingsBefore = { ...out.settings };
     if (remoteDb.settings && remoteDb.settings._updatedAt &&
         (!localDb.settings._updatedAt || remoteDb.settings._updatedAt > localDb.settings._updatedAt)) {
       const keep = { language: localDb.settings.language, theme: localDb.settings.theme, deviceName: localDb.settings.deviceName };
       out.settings = { ...localDb.settings, ...remoteDb.settings, ...keep };
     }
-    // tombstone একত্র করা
+    /* Phase 2: numbering projections in settings are display caches of
+       meta/numbering + retiredNumbers/{code}, never the authority
+       (Spec §2.2/§2.10). Whatever the settings LWW outcome, a stale
+       projection must never move backward or un-retire a code. */
+    const remoteSettings = remoteDb.settings || {};
+    for (const k of PROJECTION_COUNTERS) {
+      const lv = localSettingsBefore[k], rv = remoteSettings[k];
+      const lOk = typeof lv === 'number' && Number.isFinite(lv);
+      const rOk = typeof rv === 'number' && Number.isFinite(rv);
+      if (lOk || rOk) out.settings[k] = Math.max(lOk ? lv : 0, rOk ? rv : 0);
+    }
+    const localRetired = localSettingsBefore.retiredCustomerCodes || [];
+    const remoteRetired = remoteSettings.retiredCustomerCodes || [];
+    if (Array.isArray(localRetired) && Array.isArray(remoteRetired) && (localRetired.length || remoteRetired.length)) {
+      out.settings.retiredCustomerCodes = unionIds(localRetired, remoteRetired);
+    }
+    // tombstone একত্র করা — append-only tombstone কখনো রাখা/ছড়ানো হয় না
     const seen = new Map();
     for (const t of [...localTomb, ...remoteTomb]) {
+      if (isAppendOnly(t.type)) continue;
       const k = t.type + ':' + t.id;
       if (!seen.has(k) || (t.deletedAt || '') > (seen.get(k).deletedAt || '')) seen.set(k, t);
     }
     if (!out.syncMeta) out.syncMeta = {};
     out.syncMeta.tombstones = Array.from(seen.values());
+    /* Conflicts accumulate (deduped) until a human resolves them —
+       a later merge that does not mention the record must not make an
+       unresolved money conflict silently disappear. */
+    const prevConflicts = Array.isArray(out.syncMeta.appendOnlyConflicts) ? out.syncMeta.appendOnlyConflicts : [];
+    const byKey = new Map(prevConflicts.map(c => [conflictKey(c), c]));
+    for (const c of conflicts) if (!byKey.has(conflictKey(c))) byKey.set(conflictKey(c), c);
+    out.syncMeta.appendOnlyConflicts = Array.from(byKey.values());
     return out;
   }
 
@@ -128,7 +311,10 @@
         out.push(ch);
       }
     }
-    return { changes: out, tombstones: (m.tombstones || []).slice() };
+    /* Append-only tombstones never enter a push payload (they are
+       refused at markDeleted/merge; this is the last line of defence
+       for a restored/legacy syncMeta that somehow contains one). */
+    return { changes: out, tombstones: (m.tombstones || []).filter(t => !isAppendOnly(t.type)) };
   }
 
   function clearOutbox(db, pushedIds) {
@@ -159,8 +345,12 @@
     }
     m.lastPulledAt = null;
     m.lastSyncAt = null;
+    /* A restore must never resurrect an append-only deletion: such
+       tombstones are dropped here (mergeDb also refuses them). */
+    const tombBefore = Array.isArray(m.tombstones) ? m.tombstones.length : 0;
+    if (Array.isArray(m.tombstones)) m.tombstones = m.tombstones.filter(t => !isAppendOnly(t.type));
     pruneOutbox(db);
-    return { queued, pending: m.outbox.length };
+    return { queued, pending: m.outbox.length, refusedTombstones: tombBefore - (m.tombstones || []).length };
   }
 
   /* outbox থেকে সেই এন্ট্রি ছেঁটে ফেলা, যার রেকর্ড আর লোকাল db-তে নেই
@@ -177,18 +367,35 @@
   function getStatus(db, adapter, syncing, lastError) {
     const m = (db && db.syncMeta) || {};
     const pending = (m.outbox || []).length;
+    /* Phase 2: unresolved append-only conflicts ride along on every
+       status so the UI can surface them; the state string itself is
+       unchanged (existing pill mapping keeps working). */
+    const appendOnlyConflicts = Array.isArray(m.appendOnlyConflicts) ? m.appendOnlyConflicts.length : 0;
     if (!adapter || !adapter.isConfigured || !adapter.isConfigured()) {
-      return { state: STATUS.CLOUD_OFF, pending, lastSyncAt: m.lastSyncAt || null, online: isOnline() };
+      return { state: STATUS.CLOUD_OFF, pending, appendOnlyConflicts, lastSyncAt: m.lastSyncAt || null, online: isOnline() };
     }
-    if (syncing) return { state: STATUS.SYNCING, pending, lastSyncAt: m.lastSyncAt || null, online: isOnline() };
-    if (lastError) return { state: STATUS.ERROR, pending, lastSyncAt: m.lastSyncAt || null, online: isOnline(), error: lastError };
-    if (!isOnline()) return { state: STATUS.OFFLINE, pending, lastSyncAt: m.lastSyncAt || null, online: false };
-    if (pending > 0) return { state: 'pending-' + pending, pending, lastSyncAt: m.lastSyncAt || null, online: true };
+    if (syncing) return { state: STATUS.SYNCING, pending, appendOnlyConflicts, lastSyncAt: m.lastSyncAt || null, online: isOnline() };
+    if (lastError) return { state: STATUS.ERROR, pending, appendOnlyConflicts, lastSyncAt: m.lastSyncAt || null, online: isOnline(), error: lastError };
+    if (!isOnline()) return { state: STATUS.OFFLINE, pending, appendOnlyConflicts, lastSyncAt: m.lastSyncAt || null, online: false };
+    if (pending > 0) return { state: 'pending-' + pending, pending, appendOnlyConflicts, lastSyncAt: m.lastSyncAt || null, online: true };
     /* কঠোর নিয়ম (v2.1.4): "সিঙ্ক হয়েছে" শুধু তখনই, যখন একটি সিঙ্ক চক্র
        আসলেই সম্পন্ন হয়েছে (lastSyncAt আছে) — কখনো সিঙ্ক না হলে (নতুন
        লগইন/ইনস্টল) "সিঙ্ক হচ্ছে" দেখাবে, "সিঙ্ক হয়েছে" নয়। */
-    if (!m.lastSyncAt) return { state: STATUS.SYNCING, pending: 0, lastSyncAt: null, online: true };
-    return { state: STATUS.SYNCED, pending: 0, lastSyncAt: m.lastSyncAt || null, online: true };
+    if (!m.lastSyncAt) return { state: STATUS.SYNCING, pending: 0, appendOnlyConflicts, lastSyncAt: null, online: true };
+    return { state: STATUS.SYNCED, pending: 0, appendOnlyConflicts, lastSyncAt: m.lastSyncAt || null, online: true };
+  }
+
+  /* Phase 2: pull detection covers every synced collection (legacy +
+     append-only), not just customers/tx/fund. */
+  function remoteRowCount(remote) {
+    if (!remote) return 0;
+    let n = 0;
+    for (const col of COLLECTIONS) if (Array.isArray(remote[col])) n += remote[col].length;
+    return n;
+  }
+  function hasRemoteData(remote) {
+    return !!remote && (remoteRowCount(remote) > 0 || !!remote.settings ||
+      COLLECTIONS.some(col => Array.isArray(remote[col])));
   }
 
   /* মূল সিঙ্ক চক্র: push (outbox) → pull (সেই সময়ের পরের পরিবর্তন) → মার্জ।
@@ -196,13 +403,15 @@
   async function syncNow(db, adapter) {
     if (!adapter || !adapter.isConfigured || !adapter.isConfigured()) return { ok: false, reason: 'cloud-off' };
     if (!isOnline()) return { ok: false, reason: 'offline' };
-    const m = db.syncMeta || {};
+    if (!db.syncMeta) db.syncMeta = { deviceId: '', outbox: [], tombstones: [], lastSyncAt: null, lastPulledAt: null };
+    const m = db.syncMeta;
+    const conflictsBefore = new Set((Array.isArray(m.appendOnlyConflicts) ? m.appendOnlyConflicts : []).map(conflictKey));
     /* পুরো চক্র বাকি থাকলে (রিস্টোর/মেরামতের পর: lastPulledAt শূন্য +
        outbox ভরা) আগে পুরো pull — নইলে পুরনো লোকাল কপি push-এ ক্লাউডের
        নতুন এডিট মুছে দিতে পারত। pull ব্যর্থ হলে push না করে থেমে যাওয়া হয়। */
     if (!m.lastPulledAt && (m.outbox || []).length > 0) {
       const first = await adapter.pull(null);
-      if (first && (first.customers || first.tx || first.fund || first.settings)) {
+      if (hasRemoteData(first)) {
         mergeDb(db, first);
         pruneOutbox(db);
       }
@@ -215,18 +424,29 @@
       clearOutbox(db, pending.changes.map(c => ({ type: c.type, id: c.record.id })));
     }
     const remote = await adapter.pull(since);
-    if (remote && (remote.customers || remote.tx || remote.fund || remote.settings)) {
+    if (hasRemoteData(remote)) {
       mergeDb(db, remote);
     }
     const now = nowISO();
     m.lastSyncAt = now; m.lastPulledAt = now;
     /* v2.7.3 — push-এ ফিল্ড মুছে দেওয়া হয়ে থাকলে (deleteField
-       সেন্টিনেল) সেটা ফেরত দেওয়া হয়, যাতে কলার অডিট করতে পারে। */
-    return { ok: true, pulled: !!(remote && (remote.customers || []).length + (remote.tx || []).length + (remote.fund || []).length), fieldDeletions: (pushRes && pushRes.fieldDeletions) || [] };
+       সেন্টিনেল) সেটা ফেরত দেওয়া হয়, যাতে কলার অডিট করতে পারে।
+       Phase 2 — newly detected append-only conflicts are returned too,
+       and `pulled` counts rows from every synced collection. */
+    const newConflicts = (Array.isArray(m.appendOnlyConflicts) ? m.appendOnlyConflicts : [])
+      .filter(c => !conflictsBefore.has(conflictKey(c)));
+    return {
+      ok: true, pulled: remoteRowCount(remote) > 0, pulledCount: remoteRowCount(remote),
+      conflicts: newConflicts,
+      skippedStale: (pushRes && pushRes.skippedStale) || [],
+      fieldDeletions: (pushRes && pushRes.fieldDeletions) || []
+    };
   }
 
   return {
-    COLLECTIONS, STATUS, nowISO, isOnline, markChanged, markDeleted,
-    mergeCollection, mergeDb, pendingChanges, clearOutbox, queueAll, pruneOutbox, getStatus, syncNow
+    COLLECTIONS, APPEND_ONLY_COLLECTIONS, STATUS, nowISO, isOnline, isAppendOnly,
+    markChanged, markDeleted,
+    mergeCollection, mergeDb, pendingChanges, clearOutbox, queueAll, pruneOutbox, getStatus, syncNow,
+    appendOnlyMergeDecision, appendOnlyContentKey, remoteRowCount
   };
 });

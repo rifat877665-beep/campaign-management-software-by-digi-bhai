@@ -14,7 +14,7 @@
    the Reports monthly list; the .pr-name CSS conflict (nowrap/ellipsis
    vs -webkit-box line-clamp:2) is resolved to one single-line ellipsis
    rule. PC tables unchanged; settlement model, updater, login and fund
-   accounting untouched. Version 2.7.5 / versionCode 39. */
+   accounting untouched. Version 2.7.5 / versionCode 40. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -86,13 +86,13 @@ check('PC dashboard recent table unchanged (tablewrap, same columns + profile bu
   assert.ok(appSrc.includes('<td class="act"><button class="btn sm" data-act="profile" data-id="${tx.customerId}">'), 'PC table keeps the View Profile button');
 });
 
-/* ---------- 5. Version 2.7.5 / versionCode 39 everywhere ---------- */
-check('version 2.7.4 / versionCode 39 stamped everywhere; no Portable', () => {
+/* ---------- 5. Version 2.7.5 / versionCode 40 everywhere ---------- */
+check('version 2.7.4 / versionCode 40 stamped everywhere; no Portable', () => {
   assert.strictEqual(pkg.version, '2.7.5', 'package.json version');
   assert.strictEqual(DU.APP_VERSION, '2.7.5', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 39, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 39\b/.test(gradle), 'build.gradle versionCode 39');
-  assert.ok(/versionName "2.7.5"/.test(gradle), 'build.gradle versionName 2.7.4');
+  assert.strictEqual(DU.APP_VERSION_CODE, 40, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 40\b/.test(gradle), 'build.gradle versionCode 40');
+  assert.ok(/versionName "2.7.5-phase2-candidate"/.test(gradle), 'build.gradle versionName 2.7.5-phase2-candidate');
   assert.ok(htmlSrc.includes('Version 2.7.5'), 'index.html verTxt 2.5.6');
   assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.5'"), 'app.js fallback version 2.7.4');
   assert.ok(mainJava.includes('?v=2.7.5'), 'MainActivity error.html ?v=2.7.5');
@@ -206,7 +206,7 @@ check('display sites use usedShown; fund/audit keep the raw used', () => {
   assert.ok(repSrc.includes('received: s.received, used: s.usedShown, remaining: s.remaining,'), 'balanceRows returns usedShown');
   // Deliberate raw sites: fund + audit keep the real Meta spend.
   assert.ok(coreSrc.includes('const used = db.tx.reduce((s, t) => s + (+t.used || 0), 0);'), 'fundSummary still sums raw tx.used');
-  assert.ok(appSrc.includes('audit(\'tx.spend\', custName(tx.customerId) + \': Used $\' + oldUsed.toFixed(2) + \' → $\' + tx.used.toFixed(2))'), 'audit log keeps raw values');
+  assert.ok(appSrc.includes('audit(\'tx.spend\', custName(tx.customerId) + \' \' + campCode(tx) + \': Used $\' + oldUsed.toFixed(2) + \' → $\' + tx.used.toFixed(2))'), 'audit log keeps raw values');
   /* v2.5.9 (item 49) — the CUSTOMER receipt/invoice now shows usedShown
      (Completed -> full received dollars, Remaining $0): the real Meta
      spend and the Additional Profit gap are owner-internal and must not

@@ -32,7 +32,10 @@
   }
 
   /* কাস্টমারের সর্বশেষ Running লেনদেন (তারিখে নতুন আগে) — খরচ এখানেই
-     যোগ হয়; Running না থাকলে সারিটি ইমপোর্ট হয় না (নীরবে বানানো হয় না)। */
+     যোগ হয়; Running না থাকলে সারিটি ইমপোর্ট হয় না (নীরবে বানানো হয় না)।
+     Phase 2: legacy-page mode only. In dual mode the bridge requires
+     exactly ONE eligible campaign (never "latest wins"); in
+     meta-id-only mode Page matching is rejected to unmatched review. */
   function findRunningTx(db, customerId) {
     var best = null;
     ((db && db.tx) || []).forEach(function (x) {
@@ -56,7 +59,14 @@
      এই উৎসের আগের এন্ট্রির সঙ্গেই হিসাব হয় — হাতের এন্ট্রি অক্ষত।
      ফেরত: { applied, duplicate, delta, used } — pure লজিক, tx-কে
      জায়গাতেই বদলায় (applySpendImport-এর মতো); সংরক্ষণ ডাকার কাজ। */
-  function applyDatedSpend(tx, date, amount, source) {
+  /* Phase 2: optional meta identity {metaCampaignId, metaAdAccountId,
+     campaignId} — dedup identity becomes date+source+Meta ID+account,
+     and the spendLog entry is stamped bindingVersion:2. A legacy
+     {date, source} entry (no Meta ID) for the same date/source is the
+     previous daily total for the first Meta-ID write: it is upgraded
+     in place, never double-added (spec §6.3 / map §1.3). Without meta
+     the legacy behaviour is byte-for-byte the old path. */
+  function applyDatedSpend(tx, date, amount, source, meta) {
     var d = String(date || '').slice(0, 10);
     var amt = Math.round((+amount || 0) * 100) / 100;
     var src = String(source || 'mcp');
@@ -65,10 +75,22 @@
     }
     if (!tx || typeof tx !== 'object') return { applied: false, duplicate: false, delta: 0, used: 0, error: 'invalid' };
     if (!Array.isArray(tx.spendLog)) tx.spendLog = [];
-    var prev = null;
+    var metaId = meta && meta.metaCampaignId != null ? String(meta.metaCampaignId).trim() : '';
+    var acctId = meta && meta.metaAdAccountId != null ? String(meta.metaAdAccountId).trim() : '';
+    var prev = null, legacyPrev = null;
     tx.spendLog.forEach(function (e) {
-      if (e && e.date === d && String(e.source || '') === src) prev = e;
+      if (!e || e.date !== d || String(e.source || '') !== src) return;
+      if (!metaId) { prev = e; return; }
+      if (String(e.metaCampaignId || '').trim() === metaId && String(e.metaAdAccountId || '').trim() === acctId) prev = e;
+      else if (!String(e.metaCampaignId || '').trim()) legacyPrev = e;
     });
+    if (metaId && !prev && legacyPrev) {
+      legacyPrev.metaCampaignId = metaId;
+      legacyPrev.metaAdAccountId = acctId;
+      if (meta.campaignId) legacyPrev.campaignId = String(meta.campaignId);
+      legacyPrev.bindingVersion = 2;
+      prev = legacyPrev;
+    }
     if (prev) {
       if (+prev.amount === amt) {
         return { applied: false, duplicate: true, delta: 0, used: Math.round(((+tx.used || 0)) * 100) / 100 };
@@ -78,19 +100,33 @@
       tx.used = Math.round(((+tx.used || 0) + delta) * 100) / 100;
       return { applied: true, duplicate: false, delta: delta, used: tx.used };
     }
-    tx.spendLog.push({ date: d, amount: amt, source: src });
+    var entry = { date: d, amount: amt, source: src };
+    if (metaId) {
+      entry.metaCampaignId = metaId;
+      entry.metaAdAccountId = acctId;
+      if (meta.campaignId) entry.campaignId = String(meta.campaignId);
+      entry.bindingVersion = 2;
+    }
+    tx.spendLog.push(entry);
     tx.used = Math.round(((+tx.used || 0) + amt) * 100) / 100;
     return { applied: true, duplicate: false, delta: amt, used: tx.used };
   }
 
   /* dedup চাবি: কাস্টমার + তারিখ + অঙ্ক। আগের ইমপোর্টের spendLog-এ
      থাকলে, বা একই ফাইলের ভেতরে দুইবার থাকলে — দ্বিতীয়টি ডুপ্লিকেট। */
-  function hasSpendEvent(db, customerId, date, amount) {
+  /* Optional meta identity: when supplied, the event must carry the
+     same Meta Campaign ID + ad account (exact string match) — a legacy
+     Page entry for the same date/amount is NOT the same event. */
+  function hasSpendEvent(db, customerId, date, amount, meta) {
     var found = false;
+    var metaId = meta && meta.metaCampaignId != null ? String(meta.metaCampaignId).trim() : '';
+    var acctId = meta && meta.metaAdAccountId != null ? String(meta.metaAdAccountId).trim() : '';
     ((db && db.tx) || []).forEach(function (x) {
       if (x.customerId !== customerId) return;
       (x.spendLog || []).forEach(function (e) {
-        if (e && e.date === date && +e.amount === +amount) found = true;
+        if (!e || e.date !== date || +e.amount !== +amount) return;
+        if (metaId && (String(e.metaCampaignId || '').trim() !== metaId || String(e.metaAdAccountId || '').trim() !== acctId)) return;
+        found = true;
       });
     });
     return found;

@@ -152,8 +152,8 @@ check('due: Completed but overspent shows Due, profit $0; back to Running restor
 });
 
 /* ---------- 1b. Bridge: settle/unsettle are gone ---------- */
-check('bridge: settle/unsettle are unknown-kind; 17 kinds (v2.7.4 adds 3 fund-credit kinds); DRIVE-BRIDGE.md says 17 and documents the removal', () => {
-  assert.strictEqual(Bridge.COMMAND_KINDS.length, 17, '17 command kinds');
+check('bridge: settle/unsettle are unknown-kind; 20 kinds (Phase 2 adds 3); DRIVE-BRIDGE.md says 20 and documents the removal', () => {
+  assert.strictEqual(Bridge.COMMAND_KINDS.length, 20, '20 command kinds (Phase 2)');
   assert.ok(!Bridge.COMMAND_KINDS.includes('settle_transaction'), 'settle_transaction is not registered');
   assert.ok(!Bridge.COMMAND_KINDS.includes('unsettle_transaction'), 'unsettle_transaction is not registered');
   assert.ok(Bridge.COMMAND_KINDS.includes('add_fund_credit'), 'add_fund_credit is registered (v2.7.4)');
@@ -169,7 +169,7 @@ check('bridge: settle/unsettle are unknown-kind; 17 kinds (v2.7.4 adds 3 fund-cr
   assert.ok(!driveBridgeDoc.includes('### ৩.১৬ `unsettle_transaction`'), 'DRIVE-BRIDGE.md no longer documents unsettle_transaction as a command');
   assert.ok(driveBridgeDoc.includes('### ৩.১৯ Complete = হিসাব শেষ'), 'DRIVE-BRIDGE.md documents Complete = settlement instead');
   assert.ok(!/শুধু এই ১৬টি/.test(driveBridgeDoc), 'DRIVE-BRIDGE.md no longer says "only these 16"');
-  assert.ok(/শুধু এই ১৭টি/.test(driveBridgeDoc), 'DRIVE-BRIDGE.md says 17 commands');
+  assert.ok(/শুধু এই ২০টি|only these 20/.test(driveBridgeDoc), 'DRIVE-BRIDGE.md says 20 commands');
   assert.ok(driveBridgeDoc.includes('### ৩.১৬ `add_fund_credit`'), 'DRIVE-BRIDGE.md documents add_fund_credit (v2.7.4)');
   assert.ok(driveBridgeDoc.includes('### ৩.১৭ `update_fund_credit`'), 'DRIVE-BRIDGE.md documents update_fund_credit (v2.7.4)');
   assert.ok(driveBridgeDoc.includes('### ৩.১৮ `delete_fund_credit`'), 'DRIVE-BRIDGE.md documents delete_fund_credit (v2.7.4)');
@@ -233,7 +233,7 @@ check('status dropdown is exactly Running / Completed / Pending / Due / Carry Fo
   assert.ok(!appSrc.includes('unsettleTx: async'), 'no unsettleTx action');
   // Transactions status filter has no Settled.
   const txView = fnBody(appSrc, 'function viewTx(v, top)');
-  assert.ok(txView.includes("['Active', 'Completed', 'Pending', 'Due', 'Carry Forward']"), 'Transactions status filter is Active, Completed, Pending, Due, Carry Forward');
+  assert.ok(txView.includes("['Active', 'Completed', 'Pending', 'Due', 'Carry Forward', 'Archived', 'Paused']"), 'Transactions status filter includes Phase 2 lifecycle Archived/Paused');
   assert.ok(!txView.includes("'Settled'"), 'no Settled in the Transactions filter');
   // No Reopen button anywhere the Settle button used to appear.
   for (const fn of ['function txTable()', 'function txCards()', 'function profile(id)']) {

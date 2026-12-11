@@ -246,9 +246,9 @@ console.log('bridge naming: ok');
   const db = seedDb();
   const out = Bridge.executeCommand(db, { id: 'c-1', kind: 'add_customer', args: { name: 'New Person', page: 'New Page', phone: '01999999999' } }, bridgeDeps(db));
   assert.strictEqual(out.changed, true);
-  assert.strictEqual(out.result.code, 'CUST-003', 'next code is assigned');
+  assert.strictEqual(out.result.code, 'CUST-pending', 'Phase 2 D2: final code only after atomic reservation sync');
   assert.strictEqual(out.result.name, 'New Person');
-  assert.deepStrictEqual(out.outbox, [{ type: 'customers', id: out.result.id }]);
+  assert.ok(out.outbox.some(x => x.type === 'customers' && x.id === out.result.id), 'customer queued for sync');
   assert.strictEqual(db.customers.length, 3);
   let e = null;
   try { Bridge.executeCommand(db, { id: 'c-2', kind: 'add_customer', args: { name: 'rahim uddin' } }, bridgeDeps(db)); } catch (err) { e = err; }
@@ -485,7 +485,7 @@ async function driveClientTests() {
   assert.strictEqual(out.result.dollars, 56.41, 'net 7700 / 136.5 = 56.41 dollars');
   assert.strictEqual(out.result.remainingUsd, 56.41);
   assert.strictEqual(db.tx.length, 3, 'a new transaction is added');
-  assert.deepStrictEqual(out.outbox, [{ type: 'tx', id: out.result.transactionId }]);
+  assert.ok(out.outbox.some(x => x.type === 'tx' && x.id === out.result.transactionId) && out.outbox.some(x => x.type === 'deposits') && out.outbox.some(x => x.type === 'auditEvents'), 'Phase 2: tx + initial lot + audit queued');
   const nt = db.tx.find(x => x.id === out.result.transactionId);
   assert.strictEqual(nt.status, 'Running', 'stored status is Running (like the app form)');
   assert.strictEqual(nt.marginPct, 23, 'margin snapshots current settings');
@@ -564,7 +564,7 @@ async function driveClientTests() {
   // --- get_data: full read ---
   out = exec(db, { id: 'g-1', kind: 'get_data', args: {} });
   assert.strictEqual(out.changed, false);
-  assert.deepStrictEqual(out.result.counts, { customers: 2, transactions: 2, fund: 1, fundCredit: 0, dollarPurchases: 0 });
+  assert.deepStrictEqual(out.result.counts, { customers: 2, transactions: 2, fund: 1, fundCredit: 0, dollarPurchases: 0, deposits: 0, expenseEvents: 0, expenseAllocations: 0, unmatchedExpenses: 0, auditEvents: 0 });
   /* v2.5.5 — profit ledger is gone: get_data returns the DERIVED
      additionalProfit (Completed orders only). The seed has tx-2
      Completed (paid 5000, margin 23%, rate 136.5 -> $28.21, used $20)
