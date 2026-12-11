@@ -329,14 +329,16 @@ chk('profit credit on fund load EXCLUDES carried amounts (no double count)', () 
   const pc = C.profitCreditSummary(db);
   assert.strictEqual(pc.total, 0, 'profit total $0 — carried is not profit');
   assert.strictEqual(pc.outstanding, 0, 'no outstanding credit from carried dollars');
-  const sug = C.profitLoadSuggestion(db, 50);
-  approx(sug.suggestedAdd, 50, 'fund-load suggestion is NOT reduced by carried dollars');
-  approx(C.profitAppliedAmount(db, 50, 50), 0, 'no profit applied on the load');
+  assert.strictEqual(typeof C.profitLoadSuggestion, 'undefined', 'profitLoadSuggestion removed in v2.7.4');
   // A real Completed leftover still credits as before
   const tx2 = mkTx(db, 'c1', 5000, 20, 'Completed'); // $28.21 received, $20 used -> $8.21 profit
   approx(C.profitSummary(db).total, 8.21, 'only the Completed leftover counts');
   approx(C.profitCreditSummary(db).outstanding, 8.21, 'outstanding credit is the Completed leftover only');
-  approx(C.profitLoadSuggestion(db, 50).suggestedAdd, 41.79, 'suggestion reduced by the real credit only');
+  // v2.7.4: a fund load adds its FULL amount — carried dollars and the
+  // Completed leftover never reduce a load any more.
+  db.fund.push({ id: 'f1', date: '2026-12-09', source: 'Bkash', rate: 136.5, usd: 50, note: '' });
+  approx(C.fundSummary(db).loaded, 50, 'fund grows by the full load');
+  approx(C.profitCreditSummary(db).outstanding, 8.21, 'the credit display is untouched by the load');
 });
 
 chk('fund is UNTOUCHED by carry forward (fundSummary only counts real Meta spend)', () => {

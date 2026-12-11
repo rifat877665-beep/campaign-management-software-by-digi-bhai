@@ -69,6 +69,9 @@ let profileOpenId = null, pendingExternalReload = false;
    profitVisible is the same pattern for the Dashboard Additional Profit
    section (v2.5.4) — clients sometimes see the screen. */
 let marginVisible = false, profitVisible = false, profitExpanded = false, lastView = 'dashboard';
+/* v2.7.4 — Fund view sub-section: 'loads' (ফান্ড লোড) or 'credit'
+   (ক্রেডিট খরচ). Module state like marginVisible — never persisted. */
+let fundSubTab = 'loads';
 let syncAdapter = null, syncing = false, lastSyncError = null;
 let syncKind = null, lastSave = null;
 let authUser = null;
@@ -812,7 +815,7 @@ function render() {
   if (!db) return;
   /* Leaving a page hides the margin again (privacy: clients must never see profit). */
   if (view !== lastView) {
-    marginVisible = false; profitVisible = false; profitExpanded = false; lastView = view;
+    marginVisible = false; profitVisible = false; profitExpanded = false; fundSubTab = 'loads'; lastView = view;
     /* Search state never persists across pages (v2.2.0 Phase B §8):
        পেজ ছাড়লেই খোঁজ মুছে যাবে — ফিরে এলে খালি সার্চের মৃত প্রান্ত নয়। */
     ui.cust = { q: '', status: '', filtersOpen: false, searchOpen: false };
@@ -2752,6 +2755,20 @@ function viewFundDetail(id) {
     <div class="row no-print" style="margin-top:14px"><button class="btn" data-act="editFund" data-id="${r.id}">${ic('edit')} ${esc(t('common.edit'))}</button><button class="btn danger" data-act="delFund" data-id="${r.id}" title="${esc(t('common.delete'))}">${ic('trash')} ${esc(t('common.delete'))}</button></div>`
   });
 }
+/* v2.7.4 — Credit (খরচ) এন্ট্রির বিস্তারিত: তারিখ, কারণ, পরিমাণ, নোট। */
+function viewCreditDetail(id) {
+  const r = (db.fundCredit || []).find(x => x.id === id); if (!r) return;
+  modal({
+    title: t('fund.creditViewTitle'), wide: false, noFooter: true,
+    body: `<div class="list">
+      <div class="it"><span>${esc(t('common.date'))}</span><b>${fdate(r.date)}</b></div>
+      <div class="it"><span>${esc(t('fund.creditPurpose'))}</span><b>${esc(r.purpose || '')}</b></div>
+      <div class="it"><span>${esc(t('fund.creditAmount'))}</span><b class="neg">−${usd(r.amountUsd)}</b></div>
+      ${r.note ? `<div class="it"><span>${esc(t('common.note'))}</span><b>${esc(r.note)}</b></div>` : ''}
+    </div>
+    <div class="row no-print" style="margin-top:14px"><button class="btn" data-act="editCredit" data-id="${r.id}">${ic('edit')} ${esc(t('common.edit'))}</button><button class="btn danger" data-act="delCredit" data-id="${r.id}" title="${esc(t('common.delete'))}">${ic('trash')} ${esc(t('common.delete'))}</button></div>`
+  });
+}
 /* v2.5.7 (item 13) — Reports-এর ভেতরের History: ওই কাস্টমারের পুরো
    হিস্ট্রি — কতবার লেনদেন, মোট কত টাকা, সব লেনদেনের তালিকা।
    বোতাম শুধু Reports-এই আছে (কাস্টমার সেকশনে নয়)। */
@@ -2806,15 +2823,31 @@ function viewCustProofs(custId) {
 function viewFund(v, top) {
   top.innerHTML = `<button class="btn pri" data-act="newFund">+ ${esc(t('fund.new'))}</button>`;
   const f = C.fundSummary(db);
+  const ne = C.fundNeedExtra(db);
   const rows = [...db.fund].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const credits = [...(db.fundCredit || [])].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  /* v2.7.4 — Need / Extra Balance: শুধু তখনই দেখায় যখন শূন্য নয়।
+     need > 0 = মোট হিসাব অনুযায়ী আরও ডলার ঢোকাতে হবে; extra > 0 =
+     কাস্টমারদের প্রয়োজনের চেয়ে বাড়তি ডলার আছে। */
+  const needCard = ne.need > 0 ? `<div class="card kpi bad"><small>${esc(t('fund.needBalance'))}</small><b>${usd(ne.need)}</b><div class="sub">${esc(t('fund.needHint'))}</div></div>` : '';
+  const extraCard = ne.extra > 0 ? `<div class="card kpi ok"><small>${esc(t('fund.extraBalance'))}</small><b>${usd(ne.extra)}</b><div class="sub">${esc(t('fund.extraHint'))}</div></div>` : '';
+  const creditSub = f.credit > 0 ? `<div class="sub">${esc(t('fund.creditTotal'))} −${usd(f.credit)}</div>` : '';
+  /* v2.7.4 — Credit ফান্ড ট্যাবের ভেতরেই: নিচে নতুন ট্যাব নেই (ফোনে
+     ৫টাই থাকে)। একই টগল ফোন + PC দুই জায়গাতেই চলে। */
+  const subToggle = `<div class="row" style="margin-bottom:12px"><button class="btn sm ${fundSubTab === 'loads' ? 'pri' : ''}" data-act="fundSubTab" data-tab="loads">${esc(t('fund.loadsSection'))}</button><button class="btn sm ${fundSubTab === 'credit' ? 'pri' : ''}" data-act="fundSubTab" data-tab="credit">${esc(t('fund.creditSection'))} (${credits.length})</button></div>`;
+  const loadsHtml = `<div class="tablewrap">${rows.length ? `<table><thead><tr><th>${esc(t('common.date'))}</th><th>${esc(t('fund.source'))}</th><th class="r">${esc(t('tx.rateCol'))} ৳</th><th class="r">${esc(t('fund.totalLoaded'))} $</th><th class="r">${esc(t('fund.totalCost'))}</th><th>${esc(t('common.note'))}</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td>${fdate(r.date)}</td><td>${esc(r.source)}</td><td class="r">${N(r.rate)}</td><td class="r">${usd(r.usd)}</td><td class="r">${bdt(r.rate * r.usd)}</td><td>${esc(r.note)}</td><td class="act"><button class="btn sm" data-act="viewFund" data-id="${r.id}">${ic('eye')} ${esc(t('common.view'))}</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">' + esc(t('fund.empty')) + '</div>'}</div>
+  <div class="phone-cards">${rows.length ? rows.map(r => `<article class="pcard"><div class="pc-row1"><div class="pr-main"><div class="pr-date">${fdate(r.date)}</div><div class="pc-source">${esc(r.source)}${r.note ? ` <span class="muted">— ${esc(r.note)}</span>` : ''}</div></div><div class="pc-remaining"><b class="amt">${usd(r.usd)}</b><br><small class="muted">${bdt(r.rate * r.usd)} · ${esc(t('tx.rateCol'))} ${N(r.rate)}</small></div></div><div class="pc-actions"><button class="btn" data-act="viewFund" data-id="${r.id}">${ic('eye')} ${esc(t('common.view'))}</button><button class="btn" data-act="editFund" data-id="${r.id}">${ic('edit')} ${esc(t('common.edit'))}</button></div></article>`).join('') : '<div class="empty">' + esc(t('fund.empty')) + '</div>'}</div>`;
+  const creditHtml = `<div class="row" style="margin-bottom:12px"><button class="btn pri sm" data-act="newCredit">+ ${esc(t('fund.txnCredit'))}</button><span class="sp"></span><span class="muted">${esc(t('fund.creditTotal'))}: <b class="neg">−${usd(f.credit)}</b></span></div>
+  <div class="tablewrap">${credits.length ? `<table><thead><tr><th>${esc(t('common.date'))}</th><th>${esc(t('fund.creditPurpose'))}</th><th class="r">${esc(t('fund.creditAmount'))}</th><th>${esc(t('common.note'))}</th><th></th></tr></thead><tbody>${credits.map(r => `<tr><td>${fdate(r.date)}</td><td>${esc(r.purpose)}</td><td class="r neg">−${usd(r.amountUsd)}</td><td>${esc(r.note)}</td><td class="act"><button class="btn sm" data-act="viewCredit" data-id="${r.id}">${ic('eye')} ${esc(t('common.view'))}</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">' + esc(t('fund.creditEmpty')) + '</div>'}</div>
+  <div class="phone-cards">${credits.length ? credits.map(r => `<article class="pcard"><div class="pc-row1"><div class="pr-main"><div class="pr-date">${fdate(r.date)}</div><div class="pc-source">${esc(r.purpose)}${r.note ? ` <span class="muted">— ${esc(r.note)}</span>` : ''}</div></div><div class="pc-remaining"><b class="amt neg">−${usd(r.amountUsd)}</b></div></div><div class="pc-actions"><button class="btn" data-act="viewCredit" data-id="${r.id}">${ic('eye')} ${esc(t('common.view'))}</button><button class="btn" data-act="editCredit" data-id="${r.id}">${ic('edit')} ${esc(t('common.edit'))}</button></div></article>`).join('') : '<div class="empty">' + esc(t('fund.creditEmpty')) + '</div>'}</div>`;
   v.innerHTML = `${pageActions(`<button class="btn pri" data-act="newFund">+ ${esc(t('fund.new'))}</button>`, ``)}
   <div class="grid kpis fund-kpis">
     <div class="card kpi"><small>${esc(t('fund.totalLoaded'))}</small><b>${usd(f.loaded)}</b><div class="sub">${esc(t('fund.totalCost'))} ${bdt(f.cost)}</div></div>
     <div class="card kpi"><small>${esc(t('fund.totalUsed'))}</small><b>${usd(f.used)}</b></div>
-    <div class="card kpi ${f.low ? 'bad' : 'ok'}"><small>${esc(t('fund.remaining'))}</small><b>${usd(f.remaining)}</b></div>
-    <div class="card kpi"><small>${esc(t('fund.status'))}</small><div class="alert ${f.low ? 'bad' : 'ok'}" style="margin-top:6px">${f.low ? esc(t('fund.low')) : esc(t('fund.ok'))}</div><div class="sub">${esc(t('fund.limitLabel'))} ${usd(db.settings.lowFundUsd)}</div></div></div>
-  <div class="tablewrap">${rows.length ? `<table><thead><tr><th>${esc(t('common.date'))}</th><th>${esc(t('fund.source'))}</th><th class="r">${esc(t('tx.rateCol'))} ৳</th><th class="r">${esc(t('fund.totalLoaded'))} $</th><th class="r">${esc(t('fund.totalCost'))}</th><th>${esc(t('common.note'))}</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td>${fdate(r.date)}</td><td>${esc(r.source)}</td><td class="r">${N(r.rate)}</td><td class="r">${usd(r.usd)}</td><td class="r">${bdt(r.rate * r.usd)}</td><td>${esc(r.note)}</td><td class="act"><button class="btn sm" data-act="viewFund" data-id="${r.id}">${ic('eye')} ${esc(t('common.view'))}</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">' + esc(t('fund.empty')) + '</div>'}</div>
-  <div class="phone-cards">${rows.length ? rows.map(r => `<article class="pcard"><div class="pc-row1"><div class="pr-main"><div class="pr-date">${fdate(r.date)}</div><div class="pc-source">${esc(r.source)}${r.note ? ` <span class="muted">— ${esc(r.note)}</span>` : ''}</div></div><div class="pc-remaining"><b class="amt">${usd(r.usd)}</b><br><small class="muted">${bdt(r.rate * r.usd)} · ${esc(t('tx.rateCol'))} ${N(r.rate)}</small></div></div><div class="pc-actions"><button class="btn" data-act="viewFund" data-id="${r.id}">${ic('eye')} ${esc(t('common.view'))}</button><button class="btn" data-act="editFund" data-id="${r.id}">${ic('edit')} ${esc(t('common.edit'))}</button></div></article>`).join('') : '<div class="empty">' + esc(t('fund.empty')) + '</div>'}</div>`;
+    <div class="card kpi ${f.low ? 'bad' : 'ok'}"><small>${esc(t('fund.remaining'))}</small><b>${usd(f.remaining)}</b>${creditSub}</div>
+    <div class="card kpi"><small>${esc(t('fund.status'))}</small><div class="alert ${f.low ? 'bad' : 'ok'}" style="margin-top:6px">${f.low ? esc(t('fund.low')) : esc(t('fund.ok'))}</div><div class="sub">${esc(t('fund.limitLabel'))} ${usd(db.settings.lowFundUsd)}</div></div>${needCard}${extraCard}</div>
+  ${subToggle}
+  ${fundSubTab === 'credit' ? creditHtml : loadsHtml}`;
 }
 /* ---------- v2.5.0: "ডলার কেনা" (buy) সেকশন তুলে দেওয়া হয়েছে
    (ব্যবহারকারীর সিদ্ধান্ত, 7 Dec 2026) — গড় রেটের KPI কার্ডসহ।
@@ -2822,57 +2855,76 @@ function viewFund(v, top) {
    ভেতরের avgRate হিসাব — সব আগের মতোই আছে। ফান্ড ফর্মের
    "ডলার কেনার লগেও যোগ করো" চেকবক্সও আছে (লগই রিপোর্টের গড়
    রেটের উৎস); শুধু লগ দেখার/আলাদা কেনা যোগ করার পর্দাটাই নেই। */
-function fundForm(r) {
-  const v = r || { date: C.todayISO(), source: 'Bkash', rate: '', usd: '', note: '' };
-  /* v2.5.7 (item 21) — Additional Profit ক্রেডিট সবসময় দেখায়
-     ($0 হলেও): ক্রেডিটের লাইন + bought ফিল্ড নতুন লোডে সবসময় থাকে;
-     suggested add অটোমেটিক হিসাব হয় (bought − ক্রেডিট), আর $0
-     হলে কেন ক্রেডিট নেই তা লেখা থাকে — আগে $0 হলে লাইনটাই উধাও
-     হয়ে যেত বলে "Suggested dollars" হঠাৎ দেখা যেত না। ক্রেডিট
-     কখনো দুইবার বাদ যায় না (profitAppliedAmount-এর সীমা আগের মতোই)। */
-  const credit = !r ? C.profitCreditSummary(db).outstanding : 0;
+/* v2.7.4 — Fund Transaction (ফান্ড লেনদেন): এক ফর্মে Debit / Credit।
+   Debit = ডলার লোড (আগের Load Fund ফিল্ড — ডলার, রেট, তারিখ, সোর্স,
+   নোট); Bought ($) ফিল্ড আর bought−credit সাজেশন তুলে দেওয়া হয়েছে
+   (ব্যবহারকারীর সিদ্ধান্ত, 11 Dec 2026: Bought ($) দরকার নেই)।
+   Credit = খরচ — রেট নেই, শুধু ডলার, তারিখ, পারপাস, নোট; ফান্ড
+   থেকে বাদ যায়। নতুন এন্ট্রিতে উপরে Debit/Credit টগল থাকে; এডিটে
+   ধরন লক থাকে। Additional Profit দেখানো (Dashboard) বদলায়নি;
+   পুরনো ফান্ড এন্ট্রির profitApplied ছোঁয়া হয়নি। */
+function fundTxnForm(r, opts) {
+  const o = opts || {};
+  const startKind = o.kind === 'credit' ? 'credit' : 'debit';
+  const locked = !!o.lock;
+  const isCredit = startKind === 'credit';
+  const v = r || (isCredit
+    ? { date: C.todayISO(), amountUsd: '', purpose: '', note: '' }
+    : { date: C.todayISO(), source: 'Bkash', rate: '', usd: '', note: '' });
   modal({
-    title: r ? t('fund.edit') : t('fund.new'),
-    extraFooter: r ? `<button class="btn sm danger icon-only" data-act="delFundForm" data-id="${r.id}" title="${esc(t('fund.deleteFund'))}" aria-label="${esc(t('fund.deleteFund'))}">🗑</button>` : '',
-    body: `<div class="form"><label>${esc(t('common.date'))}<input type="date" name="date" value="${v.date}"></label>
-    <label>${esc(t('fund.source'))}<input name="source" list="srcs" value="${esc(v.source)}"><datalist id="srcs"><option>Bkash<option>Nagad<option>Bank<option>Cash<option>Card<option>Binance</datalist></label>
-    <label>${esc(t('tx.rateLabel'))}<input type="number" step="any" name="rate" value="${v.rate}"></label>
-    ${!r ? `<label>${esc(t('fund.boughtLabel'))}<input type="number" step="any" name="boughtUsd" value="" inputmode="decimal"></label>` : ''}
-    <label>${esc(t('fund.totalLoaded'))} ($)<input type="number" step="any" name="usd" value="${v.usd}"></label>
-    ${!r ? `<div class="full"><div class="hint" id="fundCreditHint">${credit > 0 ? esc(t('fund.creditAvailable').replace('{credit}', usd(credit))) : esc(t('fund.creditZero'))}</div></div>` : ''}
-    <label class="full">${esc(t('common.note'))}<input name="note" value="${esc(v.note)}"></label>
-    <label class="full" style="flex-direction:row;align-items:flex-start;gap:8px"><input type="checkbox" name="addPurchase" checked style="width:20px;height:20px;min-height:0;padding:0;flex-shrink:0;margin-top:2px">${esc(t('fund.addToPurchaseLog'))}</label>
-    <div class="full preview" style="grid-template-columns:1fr"><div><small>${esc(t('fund.costLabel'))}</small><b id="ft">৳0</b></div></div></div>`,
+    title: r ? (isCredit ? t('fund.creditEdit') : t('fund.edit')) : t('fund.new'),
+    extraFooter: r ? `<button class="btn sm danger icon-only" data-act="${isCredit ? 'delCreditForm' : 'delFundForm'}" data-id="${r.id}" title="${esc(t(isCredit ? 'fund.deleteCredit' : 'fund.deleteFund'))}" aria-label="${esc(t(isCredit ? 'fund.deleteCredit' : 'fund.deleteFund'))}">🗑</button>` : '',
+    body: `<div class="form">
+    ${locked ? '' : `<div class="full"><label>${esc(t('fund.txnType'))}</label><div class="row"><label><input type="radio" name="txnKind" value="debit" ${startKind === 'debit' ? 'checked' : ''}> ${esc(t('fund.txnDebit'))}</label><label><input type="radio" name="txnKind" value="credit" ${startKind === 'credit' ? 'checked' : ''}> ${esc(t('fund.txnCredit'))}</label></div></div>`}
+    <label data-txn="debit">${esc(t('common.date'))}<input type="date" name="date" value="${v.date}"></label>
+    <label data-txn="debit">${esc(t('fund.source'))}<input name="source" list="srcs" value="${esc(v.source || '')}"><datalist id="srcs"><option>Bkash<option>Nagad<option>Bank<option>Cash<option>Card<option>Binance</datalist></label>
+    <label data-txn="debit">${esc(t('tx.rateLabel'))}<input type="number" step="any" name="rate" value="${v.rate == null ? '' : v.rate}"></label>
+    <label data-txn="debit">${esc(t('fund.totalLoaded'))} ($)<input type="number" step="any" name="usd" value="${v.usd == null ? '' : v.usd}"></label>
+    <label data-txn="credit">${esc(t('common.date'))}<input type="date" name="cdate" value="${v.date}"></label>
+    <label data-txn="credit">${esc(t('fund.creditAmount'))}<input type="number" step="any" name="amountUsd" value="${v.amountUsd == null ? '' : v.amountUsd}" inputmode="decimal"></label>
+    <label data-txn="credit">${esc(t('fund.creditPurpose'))}<input name="purpose" list="creditPurposes" placeholder="${esc(t('fund.creditPurposePh'))}" value="${esc(v.purpose || '')}"><datalist id="creditPurposes"><option value="${esc(t('fund.creditPurposeFee'))}"><option value="${esc(t('fund.creditPurposeLoss'))}"><option value="${esc(t('fund.creditPurposeDecline'))}"></datalist></label>
+    <label class="full" data-txn="credit">${esc(t('common.note'))}<input name="cnote" value="${esc(v.note || '')}"></label>
+    <label class="full" data-txn="debit">${esc(t('common.note'))}<input name="note" value="${esc(v.note || '')}"></label>
+    <label class="full" data-txn="debit" style="flex-direction:row;align-items:flex-start;gap:8px"><input type="checkbox" name="addPurchase" checked style="width:20px;height:20px;min-height:0;padding:0;flex-shrink:0;margin-top:2px">${esc(t('fund.addToPurchaseLog'))}</label>
+    <div class="full preview" data-txn="debit" style="grid-template-columns:1fr"><div><small>${esc(t('fund.costLabel'))}</small><b id="ft">৳0</b></div></div></div>`,
     onOpen: ov => {
-      const u = () => { ov.querySelector('#ft').textContent = bdt((+ov.querySelector('[name=rate]').value || 0) * (+ov.querySelector('[name=usd]').value || 0)); };
+      const u = () => { const ft = ov.querySelector('#ft'); if (ft) ft.textContent = bdt((+ov.querySelector('[name=rate]').value || 0) * (+ov.querySelector('[name=usd]').value || 0)); };
       ov.oninput = u; u();
-      if (!r) {
-        const boughtEl = ov.querySelector('[name=boughtUsd]');
-        const usdEl = ov.querySelector('[name=usd]');
-        const hintEl = ov.querySelector('#fundCreditHint');
-        let usdTouched = false;
-        usdEl.addEventListener('input', () => { usdTouched = true; });
-        const refresh = () => {
-          const sg = C.profitLoadSuggestion(db, boughtEl.value);
-          if (!usdTouched && sg.bought > 0) { usdEl.value = sg.suggestedAdd > 0 ? sg.suggestedAdd.toFixed(2) : '0'; u(); }
-          if (!hintEl) return;
-          if (sg.bought <= 0) hintEl.textContent = credit > 0 ? t('fund.creditAvailable').replace('{credit}', usd(credit)) : t('fund.creditZero');
-          else if (credit > 0 && sg.suggestedAdd > 0) hintEl.textContent = t('fund.creditHint').replace('{bought}', usd(sg.bought)).replace('{credit}', usd(sg.credit)).replace('{suggested}', usd(sg.suggestedAdd));
-          else if (credit > 0) hintEl.textContent = t('fund.creditCoversAll').replace('{remaining}', usd(Math.max(0, credit - sg.bought)));
-          else hintEl.textContent = t('fund.creditZeroBought').replace('{bought}', usd(sg.bought));
-        };
-        boughtEl.addEventListener('input', refresh);
+      const setKind = k => { ov.querySelectorAll('[data-txn]').forEach(el => { el.style.display = el.dataset.txn === k ? '' : 'none'; }); };
+      if (!locked) {
+        ov.querySelectorAll('input[name=txnKind]').forEach(rd => rd.addEventListener('change', () => { setKind(rd.value); u(); }));
       }
+      setKind(startKind);
     },
     onSave: async d => {
-      const creditFlow = !r && credit > 0;
-      const bought = creditFlow ? (+d.boughtUsd || 0) : 0;
+      const kind = locked ? startKind : (d.txnKind || 'debit');
+      /* ---- Credit (খরচ): রেট নেই — শুধু ডলার, তারিখ, পারপাস, নোট।
+         ফান্ড থেকে বাদ যায় (fundSummary: remaining − credit)। */
+      if (kind === 'credit') {
+        const amt = +d.amountUsd || 0;
+        const purpose = String(d.purpose || '').trim();
+        if (!(amt > 0) || !purpose) { toast(t('fund.creditInvalid'), true); return false; }
+        const rec = { date: d.cdate || C.todayISO(), amountUsd: amt, purpose: purpose.slice(0, 200), note: String(d.cnote || '').trim().slice(0, 500) };
+        if (r) {
+          Object.assign(r, rec);
+          await commit(t('fund.creditSaved'), [{ type: 'fundCredit', id: r.id }]);
+          audit('fund.credit.edit', (rec.purpose || '—') + ': −$' + rec.amountUsd);
+        } else {
+          const nc = { id: C.uid(), ...rec, createdAt: new Date().toISOString(), deviceId: ownDeviceId() || '' };
+          db.fundCredit = db.fundCredit || [];
+          db.fundCredit.push(nc);
+          await commit(t('fund.creditSaved'), [{ type: 'fundCredit', id: nc.id }]);
+          audit('fund.credit.add', (rec.purpose || '—') + ': −$' + rec.amountUsd);
+        }
+        return true;
+      }
+      /* ---- Debit (ডলার লোড): আগের Load Fund ফর্ম — Bought ($)
+         ফিল্ড আর bought−credit সাজেশন ছাড়া। লাভের ক্রেডিট আর
+         লোডে বসে না; Additional Profit এমনিতেই ফান্ডে থাকে। */
       const added = +d.usd || 0;
-      const applied = creditFlow ? C.profitAppliedAmount(db, bought, added) : 0;
-      /* $0 add চলে শুধু যখন ক্রেডিট আসলেই সেটা ঢাকে (নতুন লোড), বা
-         এডিট করা এন্ট্রিতে আগেই লাভ বসানো আছে — নইলে আগের নিয়ম
-         (usd > 0)। */
-      const zeroOk = applied > 0 || (r && (+r.profitApplied || 0) > 0 && added === 0);
+      /* $0 শুধু তখনই চলে যখন এডিট করা এন্ট্রিতে আগেই লাভ বসানো আছে
+         (পুরনো v2.5.4 $0 লোড) — নতুন লোডে usd > 0 লাগবেই। */
+      const zeroOk = r && (+r.profitApplied || 0) > 0 && added === 0;
       if (!(+d.rate > 0) || !isFinite(added) || added < 0 || (added === 0 && !zeroOk)) { toast(t('fund.invalid'), true); return false; }
       const rec = { date: d.date || C.todayISO(), source: d.source.trim(), rate: +d.rate, usd: +d.usd, note: d.note.trim() };
       /* v2.3.2 (F-02): চেকবক্স চেক থাকলে একই তারিখ/$/রেট/মোট ৳ দিয়ে
@@ -2904,13 +2956,8 @@ function fundForm(r) {
       }
       else {
         const nf = { id: C.uid(), ...rec };
-        /* v2.5.4 — বসানো লাভ ফান্ড এন্ট্রিতেই থাকে (পুরো সারি সিঙ্ক
-           হয়) — দ্বিতীয়বার একই ক্রেডিট বাদ যায় না। $0 লোডে কেনার
-           লগে কিছু যায় না (ফান্ডে কোনো ডলার ঢোকেনি)। */
-        if (applied > 0) nf.profitApplied = applied;
         const pid = rec.usd > 0 ? upsertPurchase(nf) : null;
         db.fund.push(nf); await commit(t('fund.saved'), pid ? [{ type: 'fund', id: nf.id }, { type: 'dollarPurchases', id: pid }] : [{ type: 'fund', id: nf.id }]); audit('fund.add', (rec.source || '—') + ': $' + rec.usd + ' @ ' + rec.rate);
-        if (applied > 0) audit('fund.load', (rec.source || '—') + ': bought $' + bought + ', added $' + added + ', profit applied $' + applied);
       }
     }
   });
@@ -2999,11 +3046,11 @@ async function viewSettings(v, top) {
      ইমপোর্ট → WhatsApp টেমপ্লেট → Diagnostics (ভাঁজ করা) → Delete
      (একদম নিচে)। কিছুই মোছা হয়নি — শুধু সাজানো হয়েছে। */
   v.innerHTML = `<div class="set-stack">
-  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.3')}</span></div>
+  <section class="card span2"><div class="row" style="align-items:center"><h3 style="margin:0">${esc(t('set.aboutTitle'))}</h3><span class="sp"></span><span class="muted">${esc(t('app.version'))} ${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.4')}</span></div>
     <div class="about-logo"><img src="assets/logo-full.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
     <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('app.full'))}</p>
     <p style="margin-top:0;line-height:1.7">${esc(t('set.aboutGuide'))}</p>
-    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.3')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint" style="margin-top:6px">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
+    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.4')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint" style="margin-top:6px">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
     ${updaterState.downloading ? `<div class="row" style="margin-top:8px;align-items:center;gap:8px"><progress id="updProgress" max="100" value="0" style="flex:1;height:14px"></progress><span id="updProgressTxt" class="muted">${esc(t('upd.downloading'))}</span></div>` : ''}
     <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
     ${updaterState.downloadedPath && String(updaterState.downloadedPath).startsWith('browser:') ? `<p class="hint">${esc(t('upd.browserDownloading'))}</p>` : (updaterState.downloadedPath ? `<p class="hint">${esc(t('upd.manualFile'))}: ${esc(updaterState.downloadedPath)}<br>${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : (updaterState.status === 'available' ? `<p class="hint">${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : ''))}
@@ -3085,7 +3132,7 @@ async function viewSettings(v, top) {
     <div class="sect">${esc(t('set.invSealLabel'))}</div>
     <div id="invSealPrev" style="margin-bottom:10px"></div>
     <input type="file" id="invSealInput" accept="image/png,image/jpeg,image/jpg,image/webp,image/gif" style="display:none">
-    <div class="row"><button class="btn sm" data-act="invSealUpload">${esc(t('set.invSealUpload'))}</button><button class="btn sm" data-act="invSealRemove">${esc(t('set.invSealRemove'))}</button></div>
+    <div class="row"><button class="btn sm" data-act="invSealUpload">${esc(t('set.invSealUpload'))}</button><button class="btn sm" data-act="invSealDefault">${esc(t('set.invSealDefault'))}</button><button class="btn sm" data-act="invSealRemove">${esc(t('set.invSealRemove'))}</button></div>
     <div class="row" style="margin-top:12px"><span class="sp"></span><button class="btn pri" data-act="saveInvoiceSettings">${esc(t('common.save'))}</button></div></section>
   <section class="card"><h3>${esc(t('set.backupTitle'))}</h3>
     <p class="muted" style="margin-top:0;line-height:1.7">${t('set.backupDesc')}</p>
@@ -3200,7 +3247,7 @@ function refreshInvoiceLogoPreview() {
   const box = $('#invLogoPrev'); if (!box) return;
   const v = pendingInvoiceLogo !== undefined ? pendingInvoiceLogo : (db && db.settings ? db.settings.invoiceLogo || '' : '');
   if (v === 'none') { box.innerHTML = '<span class="muted">' + esc(t('set.invLogoRemove')) + '</span>'; return; }
-  const src = (typeof v === 'string' && v.indexOf('data:image/') === 0) ? v : 'assets/logo-full.png';
+  const src = (typeof v === 'string' && v.indexOf('data:image/') === 0) ? v : 'assets/receipt-logo.png';
   box.innerHTML = `<img class="invoice-logo-preview" src="${esc(src)}" alt="${esc(t('set.invLogoCurrent'))}">`;
 }
 
@@ -3215,7 +3262,9 @@ function refreshInvoiceSigPreview() {
 function refreshInvoiceSealPreview() {
   const box = $('#invSealPrev'); if (!box) return;
   const v = pendingInvoiceSeal !== undefined ? pendingInvoiceSeal : (db && db.settings ? db.settings.invoiceSeal || '' : '');
-  box.innerHTML = v ? `<img class="invoice-logo-preview" src="${esc(v)}" alt="${esc(t('set.invSealLabel'))}">` : '<span class="muted">—</span>';
+  if (v === 'none') { box.innerHTML = '<span class="muted">' + esc(t('set.invSealNone')) + '</span>'; return; }
+  const src = (typeof v === 'string' && v.indexOf('data:image/') === 0) ? v : 'assets/receipt-seal.png';
+  box.innerHTML = `<img class="invoice-logo-preview" src="${esc(src)}" alt="${esc(t('set.invSealLabel'))}">`;
 }
 
 /* ---------- ব্যাকআপ এনভেলপ (.itcb) — ফোন/ওয়েবে main.js ছাড়া ---------- */
@@ -3332,7 +3381,9 @@ async function doBackupWeb() {
 
 /* --- লোগো (item 47a): PDF-এর data: URL উইন্ডোতে relative path চলে
    না, তাই ডিফল্ট লোগোটা data URL হিসেবে preload করা হয়; Settings-এ
-   আপলোড করা লোগো আগে থেকেই data URL। মোডালেও একই src চলে। --- */
+   আপলোড করা লোগো আগে থেকেই data URL। মোডালেও একই src চলে।
+   v2.7.4 — ডিফল্ট লোগো এখন বিল্ট-ইন DIGIBHAI লোগো
+   (assets/receipt-logo.png), অ্যাপের CAS লোগো নয়। --- */
 let defaultLogoDataUrl = '', defaultLogoPromise = null;
 /* v2.5.9 (item 47a) — data URL ছবি ছোট করা: ডিফল্ট লোগো (1024px,
    ~960 KB) সরাসরি data URL করলে রসিদের HTML 1.3 MB হয়ে main.js-এর
@@ -3359,7 +3410,7 @@ function ensureDefaultLogoDataUrl() {
   if (defaultLogoPromise) return defaultLogoPromise;
   defaultLogoPromise = (async () => {
     try {
-      const res = await fetch('assets/logo-full.png');
+      const res = await fetch('assets/receipt-logo.png');
       if (!res.ok) return '';
       const blob = await res.blob();
       const dataUrl = await new Promise((resolve, reject) => {
@@ -3382,9 +3433,47 @@ function invoiceLogoSrc(v) {
   if (typeof v === 'string' && v.indexOf('data:image/') === 0) return v;
   /* v2.5.9 (item 47a) — ডিফল্ট লোগো data URL হিসেবে থাকলে সেটাই
      (PDF-এর data: উইন্ডোতেও চলে); preload না হলে relative path
-     (মোডালে চলে, PDF অ্যাকশন preload-এর জন্য অপেক্ষা করে)। */
+     (মোডালে চলে, PDF অ্যাকশন preload-এর জন্য অপেক্ষা করে)।
+     v2.7.4 — ডিফল্ট লোগো = বিল্ট-ইন DIGIBHAI লোগো (receipt-logo.png)। */
   if (defaultLogoDataUrl) return defaultLogoDataUrl;
-  return 'assets/logo-full.png';
+  return 'assets/receipt-logo.png';
+}
+
+/* v2.7.4 (§8) — বিল্ট-ইন সিল: রসিদের ডিফল্ট সিল build-এর ভেতরেই
+   থাকে (assets/receipt-seal.png), তাই আপডেট/রিইনস্টলেও হারায় না।
+   Settings-এ আপলোড করা সিল থাকলে সেটাই জেতে; 'none' মানে সিল নেই;
+   '' মানে বিল্ট-ইন সিল। স্বাক্ষর আলাদা — ফাঁকা (ব্যবহার করা হয় না)।
+   PDF-এর data: উইন্ডোতে relative path চলে না, তাই লোগোর মতোই
+   data URL-এ preload করা হয় — সিল 757px, 320px-এ নামানো হয়
+   (রসিদে সর্বোচ্চ 200px চওড়ায় দেখায়; ছোট রাখলে PDF-এর HTML
+   হালকা থাকে — printPdf 2 MB পর্যন্ত নেয়)। */
+let defaultSealDataUrl = '', defaultSealPromise = null;
+function ensureDefaultSealDataUrl() {
+  if (defaultSealDataUrl) return Promise.resolve(defaultSealDataUrl);
+  if (defaultSealPromise) return defaultSealPromise;
+  defaultSealPromise = (async () => {
+    try {
+      const res = await fetch('assets/receipt-seal.png');
+      if (!res.ok) return '';
+      const blob = await res.blob();
+      const dataUrl = await new Promise((resolve, reject) => {
+        const rd = new FileReader();
+        rd.onload = () => resolve(String(rd.result || ''));
+        rd.onerror = () => reject(new Error('seal-read-failed'));
+        rd.readAsDataURL(blob);
+      });
+      defaultSealDataUrl = await downscaleDataUrl(dataUrl, 320);
+      return defaultSealDataUrl;
+    } catch (e) { return ''; }
+  })();
+  return defaultSealPromise;
+}
+function defaultSealSrc(v) {
+  if (v === undefined) v = db && db.settings ? db.settings.invoiceSeal : '';
+  if (v === 'none') return '';
+  if (typeof v === 'string' && v.indexOf('data:image/') === 0) return v;
+  if (defaultSealDataUrl) return defaultSealDataUrl;
+  return 'assets/receipt-seal.png';
 }
 
 /* --- শেয়ার্ড টুকরো: স্ক্রিন + PDF একই ক্লাস ব্যবহার করে, তাই দুটো
@@ -3401,10 +3490,15 @@ function receiptTotalsHtml(rows) {
 }
 /* v2.5.9 (item 47b) — সিল + স্বাক্ষর একটার নিচে একটা (vertical stack),
    ছবি থাকলে শুধু ছবি — নিচে কোনো লেখা নয়, কখনো "(PNG)" লেবেল নয়;
-   না থাকলে কিছুই নয় (খালি জায়গা), ভাঙা ছবির আইকনও নয়। */
+   না থাকলে কিছুই নয় (খালি জায়গা), ভাঙা ছবির আইকনও নয়।
+   v2.7.4 (§8) — সিলের ডিফল্ট এখন বিল্ট-ইন সিল (defaultSealSrc):
+   Settings-এ কিছু না থাকলেও সিল দেখায়; 'none' দিলে দেখায় না।
+   স্বাক্ষরের ডিফল্ট ফাঁকা — সেট না করলে স্বাক্ষরের ছবি আসে না। */
 function receiptSealSigHtml(disp) {
-  if (!disp || (!disp.seal && !disp.signature)) return '';
-  return `<div class="rc-sign">${disp.seal ? `<img class="rc-seal" src="${esc(disp.seal)}" alt="">` : ''}${disp.signature ? `<img class="rc-sig" src="${esc(disp.signature)}" alt="">` : ''}</div>`;
+  if (!disp) return '';
+  const seal = defaultSealSrc(disp.seal);
+  if (!seal && !disp.signature) return '';
+  return `<div class="rc-sign">${seal ? `<img class="rc-seal" src="${esc(seal)}" alt="">` : ''}${disp.signature ? `<img class="rc-sig" src="${esc(disp.signature)}" alt="">` : ''}</div>`;
 }
 function receiptFooterHtml(disp, dateLabel, ownerName) {
   return `<div class="rc-foot">${disp.text ? `<p>${esc(disp.text)}</p>` : ''}${disp.extraText ? `<p>${esc(disp.extraText)}</p>` : ''}<div class="rc-foot-date">${esc(t('common.date'))}: <b>${esc(dateLabel)}</b></div>${ownerName ? `<div class="rc-contact">${esc(ownerName)}</div>` : ''}</div>`;
@@ -4039,7 +4133,7 @@ const actions = {
   alarmOpenSettings: async () => { if (Alarm) await Alarm.openExactAlarmSettings(); },
   viewFund: d => viewFundDetail(d.id),
   custHistory: d => custHistory(d.id),
-  receiptPdf: async d => { await ensureDefaultLogoDataUrl(); downloadPdfDoc(receiptDocHtml(d.id)); },
+  receiptPdf: async d => { await ensureDefaultLogoDataUrl(); await ensureDefaultSealDataUrl(); downloadPdfDoc(receiptDocHtml(d.id)); },
   /* v2.5.8, item 42 — জেনারেটের আগের টেক্সট এডিটর: বদল শুধু এই
      রসিদ/ইনভয়েসের draft-এ, Settings বদলায় না; Reset-এ draft মুছে
      Settings-এর লেখায় ফেরত যায়। */
@@ -4049,7 +4143,7 @@ const actions = {
   editInvoiceText: d => editInvoiceText(d.id),
   applyInvoiceText: d => { invoiceDrafts[d.id] = { invoiceTitle: ($('#edTitle') || {}).value || '', invoiceSubtitle: ($('#edSubtitle') || {}).value || '', invoiceText: ($('#edText') || {}).value || '', invoiceExtraText: ($('#edExtra') || {}).value || '' }; showInvoice(d.id); },
   resetInvoiceText: d => { delete invoiceDrafts[d.id]; showInvoice(d.id); },
-  invoicePdf: async d => { await ensureDefaultLogoDataUrl(); downloadPdfDoc(invoiceDocHtml(d.id)); },
+  invoicePdf: async d => { await ensureDefaultLogoDataUrl(); await ensureDefaultSealDataUrl(); downloadPdfDoc(invoiceDocHtml(d.id)); },
   newCust: () => custForm(null),
   editCust: d => custForm(custById(d.id)),
   profile: d => profile(d.id),
@@ -4200,7 +4294,13 @@ const actions = {
      'Completed' (status dropdown / txForm) makes its leftover
      Additional Profit automatically (live, derived); changing the
      status back restores the ordinary accounting. */
-  newFund: () => fundForm(null), editFund: d => fundForm(db.fund.find(f => f.id === d.id)),
+  newFund: () => fundTxnForm(null), editFund: d => fundTxnForm(db.fund.find(f => f.id === d.id), { kind: 'debit', lock: true }),
+  newCredit: () => fundTxnForm(null, { kind: 'credit' }),
+  editCredit: d => fundTxnForm((db.fundCredit || []).find(f => f.id === d.id), { kind: 'credit', lock: true }),
+  viewCredit: d => viewCreditDetail(d.id),
+  fundSubTab: d => { fundSubTab = d.tab === 'credit' ? 'credit' : 'loads'; render(); },
+  delCreditForm: async d => { const f = (db.fundCredit || []).find(x => x.id === d.id); if (await confirmBox(esc(t('fund.creditDelConfirm')))) { db.fundCredit = (db.fundCredit || []).filter(f => f.id !== d.id); Sync.markDeleted(db, 'fundCredit', d.id); closeModal(); commit(t('fund.creditDeleted')); if (f) audit('fund.credit.delete', (f.purpose || '—') + ': −$' + f.amountUsd); } },
+  delCredit: async d => { const f = (db.fundCredit || []).find(x => x.id === d.id); if (await confirmBox(esc(t('fund.creditDelConfirm')))) { closeModal(); db.fundCredit = (db.fundCredit || []).filter(f => f.id !== d.id); Sync.markDeleted(db, 'fundCredit', d.id); commit(t('fund.creditDeleted')); if (f) audit('fund.credit.delete', (f.purpose || '—') + ': −$' + f.amountUsd); } },
   delFund: async d => { const f = db.fund.find(x => x.id === d.id); if (await confirmBox(esc(t('fund.delConfirm')))) { closeModal(); db.fund = db.fund.filter(f => f.id !== d.id); Sync.markDeleted(db, 'fund', d.id); commit(t('fund.deleted')); if (f) audit('fund.delete', (f.source || '—') + ': $' + f.usd + ' @ ' + f.rate); } },
   /* v2.5.0: newPurchase / importFundLoads / delPurchase অ্যাকশন
      তুলে দেওয়া হয়েছে — "ডলার কেনা" সেকশন আর নেই (উপরে দেখুন)।
@@ -4241,7 +4341,8 @@ const actions = {
   invSigUpload: () => { const inp = document.getElementById('invSigInput'); if (inp) inp.click(); },
   invSigRemove: () => { pendingInvoiceSignature = ''; refreshInvoiceSigPreview(); },
   invSealUpload: () => { const inp = document.getElementById('invSealInput'); if (inp) inp.click(); },
-  invSealRemove: () => { pendingInvoiceSeal = ''; refreshInvoiceSealPreview(); },
+  invSealDefault: () => { pendingInvoiceSeal = ''; refreshInvoiceSealPreview(); },
+  invSealRemove: () => { pendingInvoiceSeal = 'none'; refreshInvoiceSealPreview(); },
   saveInvoiceSettings: async () => {
     const s = db.settings;
     const oldText = s.invoiceText || '', oldLogo = s.invoiceLogo || '';

@@ -9,8 +9,8 @@
    Financial rules (absolute): usedShown (Completed Used = full
    dollars) unchanged; Customer List active-only via a SEPARATE
    aggregation; Dashboard/Reports keep all values; receipt/invoice
-   keep the REAL Meta spend (used), never usedShown. Version 2.7.3 /
-   versionCode 37. */
+   keep the REAL Meta spend (used), never usedShown. Version 2.7.4 /
+   versionCode 38. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -52,17 +52,17 @@ function fnBody(src, sig) {
   return src.slice(i);
 }
 
-/* ---------- Version 2.7.3 / versionCode 37 everywhere ---------- */
-check('version 2.7.3 / versionCode 37 stamped everywhere', () => {
-  assert.strictEqual(pkg.version, '2.7.3', 'package.json version');
-  assert.strictEqual(DU.APP_VERSION, '2.7.3', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 37, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 37\b/.test(gradle), 'build.gradle versionCode 37');
-  assert.ok(/versionName "2.7.3"/.test(gradle), 'build.gradle versionName 2.7.3');
-  assert.ok(htmlSrc.includes('Version 2.7.3'), 'index.html verTxt 2.7.3');
-  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.3'"), 'app.js fallback version 2.7.3');
+/* ---------- Version 2.7.4 / versionCode 38 everywhere ---------- */
+check('version 2.7.4 / versionCode 38 stamped everywhere', () => {
+  assert.strictEqual(pkg.version, '2.7.4', 'package.json version');
+  assert.strictEqual(DU.APP_VERSION, '2.7.4', 'drive-updater APP_VERSION');
+  assert.strictEqual(DU.APP_VERSION_CODE, 38, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 38\b/.test(gradle), 'build.gradle versionCode 38');
+  assert.ok(/versionName "2.7.4"/.test(gradle), 'build.gradle versionName 2.7.4');
+  assert.ok(htmlSrc.includes('Version 2.7.4'), 'index.html verTxt 2.7.4');
+  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.7.4'"), 'app.js fallback version 2.7.4');
   const mainJava = fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8');
-  assert.ok(mainJava.includes('?v=2.7.3'), 'MainActivity error.html ?v=2.7.3');
+  assert.ok(mainJava.includes('?v=2.7.4'), 'MainActivity error.html ?v=2.7.4');
   assert.strictEqual(pkg.build.win.target.length, 1, 'exactly one win target');
   assert.strictEqual(pkg.build.win.target[0].target, 'nsis', 'the only win target is nsis');
   assert.ok(!pkg.build.portable, 'no portable build config');
@@ -335,7 +335,7 @@ check('receipt customization: Settings has title/extra/signature/seal fields + s
   assert.ok(appSrc.includes('applyInvoiceText') && appSrc.includes('resetInvoiceText'), 'invoice editor apply/reset actions exist');
   assert.ok(appSrc.includes('receiptDrafts') && appSrc.includes('invoiceDrafts'), 'per-receipt/invoice drafts exist (Settings untouched by the editor)');
   assert.ok(cssSrc.includes('.rc-sign{'), 'signature/seal stack CSS exists (v2.5.9: vertical stack)');
-  for (const k of ['set.invTitleLabel', 'set.invExtraTextLabel', 'set.invSigLabel', 'set.invSealLabel', 'set.invSigUpload', 'set.invSealUpload', 'set.invSigRemove', 'set.invSealRemove', 'rc.editText', 'rc.applyText', 'rc.resetText', 'rc.receiptNo', 'rc.editHint']) {
+  for (const k of ['set.invTitleLabel', 'set.invExtraTextLabel', 'set.invSigLabel', 'set.invSealLabel', 'set.invSigUpload', 'set.invSealUpload', 'set.invSigRemove', 'set.invSealRemove', 'set.invSealDefault', 'set.invSealNone', 'rc.editText', 'rc.applyText', 'rc.resetText', 'rc.receiptNo', 'rc.editHint']) {
     assert.ok(I18n.STRINGS.en[k] && I18n.STRINGS.bn[k], 'i18n EN+BN: ' + k);
   }
 });

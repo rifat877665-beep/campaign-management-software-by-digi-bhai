@@ -24,7 +24,7 @@
       (.apk) -> browser download -> clear next-step messaging; an
       available release with no installer for this device now explains
       itself instead of showing an update with no download button.
-   11. Version 2.7.3 / versionCode 37 everywhere; no Portable. */
+   11. Version 2.7.4 / versionCode 38 everywhere; no Portable. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -91,7 +91,8 @@ check('FAB exists, phone-only, per-view action, above the bottom nav, last card 
   assert.ok(appSrc.includes("$('#fab').addEventListener('click', () => actions.fab())"), 'FAB is wired (it lives outside #view)');
   assert.ok(appSrc.includes('fab: () =>'), 'fab action dispatches per view');
   assert.ok(I18n.STRINGS.en['fund.newShort'] && I18n.STRINGS.bn['fund.newShort'], 'fund.newShort key EN+BN (short phone label)');
-  assert.strictEqual(I18n.STRINGS.bn['fund.newShort'], '+ ডলার লোড', 'BN short label is "+ ডলার লোড"');
+  assert.strictEqual(I18n.STRINGS.en['fund.newShort'], '+ Fund Transaction', 'EN short label is "+ Fund Transaction" (v2.7.4 rename)');
+  assert.strictEqual(I18n.STRINGS.bn['fund.newShort'], '+ ফান্ড লেনদেন', 'BN short label is "+ ফান্ড লেনদেন" (v2.7.4 rename)');
   // The top pageActions row is hidden on phone (the FAB replaces it); PC keeps #topActions.
   assert.ok(!cssSrc.includes('.page-actions{display:flex'), 'pageActions row no longer shows on phone');
   assert.ok(cssSrc.includes('.page-actions{display:none}'), 'pageActions row is hidden');
@@ -273,15 +274,15 @@ check('no Portable anywhere in the build config', () => {
   assert.ok(pkg.build.win.signAndEditExecutable === true, 'signAndEditExecutable stays true');
 });
 
-/* ---------- 12. Version 2.7.3 / versionCode 37 everywhere ---------- */
-check('version 2.7.3 / versionCode 37 stamped everywhere', () => {
-  assert.strictEqual(pkg.version, '2.7.3', 'package.json version');
-  assert.strictEqual(DU.APP_VERSION, '2.7.3', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 37, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 37\b/.test(gradle), 'build.gradle versionCode 37');
-  assert.ok(/versionName "2.7.3"/.test(gradle), 'build.gradle versionName 2.7.3');
-  assert.ok(mainActivity.includes('?v=2.7.3'), 'MainActivity error.html ?v=2.7.3');
-  assert.ok(htmlSrc.includes('Version 2.7.3'), 'index.html verTxt 2.5.5');
+/* ---------- 12. Version 2.7.4 / versionCode 38 everywhere ---------- */
+check('version 2.7.4 / versionCode 38 stamped everywhere', () => {
+  assert.strictEqual(pkg.version, '2.7.4', 'package.json version');
+  assert.strictEqual(DU.APP_VERSION, '2.7.4', 'drive-updater APP_VERSION');
+  assert.strictEqual(DU.APP_VERSION_CODE, 38, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 38\b/.test(gradle), 'build.gradle versionCode 38');
+  assert.ok(/versionName "2.7.4"/.test(gradle), 'build.gradle versionName 2.7.4');
+  assert.ok(mainActivity.includes('?v=2.7.4'), 'MainActivity error.html ?v=2.7.4');
+  assert.ok(htmlSrc.includes('Version 2.7.4'), 'index.html verTxt 2.5.5');
   assert.ok(!/2\.5\.2/.test(appSrc.replace(/v2\.5\.2/g, '')), 'no bare 2.5.2 version stamp left in app.js (comments aside)');
 });
 

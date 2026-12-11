@@ -564,7 +564,7 @@ async function driveClientTests() {
   // --- get_data: full read ---
   out = exec(db, { id: 'g-1', kind: 'get_data', args: {} });
   assert.strictEqual(out.changed, false);
-  assert.deepStrictEqual(out.result.counts, { customers: 2, transactions: 2, fund: 1, dollarPurchases: 0 });
+  assert.deepStrictEqual(out.result.counts, { customers: 2, transactions: 2, fund: 1, fundCredit: 0, dollarPurchases: 0 });
   /* v2.5.5 — profit ledger is gone: get_data returns the DERIVED
      additionalProfit (Completed orders only). The seed has tx-2
      Completed (paid 5000, margin 23%, rate 136.5 -> $28.21, used $20)

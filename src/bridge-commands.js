@@ -31,7 +31,9 @@
 
   const COMMAND_KINDS = ['add_daily_spend', 'add_customer', 'update_setting', 'get_state',
     'update_customer', 'add_transaction', 'update_transaction', 'delete_transaction',
-    'delete_customer', 'add_fund', 'update_fund', 'delete_fund', 'set_total_spend', 'get_data'];
+    'delete_customer', 'add_fund', 'update_fund', 'delete_fund', 'set_total_spend', 'get_data',
+    /* v2.7.4 — Fund Credit (খরচ) এন্ট্রি: ফান্ড থেকে বাদ যায়। */
+    'add_fund_credit', 'update_fund_credit', 'delete_fund_credit'];
   const COMMAND_FILE_PREFIX = 'cmd-';
   const COMMAND_FILE_SUFFIX = '.json';
   const RESULT_FILE_SUFFIX = '.result.json';
@@ -85,14 +87,15 @@
     marginPct: v => (typeof v === 'number' && isFinite(v) && v >= 0 && v <= 99) ? v : null,
     ownerName: v => (typeof v === 'string' && v.trim().length > 0 && v.trim().length <= 100) ? v.trim() : null,
     /* v2.5.0 — নতুন Settings: ইনভয়েসের ডিফল্ট লেখা (খালি = ডিফল্ট
-       লেখা), ইনভয়েসের লোগো ('' = অ্যাপের লোগো, 'none' = লোগো
+       লেখা), ইনভয়েসের লোগো ('' = বিল্ট-ইন DIGIBHAI লোগো, 'none' = লোগো
        ছাড়া, data:image/... = আপলোড করা লোগো), সিঙ্ক ইন্টারভাল
        (ঘণ্টা — অ্যাপের প্রিসেট [1,2,4,6,12]-এর একটা হতে হবে)। */
     invoiceText: v => (typeof v === 'string' && v.length <= 2000) ? v : null,
     invoiceLogo: v => (typeof v === 'string' && v.length <= 300000 &&
       (v === '' || v === 'none' || /^data:image\/(png|jpeg|jpg|gif|webp);base64,/.test(v))) ? v : null,
     /* v2.5.8, item 42 — রসিদ কাস্টমাইজ: শিরোনাম, অতিরিক্ত লেখা,
-       স্বাক্ষর + সিল PNG (লোগোর মতোই 200 KB-এর নিচে data URL)। */
+       স্বাক্ষর + সিল PNG (লোগোর মতোই 200 KB-এর নিচে data URL)।
+       v2.7.4 — সিল: '' = বিল্ট-ইন সিল, 'none' = সিল নেই। */
     invoiceTitle: v => (typeof v === 'string' && v.length <= 200) ? v : null,
     /* v2.5.9 (item 47) — রসিদের দ্বিতীয় শিরোনাম (সাবটাইটেল/ট্যাগলাইন)। */
     invoiceSubtitle: v => (typeof v === 'string' && v.length <= 200) ? v : null,
@@ -100,7 +103,7 @@
     invoiceSignature: v => (typeof v === 'string' && v.length <= 300000 &&
       (v === '' || /^data:image\/(png|jpeg|jpg|gif|webp);base64,/.test(v))) ? v : null,
     invoiceSeal: v => (typeof v === 'string' && v.length <= 300000 &&
-      (v === '' || /^data:image\/(png|jpeg|jpg|gif|webp);base64,/.test(v))) ? v : null,
+      (v === '' || v === 'none' || /^data:image\/(png|jpeg|jpg|gif|webp);base64,/.test(v))) ? v : null,
     syncIntervalHours: v => (typeof v === 'number' && [1, 2, 4, 6, 12].indexOf(v) !== -1) ? v : null
   };
   const FORBIDDEN_SETTINGS = {
@@ -284,6 +287,33 @@
     if (typeof args.id !== 'string' || !args.id.trim()) throw bridgeError('invalid-args', 'delete_fund needs a fund entry id (from get_data)');
     validateConfirmArgs(args, 'delete_fund', 'a fund entry');
   }
+  /* v2.7.4 — Fund Credit (খরচ) কমান্ডের আর্গ যাচাই: রেট নেই — শুধু
+     ডলার, তারিখ, পারপাস, নোট (অ্যাপের Credit ফর্মের মতোই)। */
+  function validateAddFundCreditArgs(args) {
+    const extra = unknownArgs(args, ['date', 'amountUsd', 'purpose', 'note']);
+    if (extra.length) throw bridgeError('invalid-args', 'add_fund_credit: unknown arg(s): ' + extra.join(', '));
+    if (typeof args.amountUsd !== 'number' || !isFinite(args.amountUsd) || args.amountUsd <= 0) throw bridgeError('invalid-amount', 'add_fund_credit needs amountUsd as a number greater than 0 (got: ' + JSON.stringify(args.amountUsd) + ')');
+    if (typeof args.purpose !== 'string' || !args.purpose.trim() || args.purpose.length > 200) throw bridgeError('invalid-args', 'add_fund_credit needs purpose as text of 1–200 characters');
+    if (args.date !== undefined && (typeof args.date !== 'string' || !isValidDateString(args.date))) throw bridgeError('invalid-date', 'add_fund_credit needs a valid date YYYY-MM-DD (got: ' + JSON.stringify(args.date) + ')');
+    if (args.note !== undefined && (typeof args.note !== 'string' || args.note.length > 500)) throw bridgeError('invalid-args', 'add_fund_credit: note must be text of at most 500 characters');
+  }
+  function validateUpdateFundCreditArgs(args) {
+    const extra = unknownArgs(args, ['id', 'date', 'amountUsd', 'purpose', 'note']);
+    if (extra.length) throw bridgeError('invalid-args', 'update_fund_credit: unknown arg(s): ' + extra.join(', '));
+    if (typeof args.id !== 'string' || !args.id.trim()) throw bridgeError('invalid-args', 'update_fund_credit needs a fund credit entry id (from get_data)');
+    const fields = ['date', 'amountUsd', 'purpose', 'note'].filter(k => args[k] !== undefined);
+    if (!fields.length) throw bridgeError('invalid-args', 'update_fund_credit: nothing to change — pass at least one of date, amountUsd, purpose, note');
+    if (args.date !== undefined && (typeof args.date !== 'string' || !isValidDateString(args.date))) throw bridgeError('invalid-date', 'update_fund_credit needs a valid date YYYY-MM-DD (got: ' + JSON.stringify(args.date) + ')');
+    if (args.amountUsd !== undefined && (typeof args.amountUsd !== 'number' || !isFinite(args.amountUsd) || args.amountUsd <= 0)) throw bridgeError('invalid-amount', 'update_fund_credit needs amountUsd as a number greater than 0 (got: ' + JSON.stringify(args.amountUsd) + ')');
+    if (args.purpose !== undefined && (typeof args.purpose !== 'string' || !args.purpose.trim() || args.purpose.length > 200)) throw bridgeError('invalid-args', 'update_fund_credit: purpose must be text of 1–200 characters');
+    if (args.note !== undefined && (typeof args.note !== 'string' || args.note.length > 500)) throw bridgeError('invalid-args', 'update_fund_credit: note must be text of at most 500 characters');
+  }
+  function validateDeleteFundCreditArgs(args) {
+    const extra = unknownArgs(args, ['id', 'confirm']);
+    if (extra.length) throw bridgeError('invalid-args', 'delete_fund_credit: unknown arg(s): ' + extra.join(', '));
+    if (typeof args.id !== 'string' || !args.id.trim()) throw bridgeError('invalid-args', 'delete_fund_credit needs a fund credit entry id (from get_data)');
+    validateConfirmArgs(args, 'delete_fund_credit', 'a fund credit entry');
+  }
   function validateSetTotalSpendArgs(args) {
     const extra = unknownArgs(args, ['campaign', 'total']);
     if (extra.length) throw bridgeError('invalid-args', 'set_total_spend: unknown arg(s): ' + extra.join(', '));
@@ -313,6 +343,9 @@
       case 'add_fund': validateAddFundArgs(args); break;
       case 'update_fund': validateUpdateFundArgs(args); break;
       case 'delete_fund': validateDeleteFundArgs(args); break;
+      case 'add_fund_credit': validateAddFundCreditArgs(args); break;
+      case 'update_fund_credit': validateUpdateFundCreditArgs(args); break;
+      case 'delete_fund_credit': validateDeleteFundCreditArgs(args); break;
       case 'set_total_spend': validateSetTotalSpendArgs(args); break;
       case 'get_data':
         if (Object.keys(args).length) throw bridgeError('invalid-args', 'get_data takes no args');
@@ -749,6 +782,49 @@
     return { result: { deleted }, changed: true, outbox: [], tombstones: [{ type: 'fund', id: f.id }] };
   }
 
+  /* v2.7.4 — Fund Credit (খরচ) এন্ট্রি: ফান্ড থেকে বাদ যায়
+     (fundSummary: remaining − credit)। মোছা tombstone দিয়ে যায় —
+     অ্যাপের হাতে মোছার মতোই (deleteDoc + tombstone), merge-এ ফিরে
+     আসে না। */
+  function execAddFundCredit(db, args, deps) {
+    const Core = deps.Core;
+    const nc = {
+      id: Core.uid(), date: args.date || Core.todayISO(),
+      amountUsd: +args.amountUsd, purpose: String(args.purpose).trim(),
+      note: String(args.note || '').trim(),
+      createdAt: deps.nowISO || new Date().toISOString(), deviceId: ''
+    };
+    db.fundCredit = db.fundCredit || [];
+    db.fundCredit.push(nc);
+    return {
+      result: { fundCreditId: nc.id, date: nc.date, amountUsd: nc.amountUsd, purpose: nc.purpose, note: nc.note },
+      changed: true, outbox: [{ type: 'fundCredit', id: nc.id }]
+    };
+  }
+
+  function execUpdateFundCredit(db, args, deps) {
+    const f = (db.fundCredit || []).find(x => x.id === args.id);
+    if (!f) throw bridgeError('not-found', 'no fund credit entry with id "' + args.id + '" (use get_data to list fund credit ids)');
+    const changed = {};
+    if (args.date !== undefined) { changed.date = { from: f.date || '', to: args.date }; f.date = args.date; }
+    if (args.amountUsd !== undefined) { changed.amountUsd = { from: +f.amountUsd || 0, to: +args.amountUsd }; f.amountUsd = +args.amountUsd; }
+    if (args.purpose !== undefined) { changed.purpose = { from: f.purpose || '', to: String(args.purpose).trim() }; f.purpose = String(args.purpose).trim(); }
+    if (args.note !== undefined) { changed.note = { from: f.note || '', to: String(args.note).trim() }; f.note = String(args.note).trim(); }
+    f.updatedAt = deps.nowISO || new Date().toISOString();
+    return {
+      result: { fundCreditId: f.id, changed, date: f.date, amountUsd: f.amountUsd, purpose: f.purpose, note: f.note },
+      changed: true, outbox: [{ type: 'fundCredit', id: f.id }]
+    };
+  }
+
+  function execDeleteFundCredit(db, args, deps) {
+    const f = (db.fundCredit || []).find(x => x.id === args.id);
+    if (!f) throw bridgeError('not-found', 'no fund credit entry with id "' + args.id + '" (use get_data to list fund credit ids)');
+    const deleted = { fundCreditId: f.id, date: f.date || '', amountUsd: +f.amountUsd || 0, purpose: f.purpose || '', note: f.note || '' };
+    db.fundCredit = (db.fundCredit || []).filter(x => x.id !== f.id);
+    return { result: { deleted }, changed: true, outbox: [], tombstones: [{ type: 'fundCredit', id: f.id }] };
+  }
+
   function execSetTotalSpend(db, args, deps) {
     const Core = deps.Core;
     const target = deps.resolveSpendCustomer(db, args);
@@ -786,10 +862,10 @@
         generatedAt: deps.nowISO || new Date().toISOString(),
         counts: {
           customers: (db.customers || []).length, transactions: (db.tx || []).length,
-          fund: (db.fund || []).length, dollarPurchases: (db.dollarPurchases || []).length
+          fund: (db.fund || []).length, fundCredit: (db.fundCredit || []).length, dollarPurchases: (db.dollarPurchases || []).length
         },
         customers: copy(db.customers), transactions: copy(db.tx),
-        fund: copy(db.fund), dollarPurchases: copy(db.dollarPurchases),
+        fund: copy(db.fund), fundCredit: copy(db.fundCredit), dollarPurchases: copy(db.dollarPurchases),
         /* v2.5.5 — Additional Profit is derived (Completed orders), not a
            ledger: the live total + per-order entries, same shape as before. */
         additionalProfit: deps.Core.profitSummary(db)
@@ -814,6 +890,9 @@
       case 'add_fund': return execAddFund(db, command.args || {}, deps);
       case 'update_fund': return execUpdateFund(db, command.args || {}, deps);
       case 'delete_fund': return execDeleteFund(db, command.args || {}, deps);
+      case 'add_fund_credit': return execAddFundCredit(db, command.args || {}, deps);
+      case 'update_fund_credit': return execUpdateFundCredit(db, command.args || {}, deps);
+      case 'delete_fund_credit': return execDeleteFundCredit(db, command.args || {}, deps);
       case 'set_total_spend': return execSetTotalSpend(db, command.args || {}, deps);
       case 'get_data': return execGetData(db, command.args || {}, deps);
       case 'get_state':
@@ -836,6 +915,7 @@
     resolveCustomerByCodeOrPage,
     execAddDailySpend, execAddCustomer, execUpdateSetting, executeCommand,
     execUpdateCustomer, execAddTransaction, execUpdateTransaction, execDeleteTransaction,
-    execDeleteCustomer, execAddFund, execUpdateFund, execDeleteFund, execSetTotalSpend, execGetData
+    execDeleteCustomer, execAddFund, execUpdateFund, execDeleteFund, execSetTotalSpend, execGetData,
+    execAddFundCredit, execUpdateFundCredit, execDeleteFundCredit
   };
 });

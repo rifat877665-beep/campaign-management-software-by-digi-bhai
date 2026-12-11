@@ -22,12 +22,14 @@
       fingerprint is unchanged (fingerprint helper unit-tested
       directly — app.js has no DOM harness in Node, so the render
       paths are asserted against the real source, not faked).
-   5. Profit credit (4b): profitCreditSummary / profitLoadSuggestion /
-      profitAppliedAmount — a load subtracts the credit once, never
-      twice; buying less than the credit applies only what fits;
-      editing the suggested amount records only what was actually
-      applied; $0 credit changes nothing. The credit now comes from
-      the DERIVED profit (a Completed order), not a ledger. */
+   5. Profit credit (4b) — v2.7.4 CHANGED (user decision, 11 Dec 2026):
+      the Bought ($) field and the bought−credit suggestion are GONE
+      (profitLoadSuggestion / profitAppliedAmount removed from core.js;
+      the fund form no longer asks how much was bought). A new fund
+      load adds its FULL amount; Additional Profit stays a DERIVED
+      display (profitSummary / profitCreditSummary unchanged) and
+      historical fund profitApplied is untouched — it still counts in
+      profitCreditSummary. The credit is automatic in the fund. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -150,10 +152,13 @@ check('due: Completed but overspent shows Due, profit $0; back to Running restor
 });
 
 /* ---------- 1b. Bridge: settle/unsettle are gone ---------- */
-check('bridge: settle/unsettle are unknown-kind; 14 kinds; DRIVE-BRIDGE.md says 14 and documents the removal', () => {
-  assert.strictEqual(Bridge.COMMAND_KINDS.length, 14, '14 command kinds');
+check('bridge: settle/unsettle are unknown-kind; 17 kinds (v2.7.4 adds 3 fund-credit kinds); DRIVE-BRIDGE.md says 17 and documents the removal', () => {
+  assert.strictEqual(Bridge.COMMAND_KINDS.length, 17, '17 command kinds');
   assert.ok(!Bridge.COMMAND_KINDS.includes('settle_transaction'), 'settle_transaction is not registered');
   assert.ok(!Bridge.COMMAND_KINDS.includes('unsettle_transaction'), 'unsettle_transaction is not registered');
+  assert.ok(Bridge.COMMAND_KINDS.includes('add_fund_credit'), 'add_fund_credit is registered (v2.7.4)');
+  assert.ok(Bridge.COMMAND_KINDS.includes('update_fund_credit'), 'update_fund_credit is registered (v2.7.4)');
+  assert.ok(Bridge.COMMAND_KINDS.includes('delete_fund_credit'), 'delete_fund_credit is registered (v2.7.4)');
   assert.strictEqual(Bridge.parseCommandFile(JSON.stringify({ id: 'u-1', kind: 'settle_transaction', args: { id: 'tx-2' } })).ok, false, 'old settle command is rejected at parse');
   assert.strictEqual(Bridge.parseCommandFile(JSON.stringify({ id: 'u-2', kind: 'unsettle_transaction', args: { id: 'tx-2' } })).ok, false, 'old unsettle command is rejected at parse');
   const db = seedDb();
@@ -162,9 +167,12 @@ check('bridge: settle/unsettle are unknown-kind; 14 kinds; DRIVE-BRIDGE.md says 
   // The bridge doc documents the removal, not the commands.
   assert.ok(!driveBridgeDoc.includes('### ৩.১৫ `settle_transaction`'), 'DRIVE-BRIDGE.md no longer documents settle_transaction as a command');
   assert.ok(!driveBridgeDoc.includes('### ৩.১৬ `unsettle_transaction`'), 'DRIVE-BRIDGE.md no longer documents unsettle_transaction as a command');
-  assert.ok(driveBridgeDoc.includes('### ৩.১৫ Complete = হিসাব শেষ'), 'DRIVE-BRIDGE.md documents Complete = settlement instead');
+  assert.ok(driveBridgeDoc.includes('### ৩.১৯ Complete = হিসাব শেষ'), 'DRIVE-BRIDGE.md documents Complete = settlement instead');
   assert.ok(!/শুধু এই ১৬টি/.test(driveBridgeDoc), 'DRIVE-BRIDGE.md no longer says "only these 16"');
-  assert.ok(/শুধু এই ১৪টি/.test(driveBridgeDoc), 'DRIVE-BRIDGE.md says 14 commands');
+  assert.ok(/শুধু এই ১৭টি/.test(driveBridgeDoc), 'DRIVE-BRIDGE.md says 17 commands');
+  assert.ok(driveBridgeDoc.includes('### ৩.১৬ `add_fund_credit`'), 'DRIVE-BRIDGE.md documents add_fund_credit (v2.7.4)');
+  assert.ok(driveBridgeDoc.includes('### ৩.১৭ `update_fund_credit`'), 'DRIVE-BRIDGE.md documents update_fund_credit (v2.7.4)');
+  assert.ok(driveBridgeDoc.includes('### ৩.১৮ `delete_fund_credit`'), 'DRIVE-BRIDGE.md documents delete_fund_credit (v2.7.4)');
 });
 
 /* ---------- 2. Additional Profit: no profit amounts outside the Dashboard section ---------- */
@@ -207,7 +215,7 @@ check('Dashboard Additional Profit section: total + applied + outstanding, eye-m
   assert.ok(dash.includes('profitVisible'), 'section amounts are masked by default');
   assert.ok(dash.includes('masked-val'), 'masked amounts use the masked-val class');
   assert.ok(appSrc.includes('toggleProfit: () => { profitVisible = !profitVisible; render(); }'), 'toggleProfit flips profitVisible like toggleMargin');
-  assert.ok(appSrc.includes('profitVisible = false; lastView = view;') || appSrc.includes('marginVisible = false; profitVisible = false; lastView = view;') || appSrc.includes('marginVisible = false; profitVisible = false; profitExpanded = false; lastView = view;'), 'leaving a page hides the Additional Profit again (v2.5.7 item 8 also collapses the details)');
+  assert.ok(appSrc.includes('profitVisible = false; lastView = view;') || appSrc.includes('marginVisible = false; profitVisible = false; lastView = view;') || appSrc.includes('marginVisible = false; profitVisible = false; profitExpanded = false; lastView = view;') || appSrc.includes('marginVisible = false; profitVisible = false; profitExpanded = false; fundSubTab = \'loads\'; lastView = view;'), 'leaving a page hides the Additional Profit again (v2.5.7 item 8 also collapses the details)');
 });
 
 /* ---------- 3. One Completed status: no Settled pseudo-option, no edit lock ---------- */
@@ -279,81 +287,71 @@ check('runIntervalCheck + handleExternalDbChange skip the render when nothing ch
   assert.ok(ext.includes('render(); toast(t(' + "'mcp.externalChange'" + '));'), 'a real external change still renders + toasts');
 });
 
-/* ---------- 5. Profit credit against fund loads (4b) ---------- */
-check('profit credit: total - applied = outstanding; suggestion = bought - credit; applied is capped, never negative', () => {
+/* ---------- 5. Profit credit against fund loads (4b) — v2.7.4 ---------- */
+check('profit credit: total - applied = outstanding (derived display stays); the Bought suggestion functions are gone (v2.7.4)', () => {
   const db = seedDb();
   // $0 credit while no order is Complete (Running orders derive nothing).
   db.tx[1].status = 'Running';
   assert.deepStrictEqual(Core.profitCreditSummary(db), { total: 0, applied: 0, outstanding: 0 }, '$0 credit before any completion');
-  assert.strictEqual(Core.profitLoadSuggestion(db, 100).suggestedAdd, 100, '$0 credit changes nothing (suggested = bought)');
-  assert.strictEqual(Core.profitAppliedAmount(db, 100, 100), 0, '$0 credit applies nothing');
+  assert.strictEqual(typeof Core.profitLoadSuggestion, 'undefined', 'profitLoadSuggestion removed in v2.7.4');
+  assert.strictEqual(typeof Core.profitAppliedAmount, 'undefined', 'profitAppliedAmount removed in v2.7.4');
 
   completeKarim(db); // profit $8.21 (live, derived)
   assert.deepStrictEqual(Core.profitCreditSummary(db), { total: 8.21, applied: 0, outstanding: 8.21 }, 'settled profit is fully outstanding');
-  assert.deepStrictEqual(Core.profitLoadSuggestion(db, 100), { bought: 100, credit: 8.21, suggestedAdd: 91.79 }, 'bought 100 - credit 8.21 = add 91.79');
-  assert.strictEqual(Core.profitAppliedAmount(db, 100, 91.79), 8.21, 'adding the suggested amount applies the whole credit');
-  assert.strictEqual(Core.profitAppliedAmount(db, 100, 95), 5, 'editing the suggested amount up applies only what fits (100-95)');
-  assert.strictEqual(Core.profitAppliedAmount(db, 100, 100), 0, 'adding the full bought amount applies nothing');
-  assert.strictEqual(Core.profitAppliedAmount(db, 100, 200), 0, 'adding more than bought never goes negative');
-  assert.deepStrictEqual(Core.profitLoadSuggestion(db, 5), { bought: 5, credit: 8.21, suggestedAdd: 0 }, 'buying less than the credit suggests $0');
-  assert.strictEqual(Core.profitAppliedAmount(db, 5, 0), 5, 'buying $5 with $8.21 credit applies only the $5 that fits');
+  // Historical profitApplied (recorded by older loads) still counts.
+  db.fund.push({ id: 'f-2', date: '2026-12-08', source: 'Bkash', rate: 130, usd: 100, profitApplied: 8.21, note: '' });
+  assert.deepStrictEqual(Core.profitCreditSummary(db), { total: 8.21, applied: 8.21, outstanding: 0 }, 'historical applied profit still counts');
 });
 
-check('profit credit: a load reduces the add and the outstanding credit; a second load never subtracts twice', () => {
+check('profit credit: a new fund load adds its FULL amount (no Bought reduction); the derived credit display is untouched', () => {
   const db = seedDb();
   completeKarim(db);
-  // First load, exactly as the fund form records it: fund entry usd =
-  // suggested add, profitApplied = what was actually applied.
-  const sug1 = Core.profitLoadSuggestion(db, 100);
-  const applied1 = Core.profitAppliedAmount(db, 100, sug1.suggestedAdd);
-  db.fund.push({ id: 'f-2', date: '2026-12-08', source: 'Bkash', rate: 130, usd: sug1.suggestedAdd, profitApplied: applied1, note: '' });
-  assert.deepStrictEqual(Core.profitCreditSummary(db), { total: 8.21, applied: 8.21, outstanding: 0 }, 'the first load consumes the whole credit');
-  assert.ok(approx(Core.fundSummary(db).loaded, 191.79), 'fund grows by the REDUCED add only (100 + 91.79)');
-  // Second load: the credit is gone, so nothing is subtracted again.
-  assert.strictEqual(Core.profitLoadSuggestion(db, 50).suggestedAdd, 50, 'second load suggests the full bought amount');
-  assert.strictEqual(Core.profitAppliedAmount(db, 50, 50), 0, 'second load applies nothing');
+  const loaded0 = Core.fundSummary(db).loaded;
+  // A new load in v2.7.4 records exactly what was entered — no
+  // bought-credit subtraction, no profitApplied recorded.
+  db.fund.push({ id: 'f-2', date: '2026-12-08', source: 'Bkash', rate: 130, usd: 100, note: '' });
+  assert.ok(approx(Core.fundSummary(db).loaded, loaded0 + 100), 'fund grows by the FULL load amount');
+  assert.deepStrictEqual(Core.profitCreditSummary(db), { total: 8.21, applied: 0, outstanding: 8.21 }, 'a new load no longer consumes the credit');
+  // A second load behaves the same — nothing is ever subtracted twice
+  // because nothing is subtracted at load time any more.
   db.fund.push({ id: 'f-3', date: '2026-12-09', source: 'Bkash', rate: 130, usd: 50, note: '' });
-  assert.deepStrictEqual(Core.profitCreditSummary(db), { total: 8.21, applied: 8.21, outstanding: 0 }, 'credit stays fully applied after the second load');
-  assert.ok(approx(Core.fundSummary(db).loaded, 241.79), 'fund grows by the full second load');
+  assert.ok(approx(Core.fundSummary(db).loaded, loaded0 + 150), 'fund grows by the full second load');
+  assert.deepStrictEqual(Core.profitCreditSummary(db), { total: 8.21, applied: 0, outstanding: 8.21 }, 'credit display unchanged after loads');
 });
 
-check('profit credit: partial use carries the remainder forward; settlement itself never touches the fund', () => {
+check('profit credit: settlement itself never touches the fund', () => {
   const db = seedDb();
   const f0 = Core.fundSummary(db);
   completeKarim(db);
   assert.deepStrictEqual(Core.fundSummary(db), f0, 'settlement never touches the fund');
-  // She buys $5 with $8.21 credit: suggested $0, applies $5, $3.21 carries forward.
-  assert.strictEqual(Core.profitLoadSuggestion(db, 5).suggestedAdd, 0, 'suggested add is $0');
-  const applied = Core.profitAppliedAmount(db, 5, 0);
-  assert.strictEqual(applied, 5, 'only the $5 that fits is applied');
-  db.fund.push({ id: 'f-2', date: '2026-12-08', source: 'Bkash', rate: 130, usd: 0, profitApplied: applied, note: '' });
-  assert.deepStrictEqual(Core.profitCreditSummary(db), { total: 8.21, applied: 5, outstanding: 3.21 }, 'remaining $3.21 credit carries forward');
-  assert.deepStrictEqual(Core.profitLoadSuggestion(db, 100), { bought: 100, credit: 3.21, suggestedAdd: 96.79 }, 'next load subtracts only the remaining credit');
 });
 
-check('fund form wires the credit flow (bought field, live suggestion, applied recorded, fund.load audited)', () => {
-  const form = fnBody(appSrc, 'function fundForm(r)');
-  assert.ok(form.includes('C.profitCreditSummary(db).outstanding'), 'fund form reads the outstanding credit');
-  assert.ok(form.includes('name="boughtUsd"'), 'fund form has a Bought ($) field when credit exists');
-  assert.ok(form.includes("t('fund.creditAvailable')"), 'fund form shows the available credit');
-  assert.ok(form.includes("t('fund.creditHint')"), 'fund form shows the bought - credit = suggested line');
-  assert.ok(form.includes("t('fund.creditCoversAll')"), 'fund form explains the no-load-needed case');
-  assert.ok(form.includes('C.profitLoadSuggestion(db, boughtEl.value)'), 'the suggestion updates live from the bought amount');
-  assert.ok(form.includes('C.profitAppliedAmount(db, bought, added)'), 'the applied amount is computed from bought - added');
-  assert.ok(form.includes('nf.profitApplied = applied;'), 'the applied amount is recorded on the fund entry');
-  assert.ok(form.includes("audit('fund.load'"), 'applying profit to a load is audited');
-  assert.ok(form.includes('const pid = rec.usd > 0 ? upsertPurchase(nf) : null;'), 'a $0 load writes no purchase-log entry');
-  assert.ok(form.includes("t('fund.boughtLabel')"), 'Bought field uses its own i18n label');
+check('fund form (v2.7.4): no Bought field, no suggestion — Debit/Credit toggle, Credit fields, Debit keeps the purchase-log link', () => {
+  const form = fnBody(appSrc, 'function fundTxnForm(r, opts)');
+  assert.ok(!appSrc.includes('function fundForm('), 'old fundForm is gone (renamed fundTxnForm)');
+  assert.ok(!form.includes('name="boughtUsd"'), 'no Bought ($) field any more');
+  assert.ok(!form.includes('profitLoadSuggestion'), 'no bought-credit suggestion in the form');
+  assert.ok(!form.includes('profitAppliedAmount'), 'no applied-amount computation in the form');
+  assert.ok(!form.includes('fundCreditHint'), 'no credit hint line in the form');
+  assert.ok(!form.includes('nf.profitApplied = applied'), 'new loads never record profitApplied');
+  assert.ok(!form.includes("audit('fund.load'"), 'no fund.load audit any more');
+  assert.ok(form.includes('name="txnKind"'), 'Debit/Credit toggle at the top of the form');
+  assert.ok(form.includes("t('fund.txnDebit')"), 'Debit option labelled');
+  assert.ok(form.includes("t('fund.txnCredit')"), 'Credit option labelled');
+  assert.ok(form.includes('name="amountUsd"'), 'Credit form has a dollar amount field');
+  assert.ok(form.includes('name="purpose"'), 'Credit form has a purpose field');
+  assert.ok(form.includes("audit('fund.credit.add'"), 'adding a Credit entry is audited');
+  assert.ok(form.includes("audit('fund.credit.edit'"), 'editing a Credit entry is audited');
+  assert.ok(form.includes('const pid = rec.usd > 0 ? upsertPurchase(nf) : null;'), 'a Debit load still links the purchase log');
 });
+
 
 /* ---------- 6. i18n parity for the new strings ---------- */
-check('i18n: every kept v2.5.4/v2.5.5 string exists in EN + BN; removed settle strings are gone', () => {
+check('i18n: every kept v2.5.4/v2.5.5 string exists in EN + BN; removed settle + Bought strings are gone; v2.7.4 fund strings exist', () => {
   const en = I18n.STRINGS.en, bn = I18n.STRINGS.bn;
   const keys = ['settle.additionalProfit', 'settle.additionalProfitTitle',
     'settle.completedOrders', 'settle.appliedToFund', 'settle.outstandingCredit',
-    'settle.showProfit', 'settle.hideProfit',
-    'fund.boughtLabel', 'fund.creditAvailable', 'fund.creditHint', 'fund.creditCoversAll',
-    'audit.act.tx.settle', 'audit.act.tx.unsettle', 'audit.act.fund.load'];
+    'settle.showProfit', 'settle.hideProfit'];
   for (const k of keys) {
     assert.ok(k in en, 'missing en key: ' + k);
     assert.ok(k in bn, 'missing bn key: ' + k);
@@ -361,20 +359,35 @@ check('i18n: every kept v2.5.4/v2.5.5 string exists in EN + BN; removed settle s
     assert.ok(String(bn[k]).trim().length > 0, 'empty bn: ' + k);
   }
   // Removed in v2.5.5: the Reopen/Settle strings must be gone from both languages.
+  // Removed in v2.7.4: the Bought ($) suggestion strings + the fund.load audit.
   for (const k of ['settle.reopen', 'settle.reopenConfirm', 'settle.reopenDone', 'settle.notSettled',
     'settle.settledNote', 'settle.expectedAdditional', 'settle.settledOrders', 'settle.settle',
-    'settle.confirm', 'settle.done', 'status.Settled']) {
+    'settle.confirm', 'settle.done', 'status.Settled',
+    'fund.boughtLabel', 'fund.creditAvailable', 'fund.creditHint', 'fund.creditCoversAll',
+    'fund.creditZero', 'fund.creditZeroBought', 'audit.act.fund.load']) {
     assert.ok(!(k in en), 'removed key still in en: ' + k);
     assert.ok(!(k in bn), 'removed key still in bn: ' + k);
+  }
+  // Added in v2.7.4: the Fund Transaction / Credit / Need / Extra strings.
+  for (const k of ['fund.txnType', 'fund.txnDebit', 'fund.txnCredit', 'fund.loadsSection',
+    'fund.creditSection', 'fund.creditAmount', 'fund.creditPurpose', 'fund.creditPurposePh',
+    'fund.creditPurposeFee', 'fund.creditPurposeLoss', 'fund.creditPurposeDecline',
+    'fund.creditEmpty', 'fund.creditTotal', 'fund.needBalance', 'fund.extraBalance',
+    'fund.needHint', 'fund.extraHint', 'fund.creditSaved', 'fund.creditDeleted',
+    'fund.creditDelConfirm', 'fund.deleteCredit', 'fund.creditInvalid', 'fund.creditViewTitle',
+    'fund.creditEdit', 'audit.act.fund.credit.add', 'audit.act.fund.credit.edit',
+    'audit.act.fund.credit.delete']) {
+    assert.ok(k in en, 'missing en key: ' + k);
+    assert.ok(k in bn, 'missing bn key: ' + k);
+    assert.ok(String(en[k]).trim().length > 0, 'empty en: ' + k);
+    assert.ok(String(bn[k]).trim().length > 0, 'empty bn: ' + k);
   }
   assert.strictEqual(en['settle.additionalProfitTitle'], 'Additional Profit');
   assert.strictEqual(bn['settle.additionalProfitTitle'], 'অতিরিক্ত লাভ');
   assert.strictEqual(en['settle.completedOrders'], 'completed orders');
   assert.strictEqual(bn['settle.completedOrders'], 'টি অর্ডার সম্পন্ন');
-  // The {credit} placeholders must survive in both languages.
-  assert.ok(en['fund.creditAvailable'].includes('{credit}') && bn['fund.creditAvailable'].includes('{credit}'), 'credit line keeps the {credit} placeholder');
-  assert.ok(en['fund.creditHint'].includes('{bought}') && en['fund.creditHint'].includes('{suggested}'), 'credit hint keeps its placeholders');
-  assert.ok(en['fund.creditCoversAll'].includes('{remaining}') && bn['fund.creditCoversAll'].includes('{remaining}'), 'covers-all line keeps the {remaining} placeholder');
+  assert.strictEqual(en['fund.new'], 'Fund Transaction');
+  assert.strictEqual(bn['fund.new'], 'ফান্ড লেনদেন');
 });
 
 console.log(`review-fixes-254 tests passed (${passed} checks)`);

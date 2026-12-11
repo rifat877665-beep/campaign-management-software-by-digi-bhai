@@ -23,7 +23,7 @@
      তুলে দেওয়া হয়েছে (core.js ensure() পুরনো লেজার মুছে দেয়)।
      পুরনো ডিভাইসের (v2.5.4) Profit সারি ক্লাউডে থাকলেও এখানে
      আর টানা হয় না — সেগুলো কখনো পড়া হয় না। */
-  const COLLECTIONS = ['customers', 'tx', 'fund', 'dollarPurchases'];
+  const COLLECTIONS = ['customers', 'tx', 'fund', 'fundCredit', 'dollarPurchases'];
   const STATUS = { OFFLINE: 'offline', SYNCED: 'synced', SYNCING: 'syncing', ERROR: 'error', CLOUD_OFF: 'cloud-off' };
 
   function nowISO() { return new Date().toISOString(); }

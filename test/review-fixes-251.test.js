@@ -123,15 +123,15 @@ check('no Portable anywhere in the build config', () => {
   assert.ok(pkg.build.win.signAndEditExecutable === true, 'signAndEditExecutable stays true');
 });
 
-/* ---------- 5. Version 2.7.3 / versionCode 37 everywhere (bumped per release; v2.5.1 fixture below stays) ---------- */
-check('version 2.7.3 / versionCode 37 stamped everywhere', () => {
-  assert.strictEqual(pkg.version, '2.7.3', 'package.json version');
-  assert.strictEqual(DU.APP_VERSION, '2.7.3', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 37, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 37\b/.test(gradle), 'build.gradle versionCode 37');
-  assert.ok(/versionName "2.7.3"/.test(gradle), 'build.gradle versionName 2.7.3');
-  assert.ok(mainActivity.includes('?v=2.7.3'), 'MainActivity error.html ?v=2.7.3');
-  assert.ok(htmlSrc.includes('Version 2.7.3'), 'index.html verTxt 2.5.5');
+/* ---------- 5. Version 2.7.4 / versionCode 38 everywhere (bumped per release; v2.5.1 fixture below stays) ---------- */
+check('version 2.7.4 / versionCode 38 stamped everywhere', () => {
+  assert.strictEqual(pkg.version, '2.7.4', 'package.json version');
+  assert.strictEqual(DU.APP_VERSION, '2.7.4', 'drive-updater APP_VERSION');
+  assert.strictEqual(DU.APP_VERSION_CODE, 38, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 38\b/.test(gradle), 'build.gradle versionCode 38');
+  assert.ok(/versionName "2.7.4"/.test(gradle), 'build.gradle versionName 2.7.4');
+  assert.ok(mainActivity.includes('?v=2.7.4'), 'MainActivity error.html ?v=2.7.4');
+  assert.ok(htmlSrc.includes('Version 2.7.4'), 'index.html verTxt 2.5.5');
   assert.ok(!/2\.5\.2/.test(appSrc.replace(/v2\.5\.2/g, '')), 'no bare 2.5.2 version stamp left in app.js');
 });
 

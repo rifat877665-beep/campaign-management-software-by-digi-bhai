@@ -61,14 +61,14 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const APP_VERSION = '2.7.3';
+  const APP_VERSION = '2.7.4';
   /* v2.3.3 (B): Android versionCode — build.gradle-এর versionCode-এর
-     সঙ্গে মিলিয়ে রাখতে হবে (এখন 37, v2.7.3)। বুটে এই কোডের সঙ্গে
+     সঙ্গে মিলিয়ে রাখতে হবে (এখন 38, v2.7.4)। বুটে এই কোডের সঙ্গে
      localStorage-এর `cmsdb_last_version_code` মার্কার মেলানো হয় —
      না মিললে ফোনে একবার আবার লগইন করতে হয় (sync-firebase.js-এর
      shouldForceRelogin দেখুন)। শুধু ফোনের (Capacitor) পথে ব্যবহৃত হয়;
      PC (Electron) এই কোড দেখে না। */
-  const APP_VERSION_CODE = 37;
+  const APP_VERSION_CODE = 38;
   const GITHUB_REPO = 'rifat877665-beep/campaign-management-software-by-digi-bhai';
   const RELEASES_API_URL = 'https://api.github.com/repos/' + GITHUB_REPO + '/releases/latest';
   const RELEASES_PAGE_URL = 'https://github.com/' + GITHUB_REPO + '/releases/latest';
@@ -492,6 +492,7 @@
     const f = (i.fund && typeof i.fund === 'object') ? i.fund : {};
     const fund = {
       loaded: num(f.loaded), cost: num(f.cost), used: num(f.used),
+      credit: num(f.credit),
       remaining: num(f.remaining), avgRate: num(f.avgRate), low: !!f.low
     };
     const customers = Array.isArray(i.customers) ? i.customers.map(c => ({

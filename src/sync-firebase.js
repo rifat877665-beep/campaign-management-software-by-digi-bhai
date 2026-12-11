@@ -341,8 +341,8 @@
       /* v2.5.5 — 'profit' কালেকশন আর টানা হয় না: Additional Profit
          এখন Completed অর্ডার থেকে live derived হয়; Firestore-এ পড়ে
          থাকা পুরনো v2.5.4 profit সারি আর ফিরে আসে না। */
-      const out = { customers: [], tx: [], fund: [], dollarPurchases: [], settings: null, syncMeta: { tombstones: [] } };
-      for (const type of ['customers', 'tx', 'fund', 'dollarPurchases']) {
+      const out = { customers: [], tx: [], fund: [], fundCredit: [], dollarPurchases: [], settings: null, syncMeta: { tombstones: [] } };
+      for (const type of ['customers', 'tx', 'fund', 'fundCredit', 'dollarPurchases']) {
         let q = col(type);
         // '>=' (not '>'): updatedAt মিলিসেকেন্ড রেজোলিউশনের — একই মিলিসেকেন্ডে
         // তৈরি রেকর্ড '>' দিলে পরের pull-এ বাদ পড়ে যেত। mergeDb idempotent,
@@ -376,7 +376,7 @@
         await init();
         const unsubs = [];
         /* v2.5.5 — 'profit' আর শোনা হয় না (উপরের pull-এর মতোই)। */
-        for (const type of ['customers', 'tx', 'fund', 'dollarPurchases']) {
+        for (const type of ['customers', 'tx', 'fund', 'fundCredit', 'dollarPurchases']) {
           unsubs.push(fns.onSnapshot(col(type), snap => {
             const rows = [];
             snap.docChanges().forEach(ch => {

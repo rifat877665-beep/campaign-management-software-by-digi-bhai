@@ -120,12 +120,12 @@ chk('item 47: second title line — default, bridge allow-list, display, Setting
 });
 chk('item 47: logo is preloaded as a data URL so it renders in the PDF too', () => {
   assert.ok(appSrc.includes('function ensureDefaultLogoDataUrl()'), 'logo preload helper exists');
-  assert.ok(appSrc.includes("fetch('assets/logo-full.png')"), 'preload fetches the default logo');
+  assert.ok(appSrc.includes("fetch('assets/receipt-logo.png')"), 'preload fetches the default receipt logo (v2.7.4: DigiBhai wordmark)');
   assert.ok(appSrc.includes('if (defaultLogoDataUrl) return defaultLogoDataUrl;'), 'invoiceLogoSrc returns the cached data URL');
   assert.ok(appSrc.includes('ensureDefaultLogoDataUrl(); /* v2.5.9 (item 47a)'), 'boot preloads the logo');
   assert.ok(appSrc.includes('receiptPdf: async d => { await ensureDefaultLogoDataUrl();'), 'receipt PDF waits for the logo preload');
   assert.ok(appSrc.includes('invoicePdf: async d => { await ensureDefaultLogoDataUrl();'), 'invoice PDF waits for the logo preload');
-  assert.ok(fs.existsSync(path.join(SRC, 'assets/logo-full.png')), 'default logo file exists in the repo');
+  assert.ok(fs.existsSync(path.join(SRC, 'assets/receipt-logo.png')), 'default receipt logo file exists in the repo');
   /* REGRESSION (caught by the v2.5.9 smoke, 9 Dec 2026): the 1024px
      default logo (~960 KB) as a data URL made the receipt HTML ~1.3 MB,
      over main.js's 512 KB printPdf guard — every PDF failed with
@@ -242,8 +242,8 @@ chk('item 49: no owner figures leak into the customer document (rate, profit, ma
 });
 
 /* ---------- Version + no-Portable ---------- */
-chk('version 2.7.3 / versionCode 37 stamped everywhere; no Portable', () => {
-  assert.strictEqual(pkg.version, '2.7.3', 'package.json version');
+chk('version 2.7.4 / versionCode 38 stamped everywhere; no Portable', () => {
+  assert.strictEqual(pkg.version, '2.7.4', 'package.json version');
   assert.ok(!/portable/i.test(JSON.stringify(pkg.scripts || {})), 'no Portable in package scripts');
   assert.ok(!/portable/i.test(appSrc), 'no Portable in app.js');
   assert.ok(!/portable/i.test(mobilePdfSrc), 'no Portable in mobile-pdf.js');

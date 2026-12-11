@@ -90,9 +90,14 @@ check('delete buttons are view-first: none on list rows/cards; Delete in the det
   assert.ok(appSrc.includes('data-act="delTx"'), 'tx detail view still has Delete');
   assert.ok(appSrc.includes('data-act="delFund"'), 'fund detail view still has Delete');
   assert.ok(appSrc.includes('title="${esc(t(\'common.delete\'))}"'), 'delete button carries its name in title');
-  for (const act of ['delCustForm', 'delTxForm', 'delFundForm']) {
+  for (const act of ['delCustForm', 'delTxForm']) {
     assert.ok(appSrc.includes('icon-only" data-act="' + act + '"'), 'form-footer delete is small icon-only: ' + act);
   }
+  // v2.7.4: the fund form serves Debit + Credit, so its footer delete picks
+  // the action dynamically — still one small icon-only button.
+  const fundFormSrc = appSrc.slice(appSrc.indexOf('function fundTxnForm(r, opts)'), appSrc.indexOf('function repRange()'));
+  assert.ok(fundFormSrc.includes('icon-only'), 'fund form footer delete is small icon-only');
+  assert.ok(fundFormSrc.includes("'delCreditForm'") && fundFormSrc.includes("'delFundForm'"), 'fund form footer deletes a Credit entry or a fund load, by kind');
   // Confirm popup is kept on every delete path.
   for (const [fn, key] of [['delCust', 'cust.delConfirm'], ['delTx', 'tx.delConfirm'], ['delFund', 'fund.delConfirm']]) {
     const idx = appSrc.indexOf(fn + ': async');
@@ -113,7 +118,7 @@ check('invoice: buildInvoice + view + Settings (text/logo) + profile Print opens
   assert.ok(appSrc.includes('id="sInvText"'), 'Settings has the invoice text field');
   assert.ok(appSrc.includes('id="invLogoInput"'), 'Settings has the invoice logo file input');
   assert.ok(appSrc.includes('saveInvoiceSettings'), 'invoice settings save action exists');
-  assert.ok(appSrc.includes("data-act=\"invLogoUpload\"") && appSrc.includes("data-act=\"invLogoDefault\"") && appSrc.includes("data-act=\"invLogoRemove\""), 'logo upload / app logo / no logo buttons exist');
+  assert.ok(appSrc.includes("data-act=\"invLogoUpload\"") && appSrc.includes("data-act=\"invLogoDefault\"") && appSrc.includes("data-act=\"invLogoRemove\""), 'logo upload / default logo / no logo buttons exist');
   assert.ok(appSrc.includes('function invoiceLogoSrc('), 'invoice logo source helper exists (v2.5.8: optional value param for receipt drafts)');
   assert.ok(appSrc.includes("t('inv.print')"), 'invoice Print button uses inv.print');
   assert.ok(cssSrc.includes('.invoice'), 'invoice styles exist');
@@ -132,13 +137,14 @@ check('invoice: buildInvoice + view + Settings (text/logo) + profile Print opens
 });
 
 /* ---------- 7. Bridge full plan ---------- */
-check('bridge: 14 kinds, confirm-required deletes, tombstones reach sync', () => {
+check('bridge: 17 kinds (v2.7.4 adds 3 fund-credit kinds), confirm-required deletes, tombstones reach sync', () => {
   const kinds = ['add_daily_spend', 'add_customer', 'update_setting', 'get_state',
     'update_customer', 'add_transaction', 'update_transaction', 'delete_transaction',
-    'delete_customer', 'add_fund', 'update_fund', 'delete_fund', 'set_total_spend', 'get_data'];
+    'delete_customer', 'add_fund', 'update_fund', 'delete_fund', 'set_total_spend', 'get_data',
+    'add_fund_credit', 'update_fund_credit', 'delete_fund_credit'];
   /* v2.5.5 — settle_transaction / unsettle_transaction removed: Complete IS
      the settlement (live derived profit), so no settle command exists. */
-  assert.deepStrictEqual([...Bridge.COMMAND_KINDS].sort(), [...kinds].sort(), 'all 14 command kinds are registered');
+  assert.deepStrictEqual([...Bridge.COMMAND_KINDS].sort(), [...kinds].sort(), 'all 17 command kinds are registered');
   assert.ok(Bridge.parseCommandFile(JSON.stringify({ id: 'x-1', kind: 'get_data' })).ok, 'get_data parses with no args');
   assert.ok(Bridge.parseCommandFile(JSON.stringify({ id: 'x-1', kind: 'get_data', args: {} })).ok, 'get_data parses with empty args');
   assert.ok(Bridge.parseCommandFile(JSON.stringify({ id: 'x-1', kind: 'update_customer', args: { customer: 'CUST-001', phone: '01' } })).ok, 'update_customer parses');

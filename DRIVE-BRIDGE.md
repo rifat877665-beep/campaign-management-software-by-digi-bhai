@@ -1,9 +1,14 @@
 # Drive Bridge — দ্বিমুখী সংযোগ (v2.4.0)
 
+> **v2.7.4 (11 Dec 2026) — কমান্ড এখন ১৭টি:** ফান্ড ক্রেডিট (খরচ) যোগ
+> হয়েছে — `add_fund_credit`, `update_fund_credit`, `delete_fund_credit`
+> (নিচের ৩.১৬–৩.১৮ দেখুন)। ফান্ড ফর্মে Debit/Credit টগল; Bought ($)
+> ফিল্ড তুলে দেওয়া হয়েছে।
+
 > **v2.5.5 (8 Dec 2026) — কমান্ড এখন ১৪টি:** v2.5.3-এর
 > `settle_transaction` আর v2.5.4-এর `unsettle_transaction` তুলে দেওয়া
 > হয়েছে — "Complete" মানেই হিসাব শেষ; বাকি টাকা নিজে থেকে Additional
-> Profit হয় (live হিসাব, কোনো লেজার নয়)। নিচের ৩.১৫ দেখুন।
+> Profit হয় (live হিসাব, কোনো লেজার নয়)। নিচের ৩.১৯ দেখুন।
 
 > **v2.5.0 (7 Dec 2026) — সম্পূর্ণ সংযোগ:** কমান্ড এখন ৪টি নয়, **১৪টি** —
 > কাস্টমার/লেনদেন/ফান্ড এডিট, মোট খরচ বসানো, পুরো ডাটা পড়া, আর
@@ -63,12 +68,12 @@
 | ফিল্ড | নিয়ম |
 |---|---|
 | `id` | **আবশ্যক।** ছোট অনন্য স্ট্রিং — শুধু অক্ষর, সংখ্যা, `-`, `_` (প্রথম অক্ষর অক্ষর/সংখ্যা)। `/`, `.`, ফাঁকা — কিছুই চলবে না। উদাহরণ: `mumax-20261206-013000-a1b2`। **ফাইলের নামের id আর body-র id হুবহু এক হতে হবে** — না মিললে কমান্ড চলবে না (`id-mismatch`)। |
-| `kind` | **আবশ্যক।** নিচের ১৪টির একটা — আর কিছু নয়। |
+| `kind` | **আবশ্যক।** নিচের ১৭টির একটা — আর কিছু নয়। |
 | `args` | **আবশ্যক** (শুধু `get_state`-এ `{}` বা না থাকলেও চলে)। kind অনুযায়ী আকার নিচে। অচেনা key থাকলে বাতিল। |
 | `requestedAt` | ঐচ্ছিক। থাকলে ISO তারিখ-সময় হতে হবে (যেমন `2026-12-06T01:30:00.000Z`)। |
 | `requestedBy` | ঐচ্ছিক। থাকলে শুধু `"mumax"` হতে হবে — অন্য কিছু হলে বাতিল। |
 
-## ৩. অনুমোদিত কমান্ড (শুধু এই ১৪টি — v2.5.0-এ পূর্ণ করা হয়েছে; আগে MCP-র allow-list-এর হুবহু একই ছিল, v2.4.4-এ MCP তুলে দেওয়া হয়েছে, তালিকাটা এখন শুধু bridge-এর। v2.5.5-এ `settle_transaction` আর `unsettle_transaction` তুলে দেওয়া হয়েছে — নিচের ৩.১৫ দেখুন।)
+## ৩. অনুমোদিত কমান্ড (শুধু এই ১৭টি — v2.5.0-এ পূর্ণ করা হয়েছে; আগে MCP-র allow-list-এর হুবহু একই ছিল, v2.4.4-এ MCP তুলে দেওয়া হয়েছে, তালিকাটা এখন শুধু bridge-এর। v2.5.5-এ `settle_transaction` আর `unsettle_transaction` তুলে দেওয়া হয়েছে — নিচের ৩.১৯ দেখুন। v2.7.4-এ ফান্ড ক্রেডিটের ৩টি কমান্ড যোগ হয়েছে — নিচের ৩.১৬–৩.১৮ দেখুন।)
 
 ### ৩.১ `add_daily_spend` — দৈনিক খরচ যোগ করা
 
@@ -327,13 +332,60 @@ Running** লেনদেনের `used`-এ সরাসরি বসে (ক�
 ```
 
 কিছুই বদলায় না — শুধু পুরো ডাটা ফেরে (লেনদেন/ফান্ডের id পেতে এটাই
-ব্যবহার করুন): `{ "generatedAt": "…", "counts": { "customers": …, "transactions": …, "fund": …, "dollarPurchases": … }, "customers": […], "transactions": […], "fund": […], "dollarPurchases": […], "additionalProfit": { "total": …, "count": …, "entries": […] } }`।
+ব্যবহার করুন): `{ "generatedAt": "…", "counts": { "customers": …, "transactions": …, "fund": …, "fundCredit": …, "dollarPurchases": … }, "customers": […], "transactions": […], "fund": […], "fundCredit": […], "dollarPurchases": […], "additionalProfit": { "total": …, "count": …, "entries": […] } }`।
 v2.5.5 — `profit` লেজার আর নেই: Additional Profit এখন live হিসাব
 (সব Completed অর্ডারের প্রাপ্ত − ব্যবহৃত-র যোগফল), তাই `get_data`
 সেটাই ফেরে। এতে টোকেন/পাসওয়ার্ড/কনফিগ কিছু থাকে না — শুধু
 ব্যবহারকারীর নিজের রেকর্ড (নাম, Page, ফোন, টাকা, খরচ)।
 
-### ৩.১৫ Complete = হিসাব শেষ (v2.5.5 — কোনো আলাদা কমান্ড নেই)
+### ৩.১৬ `add_fund_credit` — ফান্ডে খরচ (Credit) যোগ করা (v2.7.4)
+
+```json
+{ "id": "…", "kind": "add_fund_credit",
+  "args": { "date": "2026-12-11", "amountUsd": 2, "purpose": "Card fee", "note": "" },
+  "requestedAt": "…", "requestedBy": "mumax" }
+```
+
+| arg | নিয়ম |
+|---|---|
+| `amountUsd` | **আবশ্যক।** ০-এর বেশি সংখ্যা (ডলার)। |
+| `purpose` | **আবশ্যক।** ১–২০০ অক্ষর — খরচের কারণ (যেমন কার্ড ফি, ভুলে হারানো, ডিক্লাইন ফি)। |
+| `date` | ঐচ্ছিক। বৈধ `YYYY-MM-DD`; না দিলে আজ। |
+| `note` | ঐচ্ছিক। সর্বোচ্চ ৫০০ অক্ষর। |
+
+অ্যাপের "ফান্ড লেনদেন → Credit" ফর্মের মতোই: রেট নেই — খরচ সরাসরি
+ডলারে। ফান্ডের অবশিষ্ট থেকে বাদ যায় (`remaining = loaded − used −
+credit`)। সফল ফল:
+`{ "fundCreditId": "…", "date": "…", "amountUsd": …, "purpose": "…", "note": "…" }`।
+
+### ৩.১৭ `update_fund_credit` — খরচের এন্ট্রি সংশোধন করা (v2.7.4)
+
+```json
+{ "id": "…", "kind": "update_fund_credit",
+  "args": { "id": "fc-1", "amountUsd": 1.5 },
+  "requestedAt": "…", "requestedBy": "mumax" }
+```
+
+| arg | নিয়ম |
+|---|---|
+| `id` | **আবশ্যক।** খরচের এন্ট্রির id — `get_data` (৩.১৪) থেকে। |
+| `date` / `amountUsd` / `purpose` / `note` | ঐচ্ছিক — ৩.১৬-এর নিয়মই। অন্তত একটা দিতে হবে। |
+
+সফল ফল: `{ "fundCreditId": "…", "changed": { "amountUsd": { "from": …, "to": … } }, "date": "…", "amountUsd": …, "purpose": "…", "note": "…" }`।
+
+### ৩.১৮ `delete_fund_credit` — খরচের এন্ট্রি মোছা (শুধু `confirm:true` থাকলে) (v2.7.4)
+
+```json
+{ "id": "…", "kind": "delete_fund_credit",
+  "args": { "id": "fc-1", "confirm": true },
+  "requestedAt": "…", "requestedBy": "mumax" }
+```
+
+`confirm: true` না থাকলে `confirm-required`। অ্যাপের হাতে মোছার
+মতোই: tombstone হয়ে সিঙ্কে মোছে। সফল ফল:
+`{ "deleted": { "fundCreditId": "…", "date": "…", "amountUsd": …, "purpose": "…", "note": "…" } }`।
+
+### ৩.১৯ Complete = হিসাব শেষ (v2.5.5 — কোনো আলাদা কমান্ড নেই)
 
 `settle_transaction` (v2.5.3) আর `unsettle_transaction` (v2.5.4) —
 দুটোই **তুলে দেওয়া হয়েছে**। "Complete" এখন শুধু একটা স্ট্যাটাস:
@@ -425,7 +477,7 @@ Additional Profit হয় (live হিসাব — কোনো লেজা�
 | `not-an-object` | JSON অবজেক্ট নয় (অ্যারে/সংখ্যা/লেখা) |
 | `invalid-id` | id নেই বা ভুল আকারের |
 | `id-mismatch` | ফাইলের নামের id আর body-র id মেলে না |
-| `unknown-kind` | kind ১৪টির একটা নয় |
+| `unknown-kind` | kind ১৭টির একটা নয় |
 | `invalid-requested-by` | `requestedBy` `"mumax"` নয় |
 | `invalid-args` | args ভুল আকারের / অচেনা key / `get_state`/`get_data`-এ args আছে / বদলানোর মতো কিছু দেওয়া হয়নি |
 | `invalid-date` | `date` বৈধ `YYYY-MM-DD` নয় |
@@ -483,7 +535,7 @@ Activity log-এ অডিট এন্ট্রি হিসেবে থাক
 2. ফাইলের নাম: `cmd-<id>.json` — id ছোট, অনন্য, শুধু
    অক্ষর/সংখ্যা/`-`/`_`।
 3. body-র `id` আর ফাইলের নামের `id` **একই** হতে হবে।
-4. `kind` শুধু ১৪টির একটা; `args` ঠিক আকারে; `requestedBy: "mumax"`।
+4. `kind` শুধু ১৭টির একটা; `args` ঠিক আকারে; `requestedBy: "mumax"`।
 5. `campaign` = Page নাম **হুবহু** (অ্যাপে যেমন লেখা আছে)।
 6. ফল দেখতে `cmd-<id>.result.json` পড়ুন — `ok: true` হলে চলেছে,
    `ok: false` হলে `error` কোড দেখুন (উপরে ৭ নম্বর)।

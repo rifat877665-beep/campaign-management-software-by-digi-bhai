@@ -23,7 +23,7 @@
 
 
   /* v2.5.0 — ইনভয়েসের ডিফল্ট সেটিংস: invoiceText (Settings-এ
-     বদলানো যায়), invoiceLogo ('' = অ্যাপের নিজের লোগো,
+     বদলানো যায়), invoiceLogo ('' = বিল্ট-ইন DIGIBHAI লোগো,
      'none' = লোগো ছাড়া, data:image/... = আপলোড করা লোগো)।
      ensure() পুরনো db-তেও এগুলো যোগ করে — আগের সেটিংস কিছু
      বদলায় না (lowBalanceUsd-এর ডিফল্ট আগের মতোই ৫)। */
@@ -37,10 +37,13 @@
         invoiceText: DEFAULT_INVOICE_TEXT, invoiceLogo: '',
         /* v2.5.8, item 42 — রসিদ কাস্টমাইজ: শিরোনাম ('' = মালিকের
            নাম/অ্যাপের নাম), অতিরিক্ত লেখা, স্বাক্ষর + সিল PNG
-           ('' = নেই; data URL, 200 KB-এর নিচে)। */
+           (স্বাক্ষর: '' = নেই; সিল: '' = বিল্ট-ইন সিল, 'none' = নেই;
+           data URL, 200 KB-এর নিচে)। v2.7.4 — সিলের ডিফল্ট বিল্ট-ইন
+           (assets/receipt-seal.png), তাই আপডেট/ইনস্টলেও হারায় না;
+           স্বাক্ষর ফাঁকাই থাকে (ব্যবহার করা হয় না)। */
         invoiceTitle: '', invoiceSubtitle: '', invoiceExtraText: '', invoiceSignature: '', invoiceSeal: ''
       },
-      customers: [], tx: [], fund: [], dollarPurchases: []
+      customers: [], tx: [], fund: [], fundCredit: [], dollarPurchases: []
       /* v2.5.5 — NO profit ledger any more: Additional Profit is
          DERIVED live from Completed orders (received − used), not a
          snapshot. The v2.5.3/v2.5.4 db.profit ledger is dropped
@@ -56,6 +59,20 @@
     db.customers = Array.isArray(db.customers) ? db.customers : [];
     db.tx = Array.isArray(db.tx) ? db.tx : [];
     db.fund = Array.isArray(db.fund) ? db.fund : [];
+    /* v2.7.4 — Fund Credit (খরচ): হাতে লেখা খরচের এন্ট্রি (কার্ড ফি,
+       ভুলে হারানো, ডিক্লাইন ফি…) — ফান্ডের অবশিষ্ট থেকে বাদ যায়।
+       পরিমাণ ≤ 0 বা ভুল আকারের এন্ট্রি বাদ যায়; backward compatible
+       (পুরনো db-তে ফিল্ড নেই = খরচ $0)। */
+    db.fundCredit = Array.isArray(db.fundCredit) ? db.fundCredit : [];
+    db.fundCredit = db.fundCredit.filter(e => e && typeof e === 'object' && (+e.amountUsd || 0) > 0).map(e => ({
+      id: typeof e.id === 'string' ? e.id : uid(),
+      amountUsd: Math.round((+e.amountUsd || 0) * 100) / 100,
+      date: typeof e.date === 'string' ? e.date.slice(0, 10) : '',
+      purpose: typeof e.purpose === 'string' ? e.purpose.slice(0, 200) : '',
+      note: typeof e.note === 'string' ? e.note.slice(0, 500) : '',
+      createdAt: typeof e.createdAt === 'string' ? e.createdAt : '',
+      deviceId: typeof e.deviceId === 'string' ? e.deviceId.slice(0, 64) : ''
+    }));
     db.dollarPurchases = Array.isArray(db.dollarPurchases) ? db.dollarPurchases : [];
     /* v2.5.5 — migration from the Settled snapshot model: an old
        settled tx becomes a plain Completed order (its leftover is now
@@ -219,14 +236,45 @@
     return usd > 0 ? cost / usd : (+((db && db.settings) || {}).baseRate || 0);
   }
 
+  /* v2.7.4 — Fund Credit (খরচ) মোট: সব খরচের এন্ট্রির ডলার যোগফল।
+     পুরনো db-তে fundCredit নেই = $0 — পুরনো হিসাব বদলায় না। */
+  function fundCreditTotal(db) {
+    const rows = (db && Array.isArray(db.fundCredit)) ? db.fundCredit : [];
+    return rows.reduce((s, e) => s + (+e.amountUsd || 0), 0);
+  }
+
   function fundSummary(db) {
     const loaded = db.fund.reduce((s, f) => s + (+f.usd || 0), 0);
     const cost = db.fund.reduce((s, f) => s + (+f.usd || 0) * (+f.rate || 0), 0);
     const used = db.tx.reduce((s, t) => s + (+t.used || 0), 0);
-    const remaining = loaded - used;
+    /* v2.7.4 — অবশিষ্ট = লোড − Meta খরচ − Credit খরচ। খরচ $0 হলে
+       আগের সূত্রেরই সমান (loaded − used) — পুরনো অঙ্ক বদলায় না। */
+    const credit = fundCreditTotal(db);
+    const remaining = loaded - used - credit;
     const avgRate = purchaseAvgRate(db);
     const low = remaining < db.settings.lowFundUsd;
-    return { loaded, cost, used, remaining, avgRate, low };
+    return { loaded, cost, used, credit, remaining, avgRate, low };
+  }
+
+  /* v2.7.4 — Fund Need / Extra Balance (Fund ভিউতে দেখানোর জন্য):
+     total customer remaining = সব কাস্টমারের অবশিষ্টের যোগফল
+     (customerSummary — Completed অর্ডারের অবশিষ্ট $0, Due-এর
+     অবশিষ্ট ঋণাত্মক; সরল যোগফল, spec §1d)। need = max(0,
+     customerRemaining − fund remaining): মোট হিসাব অনুযায়ী আরও কত
+     ডলার ঢোকাতে হবে। extra = max(0, fund remaining −
+     customerRemaining): বাড়তি কত আছে। */
+  function fundNeedExtra(db) {
+    const f = fundSummary(db);
+    let customerRemaining = 0;
+    for (const c of ((db && Array.isArray(db.customers)) ? db.customers : [])) {
+      customerRemaining += +customerSummary(db, c).remaining || 0;
+    }
+    customerRemaining = r2(customerRemaining);
+    return {
+      customerRemaining,
+      need: Math.max(0, r2(customerRemaining - f.remaining)),
+      extra: Math.max(0, r2(f.remaining - customerRemaining))
+    };
   }
 
   /* v2.7.2 (Item D) — ROOT CAUSE, first principles (user 10 Dec 2026
@@ -900,20 +948,13 @@
     return { total, applied, outstanding: Math.max(0, r2(total - applied)) };
   }
 
-  /* ফান্ড লোডের পরামর্শ: কেনা ডলার − বকেয়া ক্রেডিট (কখনো ০-এর
-     নিচে নয়)। ক্রেডিট $0 হলে পরামর্শ কেনা অঙ্কেরই সমান। */
-  function profitLoadSuggestion(db, bought) {
-    const credit = profitCreditSummary(db).outstanding;
-    const b = Math.max(0, +bought || 0);
-    return { bought: r2(b), credit, suggestedAdd: Math.max(0, r2(b - credit)) };
-  }
-
-  /* আসলে কত লাভ বসানো হলো: কেনা − ফান্ডে যোগ করা, বকেয়া ক্রেডিটে
-     সীমাবদ্ধ, কখনো ঋণাত্মক নয় (দ্বিতীয়বার একই ক্রেডিট বাদ যায় না)। */
-  function profitAppliedAmount(db, bought, added) {
-    const credit = profitCreditSummary(db).outstanding;
-    return Math.max(0, Math.min(credit, r2(Math.max(0, (+bought || 0) - (+added || 0)))));
-  }
+  /* v2.7.4 — REMOVED: profitLoadSuggestion / profitAppliedAmount
+     (Bought ($) ফিল্ডের সঙ্গে তুলে দেওয়া হয়েছে — ব্যবহারকারীর
+     সিদ্ধান্ত, 11 Dec 2026: Bought ($) দরকার নেই, লাভ ক্যাম্পেইন
+     স্তরেই আলাদা হয় আর Additional Profit এমনিতেই ফান্ডে থাকে।
+     profitCreditSummary / profitSummary আগের মতোই আছে — Dashboard-এর
+     Additional Profit দেখানো বদলায়নি; পুরনো ফান্ড এন্ট্রির
+     profitApplied-ও ছোঁয়া হয়নি। */
 
   /* v2.5.4 — ভিউয়ের ফিঙ্গারপ্রিন্ট: রেন্ডার করা ভিউগুলোকে প্রভাবিত
      করে এমন অংশের সস্তা JSON স্ন্যাপশট। ইন্টারভাল চেক / বাইরের বদল
@@ -930,6 +971,7 @@
     };
     return JSON.stringify({
       customers: db.customers || [], tx: db.tx || [], fund: db.fund || [],
+      fundCredit: db.fundCredit || [],
       dollarPurchases: db.dollarPurchases || [],
       settings: viewSettings
     });
@@ -1002,8 +1044,8 @@
 
   return {
     EPS, DEFAULT_TEMPLATES, DEFAULT_INVOICE_TEXT, defaultDb, ensure, uid, todayISO, nextCustId, customerRate, waNumber,
-    calcTx, fundSummary, purchaseAvgRate, customerSummary, customerActiveSummary, txStatusRank, sortTxByStatus, custStatusRank, sortCustRows, profitOf, profitSummary, profitCreditSummary,
-    profitLoadSuggestion, profitAppliedAmount, dbFingerprint, messageFor, waLink, campaignDateTime,
+    calcTx, fundSummary, fundCreditTotal, fundNeedExtra, purchaseAvgRate, customerSummary, customerActiveSummary, txStatusRank, sortTxByStatus, custStatusRank, sortCustRows, profitOf, profitSummary, profitCreditSummary,
+    dbFingerprint, messageFor, waLink, campaignDateTime,
     heldEntries, heldCredit, carryForwardLeftover, applyCarryForward, voidCarryForward, consumeHeldEntry,
     bdtForDollars, carryForwardSplit, finalizeCarriedSources, repairV270Carried, repairV273CarriedIn,
   };
