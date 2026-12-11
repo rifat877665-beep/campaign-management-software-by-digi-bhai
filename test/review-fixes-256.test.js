@@ -41,7 +41,7 @@ function check(name, fn) {
    + Spend is gated on active orders (item 17) — the stacked
    name+date / money+badge / buttons structure is unchanged. */
 check('dashboard recent list: stacked .pr-row (name+date / money+badge / two buttons)', () => {
-  const dash = '<div class="pr-row"><div class="pr-top"><div class="pr-name">${esc(custName(tx.customerId))}</div><div class="pr-date">${fdate(tx.date)}</div></div><div class="pr-mid"><div class="pr-money"><b class="amt">${usd(k.remaining)}</b><small class="muted">${esc(t(\'tx.left\'))}</small></div>${settleBadge(tx, k)}</div><div class="pr-actions"><button class="btn sm" data-act="profile" data-id="${tx.customerId}">${ic(\'user\')} ${esc(t(\'common.viewProfile\'))}</button>${tx.status !== \'Completed\' && tx.status !== \'Carry Forward\' ? `<button class="btn sm" data-act="addUse" data-id="${tx.id}">${esc(t(\'tx.addSpend\'))}</button>` : \'\'}</div></div>';
+  const dash = '<div class="pr-row"><div class="pr-top"><div class="pr-name">${esc(custName(tx.customerId))} · ${esc(campLabel(tx))}</div><div class="pr-date">${fdate(tx.date)}</div></div><div class="pr-row2">${esc(truncWords(tx.page || \'\', 4))}</div><div class="pr-mid"><div class="pr-money"><b class="amt">${usd(k.remaining)}</b><small class="muted">${esc(t(\'tx.left\'))}</small></div>${settleBadge(tx, k)}</div><div class="pr-actions"><button class="btn sm" data-act="profile" data-id="${tx.customerId}">${ic(\'user\')} ${esc(t(\'common.viewProfile\'))}</button>${tx.status !== \'Completed\' && tx.status !== \'Carry Forward\' ? `<button class="btn sm" data-act="addUse" data-id="${tx.id}">${esc(t(\'tx.addSpend\'))}</button>` : \'\'}</div></div>';
   assert.ok(appSrc.includes(dash), 'dashboard phone-list uses the stacked .pr-row');
   assert.ok(!appSrc.includes('<div class="pr-row"><div class="pr-main">'), 'no old flat .pr-row with .pr-main left anywhere');
   // The badge sits in the money row (row 2), not inside the name block —
@@ -56,7 +56,7 @@ check('dashboard recent list: stacked .pr-row (name+date / money+badge / two but
 
 /* ---------- 2. Profile tx list + Reports monthly rows: same structure ---------- */
 check('profile tx list + reports monthly rows use the same stacked .pr-row', () => {
-  const prof = '<div class="pr-row"><div class="pr-top"><div class="pr-name">${bdt(k.paid)} → ${usd(k.dollars)}</div><div class="pr-date">${fdate(tx.date)}</div></div><div class="pr-mid"><div class="pr-money"><b class="amt ${negCls(k.remaining)}">${usd(k.remaining)}</b><small class="muted">${esc(t(\'tx.left\'))}</small></div>${settleBadge(tx, k)}</div><div class="pr-actions">';
+  const prof = '<div class="pr-row"><div class="pr-top"><div class="pr-name">${esc(campLabel(tx))}<br>${bdt(k.paid)} → ${usd(k.dollars)}</div><div class="pr-date">${fdate(tx.date)}</div></div><div class="pr-mid"><div class="pr-money"><b class="amt ${negCls(k.remaining)}">${usd(k.remaining)}</b><small class="muted">${esc(t(\'tx.left\'))}</small></div>${settleBadge(tx, k)}</div><div class="pr-actions">';
   assert.ok(appSrc.includes(prof), 'profile phone-list uses the stacked .pr-row');
   assert.ok(appSrc.includes('data-act="receipt" data-id="${tx.id}"'), 'profile receipt button kept');
   const rep = '<div class="pr-row"><div class="pr-top"><div class="pr-name">${esc(txCountText(x.n))} · ${bdt(x.paid)}</div><div class="pr-date">${x.k.slice(5)}/${x.k.slice(0, 4)}</div></div><div class="pr-mid"><div class="pr-money"><b class="amt">${msk(bdt(x.estProfit))}</b><small class="muted">${esc(t(\'rep.profitCol\'))}</small></div></div></div>';
@@ -81,8 +81,8 @@ check('CSS: .pr-row is a stacked column card; buttons 44px; one .pr-name rule', 
 });
 
 /* ---------- 4. PC Dashboard table unchanged ---------- */
-check('PC dashboard recent table unchanged (tablewrap, same columns + profile button)', () => {
-  assert.ok(appSrc.includes('<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t(\'common.date\'))}</th><th>${esc(t(\'common.name\'))}</th><th>${esc(t(\'common.page\'))}</th>'), 'PC recent table markup unchanged');
+check('PC dashboard recent table: v2.8.1 Name first (sticky) + Campaign + Page truncated', () => {
+  assert.ok(appSrc.includes('<th class="name-col">${esc(t(\'common.name\'))}</th><th class="date-col">${esc(t(\'common.date\'))}</th><th>${esc(t(\'p2.campaign\'))}</th><th class="page-col">${esc(t(\'common.page\'))}</th>'), 'PC recent table v2.8.1 column order');
   assert.ok(appSrc.includes('<td class="act"><button class="btn sm" data-act="profile" data-id="${tx.customerId}">'), 'PC table keeps the View Profile button');
 });
 

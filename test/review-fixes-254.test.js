@@ -268,9 +268,9 @@ check('dbFingerprint: same db -> same fingerprint; view changes -> different; me
 
 check('render() preserves scrollTop AND scrollLeft and re-applies them after the proof badges resolve', () => {
   const renderFn = fnBody(appSrc, 'function render()');
-  assert.ok(renderFn.includes('const scrollTop = v.scrollTop, scrollLeft = v.scrollLeft;'), 'render saves both scroll directions');
+  assert.ok(renderFn.includes('const scrollTop = pageChanged ? 0 : v.scrollTop'), 'v2.8.1: page change starts at top, same-page render saves both scroll directions');
   assert.ok(renderFn.includes('v.scrollTop = scrollTop; v.scrollLeft = scrollLeft;'), 'render restores both scroll directions');
-  assert.ok(renderFn.includes('refreshProofBadges().then(restoreScroll)'), 'render re-applies the scroll after the badges resolve');
+  assert.ok(renderFn.includes('refreshProofBadges().then(restoreScrollGuarded)'), 'v2.8.1: render re-applies the scroll after the badges resolve, guarded so a user scroll wins');
   const badges = fnBody(appSrc, 'async function refreshProofBadges()');
   assert.ok(badges.includes('await Promise.all(jobs);'), 'refreshProofBadges waits for all badge work before resolving');
   assert.ok(badges.includes('.catch(() => {})'), 'one failing badge does not block the others');
