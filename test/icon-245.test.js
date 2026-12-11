@@ -43,6 +43,8 @@ async function check(name, fn) {
   try { await fn(); results.push('PASS ' + name); }
   catch (e) { results.push('FAIL ' + name + ' — ' + (e && e.message ? e.message : String(e))); }
 }
+// Skip is reported as SKIP, never as PASS, and never fails the suite.
+async function skip(name, reason) { results.push('SKIP ' + name + ' — ' + reason); }
 
 (async () => {
   // A. PC icons — new symbol, built together.
@@ -122,12 +124,22 @@ async function check(name, fn) {
     const built = fs.readFileSync(path.join(REPO, 'build/icon.png'));
     assert.ok(cur.equals(built), 'src/assets/logo.png != build/icon.png (same symbol expected)');
   });
-  // E. Right-edge flaw check on the NEW glossy master (user-supplied).
-  await check('E1 new glossy master has no right-edge cut', async () => {
+  // E. Right-edge flaw check on the NEW glossy master (user-supplied external artwork).
+  // The master artwork is NOT part of the repo/source zip. Its location is
+  // configurable via CM_MASTER_ICON_PATH; the default below is only this
+  // workstation's media library. When the artwork is unavailable the check is
+  // SKIPPED (reported as SKIP, never PASS) so the rest of the suite still runs.
+  const MASTER_ICON = process.env.CM_MASTER_ICON_PATH
+    || '/home/hatch/workspace/user/media_library/image/Glossy_CAS_Campaign_Management_Icon__1.png';
+  if (!fs.existsSync(MASTER_ICON)) {
+    await skip('E1 new glossy master has no right-edge cut',
+      'external master artwork not available at ' + MASTER_ICON
+      + ' (set CM_MASTER_ICON_PATH to run this check)');
+  } else await check('E1 new glossy master has no right-edge cut', async () => {
     // Decode RGBA via a minimal PNG parse: use the repo's own zlip-free path — reuse
     // node:zlib inflate of IDAT. Keep it simple: check with the 'png' rows via zlib.
     const zlib = require('zlib');
-    const b = fs.readFileSync('/home/hatch/workspace/user/media_library/image/Glossy_CAS_Campaign_Management_Icon__1.png');
+    const b = fs.readFileSync(MASTER_ICON);
     let off = 8; const idats = []; let w = 0, h = 0, bitDepth = 0, colorType = 0;
     while (off < b.length) {
       const len = b.readUInt32BE(off); const type = b.toString('ascii', off + 4, off + 8);
@@ -162,6 +174,7 @@ async function check(name, fn) {
 
   console.log(results.join('\n'));
   const fails = results.filter((r) => r.startsWith('FAIL'));
+  const skips = results.filter((r) => r.startsWith('SKIP'));
   if (fails.length) { console.error(fails.length + ' icon-245 check(s) FAILED'); process.exit(1); }
-  console.log('icon-245 tests passed');
+  console.log('icon-245 tests passed' + (skips.length ? ' (' + skips.length + ' skipped: external artwork unavailable)' : ''));
 })().catch((e) => { console.error('icon-245 tests FAILED:', e); process.exit(1); });
