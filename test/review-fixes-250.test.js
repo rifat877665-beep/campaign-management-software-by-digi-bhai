@@ -114,7 +114,7 @@ check('invoice: buildInvoice + view + Settings (text/logo) + profile Print opens
   assert.ok(appSrc.includes('function showInvoice(custId)'), 'showInvoice exists');
   assert.ok(appSrc.includes('invoice: d => showInvoice(d.id)'), 'invoice action exists');
   assert.ok(appSrc.includes('data-act="invoice"'), 'profile Print button opens the invoice');
-  assert.ok(!appSrc.includes('data-act="print"'), 'v2.8.3 Print Invoice removed (Download PDF kept)');
+  assert.ok(!appSrc.includes('data-act="print"'), 'v2.8.4 Print Invoice removed (Download PDF kept)');
   assert.ok(appSrc.includes('id="sInvText"'), 'Settings has the invoice text field');
   assert.ok(appSrc.includes('id="invLogoInput"'), 'Settings has the invoice logo file input');
   assert.ok(appSrc.includes('saveInvoiceSettings'), 'invoice settings save action exists');

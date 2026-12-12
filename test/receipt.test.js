@@ -67,7 +67,7 @@ function freshDb() {
   assert.strictEqual(C.DEFAULT_TEMPLATES.started, EXPECTED, 'started template text is exact');
   assert.deepStrictEqual(Object.keys(C.DEFAULT_TEMPLATES).sort(),
     ['carryforward', 'completed', 'due', 'lowbalance', 'paused', 'started', 'update'],
-    '7 templates in DEFAULT_TEMPLATES (v2.8.3: completed + carryforward added)');
+    '7 templates in DEFAULT_TEMPLATES (v2.8.4: completed + carryforward added)');
   const db2 = freshDb();
   const c2 = { id: C.uid(), code: 'CUST-001', name: 'Karim Mia', page: 'Karim Store', phone: '01822222222' };
   db2.customers.push(c2);
@@ -132,7 +132,7 @@ function freshDb() {
   assert.strictEqual(inv.items[1].paid, 5000);
   assert.strictEqual(inv.totals.count, 2);
   assert.strictEqual(inv.totals.paid, 15000, 'total paid is the sum of the transactions');
-  assert.strictEqual(inv.totals.dollars, Math.round(inv.items.reduce((a,it)=>a+Math.round(it.dollars*100),0))/100, 'v2.8.3 total dollars = sum of printed cent-rounded lines');
+  assert.strictEqual(inv.totals.dollars, Math.round(inv.items.reduce((a,it)=>a+Math.round(it.dollars*100),0))/100, 'v2.8.4 total dollars = sum of printed cent-rounded lines');
   assert.strictEqual(inv.totals.used, 15);
   assert.strictEqual(inv.totals.remaining, C.customerSummary(dbI, cI).remaining, 'remaining equals the customer summary');
   assert.strictEqual(inv.totals.status, 'Active');

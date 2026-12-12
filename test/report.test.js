@@ -65,7 +65,7 @@ function mkTx(db, c, o) {
   // সারি: অবশিষ্ট কম থেকে বেশি (সবচেয়ে জরুরি আগে)।
   assert.deepStrictEqual(rows.map(r => r.c.name), ['DueCust', 'NoTx', 'Low400', 'Low499', 'Edge500', 'OkCust']);
   // WhatsApp টেমপ্লেটের kind: Due → due, কম → lowbalance, বাকি → update।
-  // v2.8.3: customer rows never pre-decide — generic, type after campaign pick
+  // v2.8.4: customer rows never pre-decide — generic, type after campaign pick
   assert.strictEqual(Report.waKindForRow(byName.DueCust), '');
   assert.strictEqual(Report.waKindForRow(byName.Low499), '');
   assert.strictEqual(Report.waKindForRow(byName.OkCust), '');

@@ -1,5 +1,5 @@
 'use strict';
-/* v2.8.3 — WhatsApp campaign-first one-to-one, invoice labels/line-sum,
+/* v2.8.4 — WhatsApp campaign-first one-to-one, invoice labels/line-sum,
    phone fallback, Settings/sticky/margin UI anchors. */
 const assert = require('assert');
 const fs = require('fs');
