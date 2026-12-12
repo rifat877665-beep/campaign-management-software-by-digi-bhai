@@ -97,5 +97,5 @@ app/src/main/assets/public
 
 # Generated Config files
 app/src/main/assets/capacitor.config.json
-app/src/main/assets/capacitor.plugins.json
+# capacitor.plugins.json is tracked (v2.8.6: source zip npm test needs it)
 app/src/main/res/xml/config.xml
