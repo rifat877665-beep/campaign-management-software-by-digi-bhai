@@ -4,6 +4,21 @@
 
 ---
 
+## v2.8.2 — UI সাজানো + পুরো sorting + চোখের বাটনে Margin কলাম (12 Dec 2026)
+
+**আগের সংস্করণ:** v2.8.1। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.8.2 / Android versionCode 44 (কোনো build marker নেই)।
+
+- **কার্ড সাজানো:** Dashboard/Fund/Settings-এ সব কার্ড একই মাপ, একই ফাঁক ও padding; Settings-এ বড় কার্ড বড়র পাশে, ছোট ছোটর পাশে — Account কার্ডে খালি জায়গা থাকে না। ফোনে (360/320px) পাশে scroll নেই।
+- **Sorting:** Customers (Name/ID/Transactions/Paid/Received/Used/Remaining/Status), Campaigns (Name/Date/Campaign ID/Paid/Rate/Received/Used/Left/Status) আর Reports-এর daily/campaign/by-customer টেবিলে হেডারে চাপ দিলে ছোট→বড়, আবার চাপ দিলে বড়→ছোট সাজে। Reports-এর By customer/By month থেকে Margin ও Est. profit কলাম তোলা হয়েছে।
+- **চোখের বাটন:** Campaigns-এ চোখ চাপলে Margin কলাম আসে, আবার চাপলে যায়।
+- **Used বার ও বাটন:** Used-এর বার সব সারিতে একই নির্দিষ্ট চওড়া, $ ও % এক লাইনে; ছোট উইন্ডোতে View/+Spend/Total spend/profile/alarm বাটন একই মাপে দুই সারিতে সাজানো থাকে।
+- **Settings:** Activity log সবসময় খোলা, নির্দিষ্ট উচ্চতায় ভেতরে scroll হয়; Diagnostics থেকে migration/model-এর কারিগরি লাইন তোলা হয়েছে। পুরনো ডুপ্লিকেট কপি থাকলে তা পরিষ্কার ভাষায় বলা হয় (টাকা একবারই হিসাব হয়েছে, কিছু মোছা হয়নি)।
+- **Meta-ID cutover:** চলমান (Running) সব ক্যাম্পেইন বাঁধা থাকলে আর sync ঠিক থাকলেই চালু করা যায় — Completed ক্যাম্পেইনের বাঁধন না থাকলেও আটকায় না। চালুর আগে নিশ্চিতকরণ চাওয়া হয়।
+- **হিসাব বদলায়নি:** `src/core.js`-এর গণিত, sync ও bridge আগের মতোই। Portable build নেই।
+- **আপডেটের পর একবার আবার লগইন (শুধু ফোন):** versionCode বদলানোয় প্রথমবার খুললে একবার আবার লগইন চাইতে পারে — ডেটা মোছা হয় না।
+
+---
+
 ## v2.8.1 — Sync আটকে যাওয়া ঠিক + সব ট্যাবে UI ঠিক (12 Dec 2026)
 
 **আগের সংস্করণ:** v2.8.0। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.8.1 / Android versionCode 43 / BUILD_MARKER `fix`।

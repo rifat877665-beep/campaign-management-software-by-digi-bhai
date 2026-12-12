@@ -51,7 +51,7 @@ check('281.3 Campaigns table: order, compact campaign, page truncate, no margin,
   const order = ["sortTh('tx', 'name'", "sortTh('tx', 'date'", "sortTh('tx', 'campaign'", "class=\"page-col\"", "paid-col", "tx.rateCol", "tx.dollarsCol", "tx.usedCol", "sortTh('tx', 'left'", "sortTh('tx', 'status'"];
   let last = -1;
   for (const marker of order) { const i = b.indexOf(marker); assert.ok(i > last, 'column order marker: ' + marker); last = i; }
-  assert.ok(!b.includes('tx.marginCol'), 'margin column removed from the table (stays in View)');
+  assert.ok(b.includes('showMargin ?') && b.includes('tx.marginCol'), 'v2.8.2: margin column only when the eye shows it (default hidden)');
   assert.ok(b.includes('truncWords(tx.page, 4)'), 'page truncated to ~4 words');
   assert.ok(b.includes("campCode(tx)") && b.includes("t('p2.bound')"), 'campaign compact: CAMP + status + Bound');
   const rows = fnBody(appSrc, 'function txRows()');
@@ -86,7 +86,7 @@ check('281.6 Settings: logo beside text, language merged, folds, diagnostics', (
   assert.ok(appSrc.includes("data-act=\"setLang\""), 'language switch still reachable (General + top bar)');
   assert.ok(appSrc.includes('<details class="set-fold"><summary>${esc(t(\'set.invTitle\'))}'), 'Invoice folded by default');
   assert.ok(appSrc.includes("t('set.tplVars')"), 'template variables line lives in WhatsApp templates');
-  assert.ok(appSrc.includes('audit-summary'), 'activity log expand affordance');
+  assert.ok(appSrc.includes('audit-head') && appSrc.includes('audit-scroll'), 'v2.8.2: activity log always open, fixed-height scroll');
   const diag = appSrc.slice(appSrc.indexOf('diag-mini'));
   assert.ok(diag.includes('p2.retiredCodes') && diag.includes('p2.auditSynced') && diag.includes('Device ID'), 'retired/audit/Device ID collected in Diagnostics');
 });
@@ -95,7 +95,7 @@ check('281.7 Meta-ID cutover: confirm + enabled only all-bound + sync healthy', 
   assert.ok(appSrc.includes("data-act=\"spendCutover\""), 'cutover button exists');
   assert.ok(appSrc.includes('cutoverReady'), 'readiness computed for the button');
   const b = fnBody(appSrc, 'spendCutover: async () =>');
-  assert.ok(b.includes('bound !== total'), 're-checked: every campaign bound');
+  assert.ok(b.includes('cut.ready'), 'v2.8.2: re-checked via Running-only cutover eligibility');
   assert.ok(b.includes('pending') && b.includes('lastSyncError'), 're-checked: sync healthy');
   assert.ok(b.includes('confirmBox'), 'confirm before flipping');
   assert.ok(b.includes("db.settings.spendMatchMode = 'meta-id-only'"), 'flips to meta-id-only');

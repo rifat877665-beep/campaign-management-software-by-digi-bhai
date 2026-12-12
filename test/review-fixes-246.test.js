@@ -158,7 +158,7 @@ check('P2 (v2.5.1) Dollar Purchase section + avg-rate card are gone from the Fun
   assert.ok(appSrc.includes("t('fund.addToPurchaseLog')"), 'fund form still links loads to the purchase log (report avgRate source)');
   assert.ok(appSrc.includes('purchaseAvgRate'), 'report profit estimate still uses avgRate internally');
   assert.ok(appSrc.includes('const showDaysLeft = balRows.some(r => r.daysLeft != null);'), 'days-left visibility computed');
-  assert.ok(appSrc.includes("showDaysLeft ? `<th class=\"r\">${esc(t('rep.daysLeft'))}</th>` : ''"), 'days-left column conditional');
+  assert.ok(appSrc.includes("showDaysLeft ? sortTh('repBal', 'daysLeft'"), 'days-left column conditional + sortable (v2.8.2)');
 });
 check('P2 morning summary is one button: Share on phone, Copy on PC', () => {
   assert.ok(appSrc.includes("navigator.share) ? `<button class=\"linklike\" data-act=\"shareMorning\">"), 'Share when navigator.share exists');
@@ -213,7 +213,7 @@ check('P4 updater is a row in About; audit log collapsed below Backup', () => {
   const auditIdx = appSrc.indexOf('id="auditSection"');
   const backupIdx = appSrc.indexOf("t('set.backupTitle')");
   assert.ok(auditIdx > backupIdx, 'audit section comes after Backup');
-  assert.ok(appSrc.includes("<section class=\"card\" id=\"auditSection\"><details>"), 'audit log is collapsed');
+  assert.ok(appSrc.includes('class="card set-activity" id="auditSection"') && appSrc.includes('audit-scroll'), 'audit log always open, fixed-height scroll (v2.8.2)');
 });
 check('P4 synced settings carry a note; report time / interval / thresholds stay in General', () => {
   assert.ok(appSrc.includes("t('set.syncedNote')"), 'synced note rendered');
@@ -263,12 +263,12 @@ check('NEW Spend buttons on profile + PC customers row (Phase 2 picker)', () => 
 /* ---------- Versions ---------- */
 check('V1 version is 2.5.6 / code 29 everywhere', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '2.8.1');
+  assert.strictEqual(pkg.version, '2.8.2');
   const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-  assert.ok(gradle.includes('versionCode 43') && gradle.includes('versionName "2.8.1"'));
+  assert.ok(gradle.includes('versionCode 44') && gradle.includes('versionName "2.8.2"'));
   const main = fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8');
-  assert.ok(main.includes('error.html?v=2.8.1'));
-  assert.ok(htmlSrc.includes('Version 2.8.1'));
+  assert.ok(main.includes('error.html?v=2.8.2'));
+  assert.ok(htmlSrc.includes('Version 2.8.2'));
   assert.ok(!appSrc.includes("'2.5.2'"), 'no stale 2.5.2 fallback in app.js');
 });
 

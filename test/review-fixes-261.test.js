@@ -13,7 +13,7 @@
    - D7: settled → Completed মাইগ্রেশনে অ্যালার্ম বন্ধ (ফ্ল্যাগ মাত্র)।
    - D8: অব্যবহৃত `isDue` export তোলা; Core.ensure নোট 200-এ slice।
    - D1: NOT REPRODUCED — ব্যানারে কোনো ফিক্স নেই (ইচ্ছাকৃত)।
-   - ভার্সন স্ট্যাম্প: 2.7.4 / versionCode 43 সব জায়গায়।
+   - ভার্সন স্ট্যাম্প: 2.7.4 / versionCode 44 সব জায়গায়।
    - কোনো Portable উল্লেখ নেই; core.js-এর টাকার গণিত ছোঁয়া হয়নি। */
 const assert = require('assert');
 const fs = require('fs');
@@ -45,19 +45,19 @@ const pending = [];
 function chk(name, fn) { pending.push(check(name, fn)); }
 
 /* ---------- ভার্সন স্ট্যাম্প ---------- */
-chk('version: package.json 2.8.1', () => { assert.strictEqual(pkg.version, '2.8.1'); });
-chk('version: build.gradle versionCode 43 / versionName 2.8.1', () => {
-  assert.ok(/versionCode 43/.test(gradleSrc), 'versionCode 43');
-  assert.ok(/versionName "2.8.1"/.test(gradleSrc), 'versionName 2.8.1');
+chk('version: package.json 2.8.1', () => { assert.strictEqual(pkg.version, '2.8.2'); });
+chk('version: build.gradle versionCode 44 / versionName 2.8.1', () => {
+  assert.ok(/versionCode 44/.test(gradleSrc), 'versionCode 44');
+  assert.ok(/versionName "2.8.2"/.test(gradleSrc), 'versionName 2.8.1');
 });
 chk('version: app.js fallbacks + index.html verTxt 2.7.4', () => {
-  assert.ok(appSrc.includes("'2.8.1'"), 'app.js 2.7.4 fallback');
-  assert.ok(htmlSrc.includes('Version 2.8.1'), 'index.html Version 2.8.1');
-  assert.ok(mainJavaSrc.includes('?v=2.8.1'), 'MainActivity ?v=2.8.1');
+  assert.ok(appSrc.includes("'2.8.2'"), 'app.js 2.7.4 fallback');
+  assert.ok(htmlSrc.includes('Version 2.8.2'), 'index.html Version 2.8.2');
+  assert.ok(mainJavaSrc.includes('?v=2.8.2'), 'MainActivity ?v=2.8.2');
 });
 chk('version: drive-updater APP_VERSION 2.7.4 / code 38', () => {
-  assert.ok(driveUpdaterSrc.includes("APP_VERSION = '2.8.1'"), 'APP_VERSION 2.7.4');
-  assert.ok(/APP_VERSION_CODE = 43/.test(driveUpdaterSrc), 'APP_VERSION_CODE 37');
+  assert.ok(driveUpdaterSrc.includes("APP_VERSION = '2.8.2'"), 'APP_VERSION 2.7.4');
+  assert.ok(/APP_VERSION_CODE = 44/.test(driveUpdaterSrc), 'APP_VERSION_CODE 37');
 });
 
 /* ---------- মূল ফিক্স: ডায়ালগে কাস্টম নোটের input চিপের ওপরে ---------- */
