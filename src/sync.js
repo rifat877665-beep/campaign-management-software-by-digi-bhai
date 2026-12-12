@@ -349,8 +349,15 @@
     const localSettingsBefore = { ...out.settings };
     if (remoteDb.settings && remoteDb.settings._updatedAt &&
         (!localDb.settings._updatedAt || remoteDb.settings._updatedAt > localDb.settings._updatedAt)) {
-      const keep = { language: localDb.settings.language, theme: localDb.settings.theme, deviceName: localDb.settings.deviceName };
+      /* v2.8.7: keep only DEFINED local-only values — spreading
+         deviceName: undefined over remote settings poisoned the next
+         pushSettings (Firestore rejects undefined, sync stuck). */
+      const keep = {};
+      for (const k of ['language', 'theme', 'deviceName']) {
+        if (localDb.settings[k] !== undefined) keep[k] = localDb.settings[k];
+      }
       out.settings = { ...localDb.settings, ...remoteDb.settings, ...keep };
+      if (out.settings.deviceName === undefined) out.settings.deviceName = '';
     }
     /* Phase 2: numbering projections in settings are display caches of
        meta/numbering + retiredNumbers/{code}, never the authority

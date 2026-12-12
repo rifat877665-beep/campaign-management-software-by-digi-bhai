@@ -4,6 +4,15 @@
 
 ---
 
+## v2.8.7 — Sync error জরুরি fix: undefined deviceName (12 Dec 2026)
+
+**আগের সংস্করণ:** v2.8.6। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.8.7 / Android versionCode 49 (কোনো build marker নেই)।
+
+- **Sync error fix:** settings merge-এ `deviceName: undefined` বসে যাওয়ায় Firestore পুরো settings doc reject করত ("Unsupported field value: undefined"), pending আটকে থাকত। এখন সব Firestore write-এর আগে sanitize হয় — undefined field বাদ যায় (cloud-এর মান থাকে, ডেটা হারায় না), array-তে undefined হলে null, deleteField sentinel অক্ষত। `deviceName` default খালি string।
+- হিসাব/UI বদলায়নি। Portable build নেই।
+
+---
+
 ## v2.8.6 — Checklist A–W + হিসাব/সিঙ্ক নিরাপত্তা (12 Dec 2026)
 
 **আগের সংস্করণ:** v2.8.5। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.8.6 / Android versionCode 48 (কোনো build marker নেই)।

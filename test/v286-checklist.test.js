@@ -78,5 +78,5 @@ ok(js.includes('compact-table'), 'K: compact table used in reports');
 /* O/P parity + version untouched */
 for (const k of ['wa.welcomeBtn', 'wa.copy', 'profile.invoice', 'set.tplWelcome', 'rep.dateRangeInvalid', 'fund.searchPh'])
   ok((i18n.split("'" + k + "':").length - 1) === 2, 'O: EN/BN parity ' + k);
-assert.strictEqual(JSON.parse(fs.readFileSync('package.json', 'utf8')).version, '2.8.6'); n++;
+assert.strictEqual(JSON.parse(fs.readFileSync('package.json', 'utf8')).version, '2.8.7'); n++;
 console.log('v286-checklist PASS', n);

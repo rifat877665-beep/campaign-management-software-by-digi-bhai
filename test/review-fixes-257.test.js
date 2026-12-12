@@ -9,8 +9,8 @@
    UI polish + icons (15+16, last).
    Financial rules (absolute): usedShown (Completed Used = full
    dollars) unchanged; Customer List active-only via a SEPARATE
-   aggregation; Dashboard/Reports keep all values. Version 2.8.6 /
-   versionCode 48. */
+   aggregation; Dashboard/Reports keep all values. Version 2.8.7 /
+   versionCode 49. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -172,12 +172,12 @@ check('item 6: buildReceipt/buildInvoice show usedShown (customer view)', () => 
 
 /* ---------- Items 1+24: updater — auto-check + cache-buster ---------- */
 check('item 1+24: version constants are 2.7.4 / 38 everywhere', () => {
-  assert.strictEqual(DU.APP_VERSION, '2.8.6');
-  assert.strictEqual(DU.APP_VERSION_CODE, 48);
-  assert.strictEqual(pkg.version, '2.8.6');
-  assert.ok(/versionCode 48/.test(gradle), 'gradle versionCode 48');
-  assert.ok(/versionName "2.8.6"/.test(gradle), 'gradle versionName 2.8.1');
-  assert.ok(htmlSrc.includes('Version 2.8.6'), 'index.html verTxt 2.7.4');
+  assert.strictEqual(DU.APP_VERSION, '2.8.7');
+  assert.strictEqual(DU.APP_VERSION_CODE, 49);
+  assert.strictEqual(pkg.version, '2.8.7');
+  assert.ok(/versionCode 49/.test(gradle), 'gradle versionCode 49');
+  assert.ok(/versionName "2.8.7"/.test(gradle), 'gradle versionName 2.8.1');
+  assert.ok(htmlSrc.includes('Version 2.8.7'), 'index.html verTxt 2.7.4');
 });
 check('item 1: auto update check scheduled once after launch (~30s), silent unless an update exists', () => {
   assert.ok(appSrc.includes('function scheduleAutoUpdateCheck'), 'scheduler defined');

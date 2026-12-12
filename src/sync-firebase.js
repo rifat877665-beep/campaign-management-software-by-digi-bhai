@@ -237,6 +237,36 @@
     return 'gate';
   }
 
+
+  /* v2.8.7 URGENT: Firestore rejects ANY undefined field value
+     (setDoc "Unsupported field value: undefined" — user screenshot
+     12 Dec: settings.deviceName undefined after merge, pending 23,
+     whole sync stuck). Every Firestore write payload passes through
+     sanitizeForFirestore: undefined object fields are OMITTED (merge
+     keeps the cloud value — no data loss), undefined array items
+     become null (Firestore arrays cannot hold undefined either).
+     Non-plain objects (deleteField() sentinel, Date, etc.) pass
+     through untouched so field deletions still propagate. */
+  function isPlainObject(v) {
+    if (!v || typeof v !== 'object') return false;
+    const proto = Object.getPrototypeOf(v);
+    return proto === Object.prototype || proto === null;
+  }
+  function sanitizeForFirestore(value) {
+    if (value === undefined) return undefined;
+    if (Array.isArray(value)) return value.map(v => v === undefined ? null : sanitizeForFirestore(v));
+    if (isPlainObject(value)) {
+      if (value.__deleteField === true && Object.keys(value).length === 1) return value;
+      const out = {};
+      for (const k of Object.keys(value)) {
+        if (value[k] === undefined) continue;
+        out[k] = sanitizeForFirestore(value[k]);
+      }
+      return out;
+    }
+    return value;
+  }
+
   function deviceRecord(deviceId, deviceName, platform, lastSeen) {
     return {
       deviceId: String(deviceId || ''),
@@ -416,7 +446,7 @@
           }
         }
         try {
-          await fns.setDoc(fns.doc(col(c.type), String(c.record.id)), rec, { merge: true });
+          await fns.setDoc(fns.doc(col(c.type), String(c.record.id)), sanitizeForFirestore(rec), { merge: true });
           pushed++;
         } catch (e) {
           failed.push({ type: c.type, id: String(c.record.id), error: String((e && e.message) || e || 'push-failed') });
@@ -445,7 +475,7 @@
           const k = t.type + ':' + t.id;
           if (!seen.has(k) || (t.deletedAt || '') > (seen.get(k).deletedAt || '')) seen.set(k, t);
         }
-        await fns.setDoc(ref, { tombstones: Array.from(seen.values()), _updatedAt: new Date().toISOString() });
+        await fns.setDoc(ref, sanitizeForFirestore({ tombstones: Array.from(seen.values()), _updatedAt: new Date().toISOString() }));
       }
       return { pushed, fieldDeletions, skippedStale, skippedSame, conflicts, failed };
     }
@@ -485,7 +515,7 @@
       await init();
       await fns.setDoc(
         fns.doc(db, 'users', uid, 'meta', 'settings'),
-        { ...settings, _updatedAt: new Date().toISOString() },
+        sanitizeForFirestore({ deviceName: '', ...(settings || {}), deviceName: (settings && settings.deviceName) || '', _updatedAt: new Date().toISOString() }),
         { merge: true }
       );
     }
@@ -530,7 +560,7 @@
     async function registerDevice(device) {
       await init();
       const rec = deviceRecord(device.deviceId, device.deviceName, device.platform, device.lastSeen);
-      await fns.setDoc(fns.doc(db, 'users', uid, 'devices', String(rec.deviceId)), rec, { merge: true });
+      await fns.setDoc(fns.doc(db, 'users', uid, 'devices', String(rec.deviceId)), sanitizeForFirestore(rec), { merge: true });
       return rec;
     }
 
@@ -692,9 +722,9 @@
         /* All reads are done; the three writes commit or fail together.
            meta/numbering is written with counters + schema ONLY (no
            reservation map, no retired arrays — Spec §2.2). */
-        tx.set(numRef, { nextCustomerNumber, nextCampaignNumber, schemaVersion });
-        tx.set(reservationRef, reservation);
-        tx.set(fns.doc(db, 'users', uid, 'auditEvents', auditId), audit);
+        tx.set(numRef, sanitizeForFirestore({ nextCustomerNumber, nextCampaignNumber, schemaVersion }));
+        tx.set(reservationRef, sanitizeForFirestore(reservation));
+        tx.set(fns.doc(db, 'users', uid, 'auditEvents', auditId), sanitizeForFirestore(audit));
         return {
           ok: true, duplicate: false, requestId, kind, internalId,
           assignedNumber, code, state: 'reserved', reservedAt
@@ -772,8 +802,8 @@
           idempotencyKey: 'retire:' + code, payloadHash: '',
           relatedIds: [code]
         };
-        tx.set(retiredRef, rec);
-        tx.set(fns.doc(db, 'users', uid, 'auditEvents', auditId), audit);
+        tx.set(retiredRef, sanitizeForFirestore(rec));
+        tx.set(fns.doc(db, 'users', uid, 'auditEvents', auditId), sanitizeForFirestore(audit));
         return { ok: true, duplicate: false, code, kind, retiredAt };
       });
     }
@@ -850,38 +880,38 @@
         }
         let wrote = 0;
         if (!existingCounters) {
-          tx.set(numRef, { nextCustomerNumber: o.nextCustomerNumber, nextCampaignNumber: o.nextCampaignNumber, schemaVersion: 1 });
+          tx.set(numRef, sanitizeForFirestore({ nextCustomerNumber: o.nextCustomerNumber, nextCampaignNumber: o.nextCampaignNumber, schemaVersion: 1 }));
           wrote++;
         }
         for (const item of reservationState) {
           if (item.exists) continue;
           const r = item.r;
-          tx.set(item.ref, {
+          tx.set(item.ref, sanitizeForFirestore({
             requestId: r.requestId, kind: r.kind, internalId: r.internalId,
             assignedNumber: r.assignedNumber, code: r.code, state: 'reserved',
             reservedAt: seededAt, deviceId: String(o.deviceId || ''), migrationId, updatedAt: seededAt
-          });
+          }));
           const auditId = 'audit-reserve-' + r.requestId;
-          tx.set(fns.doc(db, 'users', uid, 'auditEvents', auditId), {
+          tx.set(fns.doc(db, 'users', uid, 'auditEvents', auditId), sanitizeForFirestore({
             id: auditId, at: seededAt, updatedAt: seededAt, actor: auditActor(o),
             action: 'identity.number-reserved', entityType: r.kind, entityId: r.internalId,
             customerId: r.kind === 'customer' ? r.internalId : '', campaignId: r.kind === 'campaign' ? r.internalId : '',
             oldValue: null, newValue: { assignedNumber: r.assignedNumber, code: r.code, requestId: r.requestId, bootstrap: true },
             reason: 'Approved final migration numbering seed', sourceCommandId: String(o.sourceCommandId || ''),
             migrationId, idempotencyKey: 'reserve:' + r.requestId, payloadHash: '', relatedIds: [r.requestId]
-          });
+          }));
           wrote++;
         }
         for (const item of retirementState) {
           if (item.exists) continue;
           const r = item.r;
           const auditId = 'audit-retire-' + r.code;
-          tx.set(item.ref, {
+          tx.set(item.ref, sanitizeForFirestore({
             code: r.code, kind: r.kind, retiredAt: seededAt, reason: String(r.reason || ''),
             mergedIntoInternalId: String(r.mergedIntoInternalId || ''), auditRef: auditId,
             migrationId, updatedAt: seededAt
-          });
-          tx.set(fns.doc(db, 'users', uid, 'auditEvents', auditId), {
+          }));
+          tx.set(fns.doc(db, 'users', uid, 'auditEvents', auditId), sanitizeForFirestore({
             id: auditId, at: seededAt, updatedAt: seededAt, actor: auditActor(o),
             action: 'identity.number-retired', entityType: r.kind,
             entityId: String(r.mergedIntoInternalId || r.code),
@@ -889,7 +919,7 @@
             oldValue: null, newValue: { code: r.code, kind: r.kind, mergedIntoInternalId: String(r.mergedIntoInternalId || '') },
             reason: String(r.reason || ''), sourceCommandId: String(o.sourceCommandId || ''),
             migrationId, idempotencyKey: 'retire:' + r.code, payloadHash: '', relatedIds: [r.code]
-          });
+          }));
           wrote++;
         }
         return {
@@ -938,10 +968,10 @@
           if (Number.isFinite(exMs) && (nowMs - exMs) < ttlMs) {
             return { claimed: false, duplicate: false, takeover: false, commandId: id, ownerDeviceId: String(ex.deviceId || ''), claimedAt: ex.claimedAt || '' };
           }
-          tx.set(ref, { commandId: id, deviceId: dev, claimedAt, updatedAt: claimedAt, takeoverFrom: String(ex.deviceId || '') });
+          tx.set(ref, sanitizeForFirestore({ commandId: id, deviceId: dev, claimedAt, updatedAt: claimedAt, takeoverFrom: String(ex.deviceId || '') }));
           return { claimed: true, duplicate: false, takeover: true, commandId: id, deviceId: dev, claimedAt };
         }
-        tx.set(ref, { commandId: id, deviceId: dev, claimedAt, updatedAt: claimedAt });
+        tx.set(ref, sanitizeForFirestore({ commandId: id, deviceId: dev, claimedAt, updatedAt: claimedAt }));
         return { claimed: true, duplicate: false, takeover: false, commandId: id, deviceId: dev, claimedAt };
       });
     }
@@ -1626,7 +1656,7 @@
     decideGate, readLocalAuthFlag, writeLocalAuthFlag, clearLocalAuthFlag,
     wasDeviceRegistered, markDeviceRegistered, clearDeviceRegisteredFlag,
     readDeviceLastWrite, writeDeviceLastWrite,
-    shouldWriteDevice, deviceRecord, sortDevices, isDeviceRemoved,
+    shouldWriteDevice, deviceRecord, sanitizeForFirestore, sortDevices, isDeviceRemoved,
     isCapacitorEnv, DEVICE_WRITE_THROTTLE_MS,
     AUTH_FLAG_KEY, AUTH_FLAG_EMAIL_KEY, DEVICE_REGISTERED_KEY, DEVICE_LAST_WRITE_KEY
   };
