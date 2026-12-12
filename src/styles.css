@@ -856,3 +856,91 @@ details>summary{cursor:pointer}
   td.paid-col,th.paid-col{min-width:80px}
   .pbar-wrap{min-width:48px}.pbar{width:48px}
 }
+
+/* ---------- v2.8.2 design system ----------
+   One spacing scale, one card rhythm everywhere (PC + phone):
+   equal-height cards in a row (grid stretch), consistent gap /
+   padding / radius, KPI content pinned label-top / sub-bottom so
+   numbers line up across a row. Navy theme unchanged. */
+:root{
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:20px; --sp-6:24px;
+  --gap:14px; --card-pad:16px 18px; --r:16px; --r-sm:12px;
+  --used-track:116px; --act-btn-h:36px;
+}
+.grid{gap:var(--gap);align-items:stretch}
+.grid>*{min-width:0}
+.card{padding:var(--card-pad);border-radius:var(--r)}
+.card h3{margin:0 0 var(--sp-3)}
+/* KPI rows: equal width + equal height, aligned numbers */
+.kpis{grid-auto-rows:1fr;align-items:stretch;margin-bottom:var(--gap)}
+.kpi{display:flex;flex-direction:column;height:100%}
+.kpi small{margin-bottom:var(--sp-2);line-height:1.35}
+.kpi b{line-height:1.15}
+.kpi .sub{margin-top:auto;padding-top:var(--sp-2);line-height:1.45}
+@media(min-width:1100px){
+  .kpis{grid-template-columns:repeat(5,1fr)}
+  .rep-kpis{grid-template-columns:repeat(4,1fr)}
+  .fund-kpis{grid-template-columns:repeat(5,1fr)}
+}
+@media(min-width:821px) and (max-width:1099px){
+  .kpis{grid-template-columns:repeat(3,1fr)}
+  .rep-kpis{grid-template-columns:repeat(2,1fr)}
+}
+/* Dashboard / Reports two-card rows stretch to the taller card */
+.grid.two,.grid.two.eq{align-items:stretch}
+.grid.two>.card{height:100%}
+/* Settings: balanced two columns — big beside big, small beside
+   small; align-start so a short card never stretches into empty
+   waste (Account). Order is visual only; phone resets it. */
+.set-stack{gap:var(--gap);align-items:start}
+.set-stack>.card{margin:0}
+.set-stack .set-sync{order:2}.set-stack .set-general{order:3}
+.set-stack .set-account{order:4}.set-stack .set-backup{order:5}
+.set-stack .set-drive{order:6}.set-stack .set-tpl{order:7}
+.set-stack .set-invoice{order:8}.set-stack .set-meta{order:9}
+.set-stack .set-activity{order:10}.set-stack .set-diag{order:11}
+.set-stack .danger-zone{order:12}
+.set-account .list .it{padding:var(--sp-2) 0}
+.set-account p{margin-bottom:var(--sp-2)}
+/* Activity log: always open, fixed-height internal scroll —
+   the page itself never grows with the log. */
+.audit-head{display:flex;align-items:center;gap:var(--sp-2)}
+#auditList.audit-scroll{height:320px;max-height:320px;overflow-y:auto;overscroll-behavior:contain;padding-right:var(--sp-1)}
+/* Used progress: fixed standard track, $ and % in fixed columns */
+td.used-col,th.used-col{min-width:calc(var(--used-track) + 24px)}
+.used-cell{display:grid;grid-template-columns:1fr 44px;column-gap:var(--sp-2);row-gap:var(--sp-1);width:var(--used-track);margin-left:auto;align-items:baseline}
+.used-cell .used-amt{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.used-cell .used-pct{text-align:right;font-variant-numeric:tabular-nums}
+.used-cell .pbar{grid-column:1/-1;width:var(--used-track);height:8px;flex:none}
+td.margin-col,th.margin-col{min-width:92px}
+/* Action buttons: uniform height/min-width, 2 neat aligned rows */
+td.act{display:grid;grid-template-columns:1fr 1fr;gap:6px;width:218px;min-width:218px;align-items:stretch}
+td.act .btn{min-height:var(--act-btn-h);height:var(--act-btn-h);min-width:84px;padding:0 8px;display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap;font-size:13px}
+td.act .btn .ic-svg{width:16px;height:16px;flex:none}
+td.act .act-icons{display:flex;gap:6px;min-width:0}
+td.act .act-icons .btn{flex:1 1 0;min-width:0;width:auto}
+td.act .btn.icon-only{min-width:0;width:auto}
+@media(min-width:821px) and (max-width:1400px){
+  td.act{width:202px;min-width:202px;max-width:202px}
+  td.act .btn{min-width:76px;padding:0 6px;font-size:12.5px}
+  td.used-col .used-cell{width:var(--used-track)}
+  td.used-col .pbar{width:var(--used-track)}
+}
+/* Phone: same rhythm, no overflow at 360/320 */
+@media(max-width:820px){
+  .grid{gap:10px}
+  .kpis{grid-auto-rows:1fr}
+  .kpi{height:100%}
+  .set-stack>*{order:0!important}
+  #auditList.audit-scroll{height:320px;max-height:320px}
+  .pc-actions .btn{height:44px;min-height:44px}
+  .pc-actions .btn .ic-svg{width:18px;height:18px}
+  .pr-actions .btn{height:44px;min-height:44px}
+  .card{border-radius:14px}
+}
+@media(max-width:380px){
+  .grid{gap:8px}
+  .kpi{padding:12px}
+  .pc-actions .btn{flex-basis:92px}
+}
+@media(min-width:1100px) and (max-width:1400px){.kpi b{font-size:20px}}
