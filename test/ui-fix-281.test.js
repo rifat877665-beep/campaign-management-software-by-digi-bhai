@@ -115,7 +115,7 @@ check('281.9 plain wording: fund limit vs Need, carry-forward, archive, audit, v
   assert.ok(!I18n.STRINGS.en['fund.ok'].includes('enough'), 'old confusing label gone');
   assert.ok(I18n.STRINGS.en['cf.carriedLine'].includes('not profit'), 'carry-forward wording: held is not profit');
   assert.ok(I18n.STRINGS.en['p2.archive'].includes('hide from active list'), 'archive wording explains itself');
-  assert.ok(appSrc.includes("t('p2.lifecycleConfirm')"), 'archive/lifecycle checkbox has its own wording');
+  assert.ok(appSrc.includes("'p2.confirmArchive'") && appSrc.includes("'p2.confirmPause'"), 'archive/lifecycle checkbox has its own wording');
   assert.ok(appSrc.includes('function auditActLabel'), 'audit trail plain-language labels');
   assert.ok(I18n.STRINGS.en['audit.act.campaign.add'] && I18n.STRINGS.bn['audit.act.campaign.add'], 'audit labels EN+BN');
   assert.ok(appSrc.includes("t('upd.newerThanPublished')"), 'current > published wording');

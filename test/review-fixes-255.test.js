@@ -21,7 +21,7 @@
       in v2.5.9 (item 46): the handler redirect failed on the real PC
       with "action invalid" (user-verified). Only the popup login stays;
       the phone redirect login is untouched.
-   7. Version 2.8.4 / versionCode 46 everywhere; no Portable.
+   7. Version 2.8.5 / versionCode 47 everywhere; no Portable.
    8. Bridge gap found by these tests: update_transaction now accepts
       a status (Running / Completed / Pending / Due) so the bridge can
       mark an order Complete — Complete is just a status now. */
@@ -299,16 +299,16 @@ check('bridge: update_transaction accepts status (Running/Completed/Pending/Due)
   assert.throws(() => Bridge.executeCommand(db, { kind: 'update_transaction', args: { id: 'tx-faisal', status: 'Done' } }, deps()), e => /invalid-args/.test(e.code || e.message), 'unknown status is rejected');
 });
 
-/* ---------- 9. Version 2.8.4 / versionCode 46 everywhere ---------- */
-check('version 2.8.2 / versionCode 46 stamped everywhere; no Portable', () => {
-  assert.strictEqual(pkg.version, '2.8.4', 'package.json version');
-  assert.strictEqual(DU.APP_VERSION, '2.8.4', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 46, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 46\b/.test(gradle), 'build.gradle versionCode 46');
-  assert.ok(/versionName "2.8.4"/.test(gradle), 'build.gradle versionName 2.8.1');
-  assert.ok(htmlSrc.includes('Version 2.8.4'), 'index.html verTxt 2.7.4');
-  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.8.4'"), 'app.js fallback version 2.7.4');
-  assert.ok(mainSrc.includes('error.html?v=2.8.4') || fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8').includes('?v=2.8.4'), 'MainActivity error.html ?v=2.8.4');
+/* ---------- 9. Version 2.8.5 / versionCode 47 everywhere ---------- */
+check('version 2.8.2 / versionCode 47 stamped everywhere; no Portable', () => {
+  assert.strictEqual(pkg.version, '2.8.5', 'package.json version');
+  assert.strictEqual(DU.APP_VERSION, '2.8.5', 'drive-updater APP_VERSION');
+  assert.strictEqual(DU.APP_VERSION_CODE, 47, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 47\b/.test(gradle), 'build.gradle versionCode 47');
+  assert.ok(/versionName "2.8.5"/.test(gradle), 'build.gradle versionName 2.8.1');
+  assert.ok(htmlSrc.includes('Version 2.8.5'), 'index.html verTxt 2.7.4');
+  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.8.5'"), 'app.js fallback version 2.7.4');
+  assert.ok(mainSrc.includes('error.html?v=2.8.5') || fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8').includes('?v=2.8.5'), 'MainActivity error.html ?v=2.8.5');
   assert.ok(!/portable/i.test(JSON.stringify(pkg.scripts || {})), 'no Portable in package scripts');
 });
 

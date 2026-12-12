@@ -9,8 +9,8 @@
    Financial rules (absolute): usedShown (Completed Used = full
    dollars) unchanged; Customer List active-only via a SEPARATE
    aggregation; Dashboard/Reports keep all values; receipt/invoice
-   keep the REAL Meta spend (used), never usedShown. Version 2.8.4 /
-   versionCode 46. */
+   keep the REAL Meta spend (used), never usedShown. Version 2.8.5 /
+   versionCode 47. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -52,17 +52,17 @@ function fnBody(src, sig) {
   return src.slice(i);
 }
 
-/* ---------- Version 2.8.4 / versionCode 46 everywhere ---------- */
-check('version 2.8.2 / versionCode 46 stamped everywhere', () => {
-  assert.strictEqual(pkg.version, '2.8.4', 'package.json version');
-  assert.strictEqual(DU.APP_VERSION, '2.8.4', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 46, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 46\b/.test(gradle), 'build.gradle versionCode 46');
-  assert.ok(/versionName "2.8.4"/.test(gradle), 'build.gradle versionName 2.8.1');
-  assert.ok(htmlSrc.includes('Version 2.8.4'), 'index.html verTxt 2.7.4');
-  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.8.4'"), 'app.js fallback version 2.7.4');
+/* ---------- Version 2.8.5 / versionCode 47 everywhere ---------- */
+check('version 2.8.2 / versionCode 47 stamped everywhere', () => {
+  assert.strictEqual(pkg.version, '2.8.5', 'package.json version');
+  assert.strictEqual(DU.APP_VERSION, '2.8.5', 'drive-updater APP_VERSION');
+  assert.strictEqual(DU.APP_VERSION_CODE, 47, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 47\b/.test(gradle), 'build.gradle versionCode 47');
+  assert.ok(/versionName "2.8.5"/.test(gradle), 'build.gradle versionName 2.8.1');
+  assert.ok(htmlSrc.includes('Version 2.8.5'), 'index.html verTxt 2.7.4');
+  assert.ok(appSrc.includes("DriveUpdater ? DriveUpdater.APP_VERSION : '2.8.5'"), 'app.js fallback version 2.7.4');
   const mainJava = fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8');
-  assert.ok(mainJava.includes('?v=2.8.4'), 'MainActivity error.html ?v=2.8.4');
+  assert.ok(mainJava.includes('?v=2.8.5'), 'MainActivity error.html ?v=2.8.5');
   assert.strictEqual(pkg.build.win.target.length, 1, 'exactly one win target');
   assert.strictEqual(pkg.build.win.target[0].target, 'nsis', 'the only win target is nsis');
   assert.ok(!pkg.build.portable, 'no portable build config');
@@ -209,12 +209,12 @@ check('item 42: profile tx list — Receipt next to View, Note last (table + pho
   for (const a of order) { const i = row.indexOf(a); assert.ok(i > last, a + ' comes after the previous action'); last = i; }
   assert.ok(prof.includes('data-act="receipt"'), 'phone profile list also has Receipt next to View');
 });
-check('item 42+v2.8.4: receipt AND invoice modals have NO Print button; PDF stays', () => {
+check('item 42+v2.8.5: receipt AND invoice modals have NO Print button; PDF stays', () => {
   const rec = fnBody(appSrc, 'function showReceipt(txId)');
   assert.ok(!rec.includes('data-act="print"'), 'no Print in the receipt modal');
   assert.ok(rec.includes('data-act="receiptPdf"'), 'receipt PDF download stays');
   const inv = fnBody(appSrc, 'function showInvoice(custId)');
-  assert.ok(!inv.includes('data-act="print"'), 'v2.8.4 invoice Print removed');
+  assert.ok(!inv.includes('data-act="print"'), 'v2.8.5 invoice Print removed');
   assert.ok(inv.includes('data-act="invoicePdf"'), 'invoice PDF download stays');
 });
 

@@ -10,7 +10,7 @@ for(const c of ['act-view','act-total','act-profile','act-alarm']) ok(css.includ
 ok(js.includes("sortTh('tx', 'trans'"),'trans sortable');
 ok(js.includes('function txOrdinal'),'ordinal helper');
 ok(js.includes('p.toFixed(2)'),'overspend precision');
-ok(i18n.includes("'tx.transCol': 'Trans..'")&&i18n.includes("'tx.transCol': 'ট্রান্স..'"),'i18n trans');
+ok(i18n.includes("'tx.transCol': 'Tr..'")&&i18n.includes("'tx.transCol': 'ট্র..'"),'i18n trans');
 /* overspend math: 100.01 / 100.02 */
 const pct=(u,r)=>(u/r*100).toFixed(2)+'%';
 assert.strictEqual(pct(100.01,100),'100.01%');n++;

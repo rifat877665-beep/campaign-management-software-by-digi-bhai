@@ -113,7 +113,7 @@ check('P2 dead code/keys/files are gone', () => {
   assert.strictEqual(core.STATUS_BN, undefined, 'STATUS_BN gone');
   assert.strictEqual(core.parseLegacy, undefined, 'parseLegacy gone');
   assert.strictEqual(core.mergeImport, undefined, 'mergeImport gone');
-  assert.deepStrictEqual(Object.keys(core.DEFAULT_TEMPLATES).sort(), ['carryforward', 'completed', 'due', 'lowbalance', 'paused', 'started', 'update'], '7 templates (v2.8.4)');
+  assert.deepStrictEqual(Object.keys(core.DEFAULT_TEMPLATES).sort(), ['carryforward', 'completed', 'due', 'lowbalance', 'paused', 'started', 'update'], '7 templates (v2.8.5)');
   const Store = require('../src/store.js');
   assert.strictEqual(Store.stampRecord, undefined, 'Store.stampRecord gone');
   assert.strictEqual(Store.downloadCsv, undefined, 'Store.downloadCsv gone');
@@ -263,12 +263,12 @@ check('NEW Spend buttons on profile + PC customers row (Phase 2 picker)', () => 
 /* ---------- Versions ---------- */
 check('V1 version is 2.5.6 / code 29 everywhere', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '2.8.4');
+  assert.strictEqual(pkg.version, '2.8.5');
   const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-  assert.ok(gradle.includes('versionCode 46') && gradle.includes('versionName "2.8.4"'));
+  assert.ok(gradle.includes('versionCode 47') && gradle.includes('versionName "2.8.5"'));
   const main = fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8');
-  assert.ok(main.includes('error.html?v=2.8.4'));
-  assert.ok(htmlSrc.includes('Version 2.8.4'));
+  assert.ok(main.includes('error.html?v=2.8.5'));
+  assert.ok(htmlSrc.includes('Version 2.8.5'));
   assert.ok(!appSrc.includes("'2.5.2'"), 'no stale 2.5.2 fallback in app.js');
 });
 

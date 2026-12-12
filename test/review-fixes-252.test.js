@@ -24,7 +24,7 @@
       (.apk) -> browser download -> clear next-step messaging; an
       available release with no installer for this device now explains
       itself instead of showing an update with no download button.
-   11. Version 2.8.4 / versionCode 46 everywhere; no Portable. */
+   11. Version 2.8.5 / versionCode 47 everywhere; no Portable. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -128,7 +128,7 @@ check('search is an icon toggle (same ids, same filtering); filter toggle shares
 check('customer card: Set Total Spend first + pri, Edit + Delete removed (both stay in the profile modal / edit form)', () => {
   const body = fnBody(appSrc, 'function custCards()');
   assert.ok(body.indexOf('data-mode="total"') < body.indexOf('data-mode="add"'), 'Phase 2 picker: Set Total Spend comes before Add Spend in the card');
-  assert.ok(body.includes('class="btn pri" data-act="pickSpend" data-id="${c.id}" data-mode="total"'), 'Set Total Spend picker is the primary button');
+  assert.ok(body.includes('class="btn act-total" data-act="pickSpend" data-id="${c.id}" data-mode="total"'), 'Set Total Spend picker is yellow act-total (v2.8.5)');
   assert.ok(!body.includes('editCust'), 'duplicate Edit button is gone from the customer card');
   assert.ok(!body.includes('delCust'), 'Delete is gone from the customer card (view-first)');
   assert.ok(appSrc.includes('data-act="editCust"'), 'Edit still exists somewhere (profile modal)');
@@ -274,15 +274,15 @@ check('no Portable anywhere in the build config', () => {
   assert.ok(pkg.build.win.signAndEditExecutable === true, 'signAndEditExecutable stays true');
 });
 
-/* ---------- 12. Version 2.8.4 / versionCode 46 everywhere ---------- */
-check('version 2.8.2 / versionCode 46 stamped everywhere', () => {
-  assert.strictEqual(pkg.version, '2.8.4', 'package.json version');
-  assert.strictEqual(DU.APP_VERSION, '2.8.4', 'drive-updater APP_VERSION');
-  assert.strictEqual(DU.APP_VERSION_CODE, 46, 'drive-updater APP_VERSION_CODE');
-  assert.ok(/versionCode 46\b/.test(gradle), 'build.gradle versionCode 46');
-  assert.ok(/versionName "2.8.4"/.test(gradle), 'build.gradle versionName 2.8.1');
-  assert.ok(mainActivity.includes('?v=2.8.4'), 'MainActivity error.html ?v=2.8.4');
-  assert.ok(htmlSrc.includes('Version 2.8.4'), 'index.html verTxt 2.5.5');
+/* ---------- 12. Version 2.8.5 / versionCode 47 everywhere ---------- */
+check('version 2.8.2 / versionCode 47 stamped everywhere', () => {
+  assert.strictEqual(pkg.version, '2.8.5', 'package.json version');
+  assert.strictEqual(DU.APP_VERSION, '2.8.5', 'drive-updater APP_VERSION');
+  assert.strictEqual(DU.APP_VERSION_CODE, 47, 'drive-updater APP_VERSION_CODE');
+  assert.ok(/versionCode 47\b/.test(gradle), 'build.gradle versionCode 47');
+  assert.ok(/versionName "2.8.5"/.test(gradle), 'build.gradle versionName 2.8.1');
+  assert.ok(mainActivity.includes('?v=2.8.5'), 'MainActivity error.html ?v=2.8.5');
+  assert.ok(htmlSrc.includes('Version 2.8.5'), 'index.html verTxt 2.5.5');
   assert.ok(!/2\.5\.2/.test(appSrc.replace(/v2\.5\.2/g, '')), 'no bare 2.5.2 version stamp left in app.js (comments aside)');
 });
 

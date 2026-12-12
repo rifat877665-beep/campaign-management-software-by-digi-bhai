@@ -1,6 +1,6 @@
 'use strict';
 /* CM Software v2.7.2 — অ্যালার্ম সিস্টেম (integration checks)।
-   - ভার্সন স্ট্যাম্প: 2.7.4 / versionCode 46 সব জায়গায়।
+   - ভার্সন স্ট্যাম্প: 2.7.4 / versionCode 47 সব জায়গায়।
    - AndroidManifest: POST_NOTIFICATIONS + SCHEDULE_EXACT_ALARM +
      RECEIVE_BOOT_COMPLETED + WAKE_LOCK।
    - LocalNotifications প্লাগইন রেজিস্টার্ড (capacitor.plugins.json)
@@ -44,19 +44,19 @@ const pending = [];
 function chk(name, fn) { pending.push(check(name, fn)); }
 
 /* ---------- ভার্সন স্ট্যাম্প ---------- */
-chk('version: package.json 2.8.1', () => { assert.strictEqual(pkg.version, '2.8.4'); });
-chk('version: build.gradle versionCode 46 / versionName 2.8.1', () => {
-  assert.ok(/versionCode 46/.test(gradleSrc), 'versionCode 46');
-  assert.ok(/versionName "2.8.4"/.test(gradleSrc), 'versionName 2.8.1');
+chk('version: package.json 2.8.1', () => { assert.strictEqual(pkg.version, '2.8.5'); });
+chk('version: build.gradle versionCode 47 / versionName 2.8.1', () => {
+  assert.ok(/versionCode 47/.test(gradleSrc), 'versionCode 47');
+  assert.ok(/versionName "2.8.5"/.test(gradleSrc), 'versionName 2.8.1');
 });
 chk('version: app.js fallbacks + index.html verTxt 2.7.4', () => {
-  assert.ok(appSrc.includes("'2.8.4'"), 'app.js 2.7.4 fallback');
-  assert.ok(htmlSrc.includes('Version 2.8.4'), 'index.html Version 2.8.4');
-  assert.ok(mainJavaSrc.includes('?v=2.8.4'), 'MainActivity ?v=2.8.4');
+  assert.ok(appSrc.includes("'2.8.5'"), 'app.js 2.7.4 fallback');
+  assert.ok(htmlSrc.includes('Version 2.8.5'), 'index.html Version 2.8.5');
+  assert.ok(mainJavaSrc.includes('?v=2.8.5'), 'MainActivity ?v=2.8.5');
 });
 chk('version: drive-updater APP_VERSION 2.7.4 / code 38', () => {
-  assert.ok(driveUpdaterSrc.includes("APP_VERSION = '2.8.4'"), 'APP_VERSION 2.7.4');
-  assert.ok(/APP_VERSION_CODE = 46/.test(driveUpdaterSrc), 'APP_VERSION_CODE 37');
+  assert.ok(driveUpdaterSrc.includes("APP_VERSION = '2.8.5'"), 'APP_VERSION 2.7.4');
+  assert.ok(/APP_VERSION_CODE = 47/.test(driveUpdaterSrc), 'APP_VERSION_CODE 37');
 });
 
 /* ---------- Android: পারমিশন + প্লাগইন ---------- */
