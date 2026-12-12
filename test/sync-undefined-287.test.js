@@ -113,3 +113,11 @@ async function main() {
   console.log('sync-undefined-287: ' + checks + ' checks PASS');
 }
 main().catch(e => { console.error(e); process.exit(1); });
+
+/* v2.8.7 invoice defects: CSS guards (geometry proven in smoke) */
+{
+  const css = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'styles.css'), 'utf8');
+  ok(css.includes('.invoice th,.invoice td,.receipt th,.receipt td,.rc-table th,.rc-table td{position:static!important'), 'no sticky inside invoice/receipt');
+  ok(css.includes('.invoice .rc-table,.receipt .rc-table{table-layout:fixed;width:100%}'), 'invoice table fixed layout, totals visible');
+  ok(css.includes('.modal>.body{overflow-x:hidden}'), 'modal body never clips sideways');
+}

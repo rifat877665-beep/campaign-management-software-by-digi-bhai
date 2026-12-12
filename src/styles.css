@@ -1183,3 +1183,23 @@ tr.total-row td:first-child{position:sticky;left:0;background:var(--card);z-inde
 .badge.b-Archived{background:#e2e8f0;color:#475569}
 [data-theme=dark] .badge.b-Paused{background:#431407;color:#fed7aa}
 [data-theme=dark] .badge.b-Archived{background:#1e293b;color:#cbd5e1}
+
+/* v2.8.7 invoice defects (user screenshots): left edge (logo/BILL TO/
+   invoice no) and right totals clipped, Status header sticky over the
+   Completed row. Global th{position:sticky} + thead th:last-child
+   right-sticky leaked into invoice/receipt tables; the 8-column
+   invoice table with nowrap cells overflowed the modal both sides.
+   Fix: no sticky inside documents, fixed table layout so every
+   column/totals stay fully visible, modal body never scrolls sideways. */
+.modal>.body{overflow-x:hidden}
+.invoice,.receipt{max-width:100%;box-sizing:border-box}
+.invoice .rc-table,.receipt .rc-table{table-layout:fixed;width:100%}
+.invoice th,.invoice td,.receipt th,.receipt td,.rc-table th,.rc-table td{position:static!important;white-space:normal;overflow-wrap:anywhere}
+.rc-head{flex-wrap:wrap}
+.rc-logo{max-width:min(120px,40%)}
+.rc-tot div span{min-width:0}
+.rc-tot div b{white-space:nowrap;flex:none}
+@media(max-width:820px){
+  .invoice th,.invoice td,.receipt th,.receipt td{padding:4px 3px;font-size:11px}
+  .modal .body{padding:14px 12px}
+}
