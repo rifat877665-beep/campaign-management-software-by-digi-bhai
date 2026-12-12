@@ -72,6 +72,28 @@
     if (tx.status === 'Pending') return 'Paused';
     return 'Running';
   }
+  /* v2.8.2 Meta-ID cutover eligibility: only RUNNING campaigns must
+     be bound. Completed/Carry Forward/Paused/Archived campaigns are
+     excluded from the requirement (a Completed unbound campaign can
+     never receive new spend, so it must not block the cutover
+     forever). Sync must be healthy: adapter present, online,
+     nothing pending, no sync error. Pure read — no money maths. */
+  function cutoverEligibility(db, opts) {
+    const o = opts || {};
+    const txs = (db && db.tx) || [];
+    const running = txs.filter(tx => lifecycleOf(tx) === 'Running');
+    const isBound = tx => tx.metaBindingStatus === 'active' && !!str(tx.metaCampaignId).trim();
+    const runningBound = running.filter(isBound).length;
+    const completedUnbound = txs.filter(tx => lifecycleOf(tx) === 'Completed' && !isBound(tx)).length;
+    const mode = (db && db.settings && db.settings.spendMatchMode) || 'legacy-page';
+    const syncHealthy = !!o.hasAdapter && !!o.online && !(+o.pending > 0) && !o.error;
+    return {
+      mode, runningTotal: running.length, runningBound,
+      runningUnbound: running.length - runningBound,
+      completedUnbound, syncHealthy,
+      ready: mode !== 'meta-id-only' && running.length > 0 && runningBound === running.length && syncHealthy
+    };
+  }
   function identityConflicts(db) {
     const out = [];
     const byCode = {}, byCamp = {}, byMeta = {};
@@ -1287,7 +1309,7 @@
   return {
     APPEND_ONLY, formatCampNumber, formatCustCode, parseCampNumber,
     isPendingCustomer, isPendingCampaign, displayCustomerCode, displayCampaignNumber, campaignLabel,
-    preparePendingCustomer, preparePendingCampaign, lifecycleOf, identityConflicts, assignReservedNumber,
+    preparePendingCustomer, preparePendingCampaign, lifecycleOf, cutoverEligibility, identityConflicts, assignReservedNumber,
     appendAudit, lotDerived, campaignLots, activeLots, hasLots, campaignEvents, campaignAllocations,
     lotBalances, campaignLotTotals, syncTxProjection, validateCampaignInvariants,
     allocationPlan, releasePlan, openingLotInput, recordDepositLot, ensureOpeningRecords,

@@ -298,6 +298,24 @@
     out.conflicts = conflicts;
     return out;
   }
+  /* v2.8.2: classify the accumulated appendOnlyConflicts for display.
+     Entries are never deleted here. A 'duplicate' is the same
+     financial event recorded by two devices (same idempotencyKey +
+     payloadHash, or identical content once volatile stamps are
+     ignored) — the money was counted once, the extra copy is only
+     kept for review. Anything else is 'genuine' and still needs a
+     human look. Tombstone-refused entries are genuine. */
+  function classifyAppendOnlyConflicts(list) {
+    const rows = Array.isArray(list) ? list : [];
+    let duplicates = 0, genuine = 0;
+    for (const c of rows) {
+      const dup = !!(c && c.local && c.remote && c.reason !== 'append-only-tombstone-refused' &&
+        (sameIdempotentRecord(c.local, c.remote) ||
+         appendOnlyContentKey(c.local) === appendOnlyContentKey(c.remote)));
+      if (dup) duplicates++; else genuine++;
+    }
+    return { total: rows.length, duplicates, genuine };
+  }
   function conflictEntry(type, local, remote, decision) {
     return {
       type, id: local.id, reason: 'append-only-content-conflict',
@@ -604,7 +622,7 @@
     COLLECTIONS, APPEND_ONLY_COLLECTIONS, STATUS, nowISO, isOnline, isAppendOnly,
     markChanged, markDeleted,
     mergeCollection, mergeDb, pendingChanges, clearOutbox, queueAll, pruneOutbox, getStatus, syncNow,
-    appendOnlyMergeDecision, appendOnlyContentKey, sameIdempotentRecord, remoteRowCount,
+    appendOnlyMergeDecision, appendOnlyContentKey, sameIdempotentRecord, classifyAppendOnlyConflicts, remoteRowCount,
     SYNC_RETRY_DELAYS_MS, nextSyncRetryDelay
   };
 });
