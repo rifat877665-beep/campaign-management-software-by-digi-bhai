@@ -349,7 +349,9 @@ async function refreshProofBadges() {
       if (isElectron()) { for (const id of ids) n += await proofCount(id); }
       else n = new Proofs.WebProofStore().countForTxIds(ids);
       el.textContent = n > 0 ? '📎' + n : '';
-      const btn = el.closest('button'); if (btn) btn.style.display = n > 0 ? '' : 'none';
+      const btn = el.closest('button');
+      if (btn && btn.closest('.cust-act')) { btn.style.display = ''; btn.style.visibility = n > 0 ? 'visible' : 'hidden'; }
+      else if (btn) btn.style.display = n > 0 ? '' : 'none';
     })().catch(() => {}));
   });
   await Promise.all(jobs);
@@ -2655,7 +2657,7 @@ function custTable() {
      actions sticky right; sortable Name / Left / Status. */
   return `<table><thead><tr>${sortTh('cust', 'name', t('common.name'), 'name-col')}${sortTh('cust', 'id', t('cust.id'))}<th class="page-col">${esc(t('common.page'))}</th><th>${esc(t('common.phone'))}</th>${sortTh('cust', 'count', t('cust.txCount'), 'r')}${sortTh('cust', 'paid', t('cust.paid'), 'r paid-col')}${sortTh('cust', 'received', t('cust.received'), 'r')}${sortTh('cust', 'used', t('cust.used'), 'r used-col')}${sortTh('cust', 'left', t('cust.remaining'), 'r')}${sortTh('cust', 'status', t('common.status'))}<th></th></tr></thead><tbody>
   ${rows.map(({ c, s }) => { const pages = [...new Set(db.tx.filter(tx=>tx.customerId===c.id).map(tx=>tx.page).filter(Boolean))].join(', ') || c.page || ''; return `<tr><td class="name-col" title="${esc(c.name)}"><b>${esc(c.name)}</b></td><td>${esc(custCode(c))}</td><td class="page-col" title="${esc(pages)}">${esc(truncWords(pages, 4))}</td><td>${esc(c.phone)}</td><td class="r">${s.count}</td><td class="r paid-col">${bdt(s.paid)}</td><td class="r">${usd(s.received)}</td><td class="r used-col">${usedCellHtml(s.usedShown, s.received, s.status === 'Completed')}</td><td class="r ${negCls(s.remaining)}">${usd(s.remaining)}</td><td>${badge(s.status)}</td>
-  <td class="act cust-act">${latestNotedTx(c.id) ? `<button class="btn sm icon-only" data-act="viewNote" data-id="${latestNotedTx(c.id).id}" title="${esc(t('tx.viewNote'))}" aria-label="${esc(t('tx.viewNote'))}">${ic('note')}</button>` : ''}<button class="btn sm icon-only" data-act="viewCustProofs" data-id="${c.id}" style="display:none" title="${esc(t('profile.proofs'))}">${ic('clip')} <span data-proof-for-cust="${c.id}"></span></button>${c.phone ? `<button class="btn wa sm icon-only" data-act="waWelcome" data-id="${c.id}" title="${esc(t('wa.welcomeBtn'))}" aria-label="${esc(t('wa.welcomeBtn'))}">${waIc()}</button>` : ''}<button class="btn sm act-view" data-act="profile" data-id="${c.id}">${ic('eye')} ${esc(t('common.view'))}</button></td></tr>`; }).join('')}</tbody></table>`;
+  <td class="act cust-act">${latestNotedTx(c.id) ? `<button class="btn sm icon-only" data-act="viewNote" data-id="${latestNotedTx(c.id).id}" title="${esc(t('tx.viewNote'))}" aria-label="${esc(t('tx.viewNote'))}">${ic('note')}</button>` : '<span class="act-slot" aria-hidden="true"></span>'}<button class="btn sm icon-only" data-act="viewCustProofs" data-id="${c.id}" style="visibility:hidden" title="${esc(t('profile.proofs'))}">${ic('clip')} <span data-proof-for-cust="${c.id}"></span></button>${c.phone ? `<button class="btn wa sm icon-only" data-act="waWelcome" data-id="${c.id}" title="${esc(t('wa.welcomeBtn'))}" aria-label="${esc(t('wa.welcomeBtn'))}">${waIc()}</button>` : '<span class="act-slot" aria-hidden="true"></span>'}<button class="btn sm act-view" data-act="profile" data-id="${c.id}">${ic('eye')} ${esc(t('common.view'))}</button></td></tr>`; }).join('')}</tbody></table>`;
 }
 /* ফোনের কাস্টমার কার্ড (প্ল্যান §2.2): নাম + স্ট্যাটাস, পেইজ/ফোন,
    বড় বাকি $, প্রোগ্রেস বার + %, অ্যাকশন সর্বোচ্চ ৩টি/সারি।
