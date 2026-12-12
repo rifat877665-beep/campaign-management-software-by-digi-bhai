@@ -106,7 +106,7 @@ check('281.7 Meta-ID cutover: confirm + enabled only all-bound + sync healthy', 
 
 check('281.8 new transaction form: editable name label, pending ID only, meta collapsed', () => {
   assert.ok(appSrc.includes("placeholder=\"${esc(t('p2.campaignNamePh'))}\""), 'campaign name is an editable label, not Pending sync');
-  assert.ok(appSrc.includes("t('p2.campaignIdPending')"), 'campaign ID shows pending text only');
+  assert.ok(!appSrc.includes("t('p2.campaignIdPending')"), 'v2.8.6: auto Campaign ID field removed from form');
   assert.ok(appSrc.includes('<details class="full meta-fold"'), 'Meta binding section collapsed by default');
 });
 

@@ -66,8 +66,8 @@ function freshDb() {
   const EXPECTED = "আসসালামু আলাইকুম {name}, আপনার '{page}' পেইজের ক্যাম্পেইনটি চালু হয়েছে — {date} {time}। আশা করি আপনার ক্যাম্পেইনটি খুব ভালো রেজাল্ট করবে। শুভকামনা রইলো! ধন্যবাদ।";
   assert.strictEqual(C.DEFAULT_TEMPLATES.started, EXPECTED, 'started template text is exact');
   assert.deepStrictEqual(Object.keys(C.DEFAULT_TEMPLATES).sort(),
-    ['carryforward', 'completed', 'due', 'lowbalance', 'paused', 'started', 'update'],
-    '7 templates in DEFAULT_TEMPLATES (v2.8.5: completed + carryforward added)');
+    ['carryforward', 'completed', 'due', 'lowbalance', 'paused', 'started', 'update', 'welcome'],
+    '8 templates in DEFAULT_TEMPLATES (v2.8.6: welcome added)');
   const db2 = freshDb();
   const c2 = { id: C.uid(), code: 'CUST-001', name: 'Karim Mia', page: 'Karim Store', phone: '01822222222' };
   db2.customers.push(c2);
