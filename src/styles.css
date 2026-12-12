@@ -1216,7 +1216,7 @@ tr.total-row td:first-child{position:sticky;left:0;background:var(--card);z-inde
    a note wrapped View below, rows without sat side-by-side, uneven
    heights. Fixed slots note/proof/WhatsApp/View in ONE row always;
    absent actions keep an invisible same-size slot. */
-td.act.cust-act{width:204px;min-width:204px;max-width:204px;flex-wrap:nowrap;align-items:center}
+td.act.cust-act{width:252px;min-width:252px;max-width:252px;flex-wrap:nowrap;align-items:center}
 td.act.cust-act .act-slot{flex:none;width:38px;min-width:38px;height:38px}
 td.act.cust-act .btn{flex:none}
 td.act.cust-act .btn.act-view{flex:1 1 auto;justify-content:center}
