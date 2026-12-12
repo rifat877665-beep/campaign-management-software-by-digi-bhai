@@ -51,7 +51,7 @@
         invoiceTitle: '', invoiceSubtitle: '', invoiceExtraText: '', invoiceSignature: '', invoiceSeal: '',
         /* Phase 2: spendMatchMode changes only at approved gates; counters/retired are display projections only. */
         spendMatchMode: 'legacy-page', modelVersion: 1, nextCustomerNumber: 0, nextCampaignNumber: 0,
-        retiredCustomerCodes: [], alertState: {}
+        retiredCustomerCodes: [], retiredCampaignNumbers: [], alertState: {}
       },
       customers: [], tx: [], fund: [], fundCredit: [], dollarPurchases: [],
       deposits: [], expenseEvents: [], expenseAllocations: [], unmatchedExpenses: [], auditEvents: []
@@ -93,6 +93,7 @@
     db.settings.nextCustomerNumber = Math.max(0, Math.floor(+db.settings.nextCustomerNumber || 0));
     db.settings.nextCampaignNumber = Math.max(0, Math.floor(+db.settings.nextCampaignNumber || 0));
     db.settings.retiredCustomerCodes = Array.isArray(db.settings.retiredCustomerCodes) ? db.settings.retiredCustomerCodes.filter(x => typeof x === 'string') : [];
+    db.settings.retiredCampaignNumbers = Array.isArray(db.settings.retiredCampaignNumbers) ? db.settings.retiredCampaignNumbers.filter(x => typeof x === 'string') : [];
     db.settings.alertState = (db.settings.alertState && typeof db.settings.alertState === 'object' && !Array.isArray(db.settings.alertState)) ? db.settings.alertState : {};
     /* v2.5.5 — migration from the Settled snapshot model: an old
        settled tx becomes a plain Completed order (its leftover is now

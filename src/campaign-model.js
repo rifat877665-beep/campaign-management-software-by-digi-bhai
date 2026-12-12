@@ -434,7 +434,7 @@
       reversesEventId: str(o.reversesEventId), adjustsEventId: str(o.adjustsEventId), note: str(o.note), migrationId: str(o.migrationId)
     };
     db.expenseEvents.push(rec); changedPush(changed, 'expenseEvents', rec.id);
-    if (hasLots(db, tx.id)) {
+    if (hasLots(db, tx.id) && !o.skipAllocations) {
       const plan = delta > 0 ? allocationPlan(db, tx.id, delta) : releasePlan(db, tx.id, -delta);
       plan.forEach((p, i) => {
         const alloc = createAllocation(db, { expenseEventId: rec.id, campaignId: tx.id, depositLotId: p.depositLotId, kind: p.kind, amountUsd: p.amountUsd, idempotencyKey: (o.idempotencyKey || rec.id) + ':alloc:' + i, note: o.note || '' }, o);
@@ -481,7 +481,7 @@
     if (!ev.ok) return ev; changed = mergeChanged(changed, ev.changed);
     const alloc = createAllocation(db, { expenseEventId: ev.record.id, campaignId: tx.id, depositLotId: row.lot.id, kind: 'transfer-out', amountUsd: amount, basisPaidBdt: basisPaid, basisMarginBdt: basisMargin, basisNetBdt: basisNet, idempotencyKey: o.idempotencyKey ? o.idempotencyKey + ':alloc' : '', note: 'Refund of unspent deposit' }, o);
     changed = mergeChanged(changed, alloc.changed);
-    const refundLot = recordDepositLot(db, { tx, kind: 'refund', status: 'refunded', paidBdt: -basisPaid, marginPct: row.lot.marginPct, marginExplicit: row.lot.marginExplicit, marginBdt: -basisMargin, netBdt: -basisNet, rate: row.lot.rate, dollars: -amount, date: o.date || today(o), actor: actorOf(o), reversesDepositId: row.lot.id, idempotencyKey: o.idempotencyKey ? o.idempotencyKey + ':lot' : '', settleDue: false, now: o.now, reason: o.reason || 'Deposit refund' });
+    const refundLot = recordDepositLot(db, { tx, kind: 'refund', status: 'refunded', paidBdt: -basisPaid, marginPct: row.lot.marginPct, marginExplicit: row.lot.marginExplicit, marginBdt: -basisMargin, netBdt: -basisNet, rate: num(row.lot.rate) > 0 ? row.lot.rate : 1, dollars: -amount, date: o.date || today(o), actor: actorOf(o), reversesDepositId: row.lot.id, idempotencyKey: o.idempotencyKey ? o.idempotencyKey + ':lot' : '', settleDue: false, now: o.now, reason: o.reason || 'Deposit refund' });
     if (!refundLot.ok) return refundLot; changed = mergeChanged(changed, refundLot.changed);
     syncTxProjection(db, tx); changedPush(changed, 'tx', tx.id);
     return { ok: true, amountUsd: amount, depositLotId: row.lot.id, changed, tx };
@@ -1316,6 +1316,433 @@
     };
   }
 
+  /* ---------- v2.8.11 owner correction / delete / mistaken-topup merge ----------
+     Owner manual access is never hard-blocked by financial history.
+     Money edits and deletes on history campaigns are allowed with
+     explicit confirmation + reason, and are recorded append-only
+     (correction/reversal lots, expense correction events, audit with
+     old/new) — never silent overwrites, never history erasure.
+     All three operations are clone-first/all-or-nothing. */
+  function cloneDb(db) {
+    const clone = JSON.parse(JSON.stringify(db || {}));
+    Core.ensure(clone); ensureCollections(clone);
+    return clone;
+  }
+  function commitClone(db, clone) {
+    for (const key of Object.keys(db)) delete db[key];
+    Object.assign(db, clone);
+  }
+  function customerTotals(db, customerId) {
+    let paid = 0, dollars = 0, used = 0, remaining = 0;
+    for (const tx of (db.tx || []).filter(t => t.customerId === customerId)) {
+      const k = Core.calcTx(tx, db.settings);
+      paid += num(k.paid); dollars += num(k.dollars); used += num(k.used); remaining += num(k.remaining);
+    }
+    return { paid: r2(paid), dollars: r2(dollars), used: r2(used), remaining: r2(remaining) };
+  }
+  function findAuditByKey(db, key) {
+    if (!key) return null;
+    return (db.auditEvents || []).find(a => a.idempotencyKey === key) || null;
+  }
+  function ownerGate(o) {
+    if (!o || o.confirmed !== true) return 'confirmation-required';
+    if (!str(o.reason).trim()) return 'reason-required';
+    return '';
+  }
+
+  /* Merge a mistaken top-up campaign into the real campaign.
+     Source must be an unbound, unused shell holding only active lots;
+     every lot moves at its exact basis, so customer paid/remaining,
+     fund and profit are provably unchanged (verified on the clone). */
+  function mergeMistakenTopup(db, opts) {
+    const o = opts || {};
+    const gate = ownerGate(o); if (gate) return { ok: false, error: gate };
+    const sourceId = str(o.sourceCampaignId), targetId = str(o.targetCampaignId);
+    if (!sourceId || !targetId) return { ok: false, error: 'campaign-id-required' };
+    if (sourceId === targetId) return { ok: false, error: 'same-campaign' };
+    ensureCollections(db);
+    const key = str(o.idempotencyKey);
+    if (key && findAuditByKey(db, key + ':merge-out-audit')) {
+      const src = findTx(db, sourceId), tgt = findTx(db, targetId);
+      return { ok: true, duplicate: true, changed: [], sourceCampaignId: sourceId, targetCampaignId: targetId, source: src, target: tgt };
+    }
+    const clone = cloneDb(db);
+    const source = findTx(clone, sourceId), target = findTx(clone, targetId);
+    if (!source) return { ok: false, error: 'no-source-campaign' };
+    if (!target) return { ok: false, error: 'no-target-campaign' };
+    if (source.customerId !== target.customerId) return { ok: false, error: 'different-customer' };
+    const customer = findCustomer(clone, source.customerId);
+    if (!customer) return { ok: false, error: 'no-customer' };
+    if (source.metaBindingStatus === 'active' || str(source.metaCampaignId).trim()) return { ok: false, error: 'source-bound' };
+    if (source.status === 'Completed' || source.status === 'Carry Forward' || lifecycleOf(source) === 'Archived') return { ok: false, error: 'source-closed' };
+    if (Core.heldEntries(customer).some(e => e.sourceTxId === source.id)) return { ok: false, error: 'source-held-carry' };
+    const eventUsed = campaignEvents(clone, source.id).reduce((s, e) => s + num(e.amountUsd), 0);
+    if (Math.abs(num(source.used)) > 0.005 || Math.abs(eventUsed) > 0.005) return { ok: false, error: 'source-used', used: r2(source.used), eventUsed: r2(eventUsed) };
+    const badAlloc = campaignAllocations(clone, source.id).filter(a => ['consume', 'due', 'due-settlement'].includes(a.kind) && num(a.amountUsd) > EPS);
+    if (badAlloc.length) return { ok: false, error: 'source-allocations', allocations: badAlloc.map(a => a.id) };
+    if (target.status !== 'Running' || lifecycleOf(target) !== 'Running') return { ok: false, error: 'target-not-running', status: target.status, lifecycleStatus: lifecycleOf(target) };
+    const beforeTotals = customerTotals(clone, customer.id);
+    const beforeFund = Core.fundSummary(clone), beforeProfit = Core.profitSummary(clone).total;
+    const sourceBefore = { paid: r2(source.paid), dollars: r2(Core.calcTx(source, clone.settings).dollars), campaignNumber: displayCampaignNumber(source) };
+    const targetBefore = { paid: r2(target.paid), used: r2(target.used), campaignNumber: displayCampaignNumber(target) };
+    let changed = [];
+    /* Legacy source (aggregate paid / carriedIn, no lots yet): build
+       its opening lot first so the exact basis can move. */
+    if (!hasLots(clone, source.id) && (num(source.paid) > EPS || num(source.carriedIn) > EPS)) {
+      const opening = ensureOpeningRecords(clone, source, { actor: actorOf(o), idempotencyKey: key ? key + ':source-opening' : 'merge-opening:' + source.id, now: o.now, reason: 'Opening records before mistaken-topup merge' });
+      if (!opening.ok) return { ok: false, error: opening.error || 'source-opening-failed' };
+      changed = mergeChanged(changed, opening.changed);
+    }
+    /* Movable = active lots with money still on them. Zero correction
+       lots and fully-refunded lots stay as history; a partially
+       refunded lot moves only its remaining basis. */
+    const bal = lotBalances(clone, source.id);
+    const lots = activeLots(clone, source.id).filter(lot => {
+      const row = bal.byId[lot.id];
+      return row && row.remaining > EPS;
+    });
+    if (!lots.length) return { ok: false, error: 'source-no-active-lots' };
+    const movedLots = [];
+    for (const lot of lots) {
+      const row = lotBalances(clone, source.id).byId[lot.id];
+      const dollars = row ? num(row.remaining) : 0;
+      if (!(dollars > EPS)) continue;
+      const movePaid = num(lot.paidBdt) - (row ? num(row.basisPaidOut) : 0);
+      const moveMargin = num(lot.marginBdt) - (row ? num(row.basisMarginOut) : 0);
+      const moveNet = num(lot.netBdt) - (row ? num(row.basisNetOut) : 0);
+      /* Transfer-out allocation (full basis) + negative refund lot:
+         the exact refundDeposit reversal, so source paid/dollars -> 0
+         with the original lot preserved in history. */
+      const refund = refundDeposit(clone, {
+        tx: source, depositLotId: lot.id, amountUsd: dollars, confirmed: true,
+        reason: o.reason, actor: actorOf(o), date: lot.date,
+        idempotencyKey: key ? key + ':refund:' + lot.id : '', now: o.now
+      });
+      if (!refund.ok) return { ok: false, error: refund.error || 'merge-refund-failed', depositLotId: lot.id };
+      changed = mergeChanged(changed, refund.changed);
+      const topup = recordDepositLot(clone, {
+        tx: target, kind: lot.kind === 'carry-forward-legacy' ? 'carry-forward-legacy' : 'topup', paidBdt: movePaid, marginPct: lot.marginPct,
+        marginExplicit: lot.marginExplicit === true, marginBdt: moveMargin, netBdt: moveNet,
+        rate: num(lot.rate), dollars, date: lot.date, actor: actorOf(o),
+        sourceCampaignId: source.id, sourceLotId: lot.id,
+        note: 'Merged mistaken top-up from ' + sourceBefore.campaignNumber + ' — ' + str(o.reason).trim(),
+        reason: o.reason, createOpeningIfNeeded: true,
+        idempotencyKey: key ? key + ':target-lot:' + lot.id : '', now: o.now,
+        sourceCommandId: o.sourceCommandId
+      });
+      if (!topup.ok) return { ok: false, error: topup.error || 'merge-topup-failed', depositLotId: lot.id };
+      changed = mergeChanged(changed, topup.changed);
+      movedLots.push({ sourceLotId: lot.id, targetLotId: topup.record.id, paidBdt: r2(movePaid), marginPct: lot.marginPct, rate: num(lot.rate), dollars: r2(dollars), date: lot.date });
+    }
+    syncTxProjection(clone, source); syncTxProjection(clone, target);
+    if (num(source.carriedIn) > 0) source.carriedIn = 0;
+    source.status = 'Completed'; source.lifecycleStatus = 'Archived';
+    if (source.alarm && source.alarm.enabled) source.alarm.enabled = false;
+    source.mergedIntoCampaignId = target.id;
+    source.mergedIntoCampaignNumber = targetBefore.campaignNumber;
+    const mergeNote = 'Merged into ' + targetBefore.campaignNumber + ' (mistaken top-up): ' + str(o.reason).trim();
+    source.note = str(source.note).trim() ? str(source.note).trim() + '\n' + mergeNote : mergeNote;
+    source.updatedAt = nowISO(o); target.updatedAt = nowISO(o);
+    changedPush(changed, 'tx', source.id); changedPush(changed, 'tx', target.id);
+
+    const afterTotals = customerTotals(clone, customer.id);
+    const afterFund = Core.fundSummary(clone), afterProfit = Core.profitSummary(clone).total;
+    const movedPaid = r2(movedLots.reduce((s, l) => s + l.paidBdt, 0));
+    const movedDollars = r2(movedLots.reduce((s, l) => s + l.dollars, 0));
+    const checks = {
+      paidUnchanged: Math.abs(afterTotals.paid - beforeTotals.paid) <= 0.005,
+      remainingUnchanged: Math.abs(afterTotals.remaining - beforeTotals.remaining) <= 0.005,
+      dollarsUnchanged: Math.abs(afterTotals.dollars - beforeTotals.dollars) <= 0.005,
+      usedUnchanged: Math.abs(afterTotals.used - beforeTotals.used) <= 0.005,
+      fundUnchanged: Math.abs(afterFund.remaining - beforeFund.remaining) <= 0.005 && Math.abs(afterFund.used - beforeFund.used) <= 0.005,
+      profitUnchanged: Math.abs(afterProfit - beforeProfit) <= 0.005,
+      sourceZero: Math.abs(num(source.paid)) <= 0.005 && Math.abs(Core.calcTx(source, clone.settings).dollars) <= 0.005
+    };
+    if (!Object.values(checks).every(Boolean)) {
+      return { ok: false, error: 'merge-verification-failed', checks, beforeTotals, afterTotals };
+    }
+    const auditOut = appendAudit(clone, {
+      action: 'campaign.merge-topup-out', entityType: 'campaign', entityId: source.id,
+      customerId: customer.id, campaignId: source.id,
+      oldValue: { ...sourceBefore, status: 'Running' },
+      newValue: { paid: r2(source.paid), dollars: 0, status: source.status, lifecycleStatus: source.lifecycleStatus, mergedIntoCampaignId: target.id, mergedIntoCampaignNumber: targetBefore.campaignNumber, movedPaid, movedDollars, lots: movedLots },
+      reason: o.reason, actor: actorOf(o), sourceCommandId: o.sourceCommandId,
+      idempotencyKey: key ? key + ':merge-out-audit' : '', now: o.now, relatedIds: [target.id]
+    });
+    changed = mergeChanged(changed, auditOut.changed);
+    const auditIn = appendAudit(clone, {
+      action: 'campaign.merge-topup-in', entityType: 'campaign', entityId: target.id,
+      customerId: customer.id, campaignId: target.id,
+      oldValue: targetBefore,
+      newValue: { paid: r2(target.paid), used: r2(target.used), movedPaid, movedDollars, sourceCampaignId: source.id, sourceCampaignNumber: sourceBefore.campaignNumber, lots: movedLots },
+      reason: o.reason, actor: actorOf(o), sourceCommandId: o.sourceCommandId,
+      idempotencyKey: key ? key + ':merge-in-audit' : '', now: o.now, relatedIds: [source.id]
+    });
+    changed = mergeChanged(changed, auditIn.changed);
+    commitClone(db, clone);
+    return {
+      ok: true, duplicate: false, changed, movedPaid, movedDollars, movedLots, checks,
+      customerId: customer.id, beforeTotals, afterTotals,
+      source: findTx(db, sourceId), target: findTx(db, targetId),
+      sourceCampaignId: sourceId, targetCampaignId: targetId
+    };
+  }
+
+  /* Owner money correction: paid/rate/margin/used (paid may go to 0)
+     and/or customer reassignment on ANY campaign, history or not.
+     Active lots are superseded by one correction lot at the owner's
+     stated aggregate; used changes are expense correction events;
+     allocations are rebuilt to match. Nothing is erased. */
+  function correctCampaignMoney(db, opts) {
+    const o = opts || {};
+    const gate = ownerGate(o); if (gate) return { ok: false, error: gate };
+    const campaignId = str(o.campaignId);
+    if (!campaignId) return { ok: false, error: 'campaign-id-required' };
+    ensureCollections(db);
+    const key = str(o.idempotencyKey);
+    if (key && findAuditByKey(db, key + ':money-correction-audit')) {
+      return { ok: true, duplicate: true, changed: [], tx: findTx(db, campaignId) };
+    }
+    const clone = cloneDb(db);
+    const tx = findTx(clone, campaignId);
+    if (!tx) return { ok: false, error: 'no-campaign' };
+    const oldCustomerId = tx.customerId;
+    const newCustomerId = o.customerId !== undefined && str(o.customerId) ? str(o.customerId) : oldCustomerId;
+    if (newCustomerId !== oldCustomerId) {
+      if (!findCustomer(clone, newCustomerId)) return { ok: false, error: 'no-customer' };
+      const oldCust = findCustomer(clone, oldCustomerId);
+      if (oldCust && Core.heldEntries(oldCust).some(e => e.sourceTxId === tx.id)) return { ok: false, error: 'held-carry-blocks-customer-change' };
+    }
+    const before = Core.calcTx(tx, clone.settings);
+    const targetPaid = o.paid !== undefined ? r2(o.paid) : r2(before.paid);
+    const targetRate = o.rate !== undefined ? num(o.rate) : num(before.rate);
+    const targetMargin = o.marginPct !== undefined ? num(o.marginPct) : num(before.marginPct);
+    const targetUsed = o.used !== undefined ? r2(o.used) : r2(before.used);
+    if (!(targetPaid >= 0)) return { ok: false, error: 'invalid-paid' };
+    if (!(targetRate > 0)) return { ok: false, error: 'invalid-rate' };
+    if (!(targetMargin >= 0 && targetMargin < 100)) return { ok: false, error: 'invalid-margin' };
+    if (!(targetUsed >= 0)) return { ok: false, error: 'invalid-used' };
+    let changed = [];
+    /* Held carry slices point at lots about to be superseded: void the
+       hold first, re-hold the corrected leftover afterwards. */
+    const cust = findCustomer(clone, oldCustomerId);
+    const wasHeld = !!(cust && Core.heldEntries(cust).some(e => e.sourceTxId === tx.id));
+    if (wasHeld) {
+      const v = voidCarryForward(clone, tx, { actor: actorOf(o), reason: o.reason, idempotencyKey: key ? key + ':void-carry' : '', now: o.now });
+      changed = mergeChanged(changed, v.changed);
+    }
+    if (!hasLots(clone, tx.id) && (num(tx.paid) > EPS || num(tx.carriedIn) > EPS || Math.abs(num(tx.used)) > EPS)) {
+      const opening = ensureOpeningRecords(clone, tx, { actor: actorOf(o), idempotencyKey: key ? key + ':opening' : 'owner-correction-opening:' + tx.id, now: o.now, reason: 'Opening records before owner correction' });
+      if (!opening.ok) return { ok: false, error: opening.error || 'opening-failed' };
+      changed = mergeChanged(changed, opening.changed);
+    }
+    const oldLots = activeLots(clone, tx.id);
+    const dueBefore = lotBalances(clone, tx.id).dueBalance;
+    /* Legacy carriedIn dollars (paid 0): a correction that does not
+       state paid must preserve them as a legacy lot, not supersede
+       them with $0; an explicit paid (incl. 0) replaces them and the
+       stale carriedIn field is cleared so it cannot resurrect. */
+    const carriedInEff = (num(before.paid) > 0 && num(tx.rate) > 0) ? 0 : num(tx.carriedIn);
+    const preserveCarried = o.paid === undefined && targetPaid === 0 && carriedInEff > EPS;
+    const derived = preserveCarried
+      ? { paidBdt: 0, marginBdt: 0, netBdt: 0, dollars: carriedInEff }
+      : lotDerived(targetPaid, targetMargin, targetRate);
+    const lotDate = oldLots.length ? str(oldLots[0].date || tx.date) : str(tx.date || today(o));
+    /* Reassign before recording so the correction lot / used event
+       carry the new customer; superseded history keeps the old. */
+    if (newCustomerId !== oldCustomerId) tx.customerId = newCustomerId;
+    const correction = recordDepositLot(clone, {
+      tx, kind: preserveCarried ? 'carry-forward-legacy' : 'correction', paidBdt: targetPaid,
+      marginPct: preserveCarried ? null : targetMargin, marginExplicit: !preserveCarried,
+      marginBdt: derived.marginBdt, netBdt: derived.netBdt, rate: preserveCarried ? 0 : targetRate, dollars: derived.dollars,
+      date: lotDate, actor: actorOf(o), settleDue: false,
+      supersedesDepositId: oldLots.length ? oldLots[0].id : '',
+      note: 'Owner correction: ' + str(o.reason).trim(), reason: o.reason,
+      idempotencyKey: key ? key + ':correction-lot' : '', now: o.now, sourceCommandId: o.sourceCommandId
+    });
+    if (!correction.ok) return { ok: false, error: correction.error || 'correction-lot-failed' };
+    changed = mergeChanged(changed, correction.changed);
+    for (const lot of oldLots) {
+      lot.status = 'superseded'; lot.supersededByDepositId = correction.record.id; lot.updatedAt = nowISO(o);
+      changedPush(changed, 'deposits', lot.id);
+    }
+    if (dueBefore > EPS) {
+      const rel = createAllocation(clone, {
+        expenseEventId: '', campaignId: tx.id, depositLotId: null, kind: 'release',
+        amountUsd: dueBefore, idempotencyKey: key ? key + ':due-release' : '',
+        note: 'Owner correction: prior Due allocation released before rebuild'
+      }, o);
+      changed = mergeChanged(changed, rel.changed);
+    }
+    const usedBefore = campaignEvents(clone, tx.id).length
+      ? r2(campaignEvents(clone, tx.id).reduce((s, e) => s + num(e.amountUsd), 0))
+      : r2(tx.used);
+    const delta = r2(targetUsed - usedBefore);
+    if (Math.abs(delta) > EPS) {
+      const ev = recordExpense(clone, {
+        tx, amountUsd: delta, kind: 'correction', date: today(o), actor: actorOf(o),
+        source: 'owner-correction', reason: o.reason, skipEligibility: true, skipAllocations: true,
+        idempotencyKey: key ? key + ':used-correction' : '', now: o.now,
+        note: 'Owner used correction ' + usedBefore + ' -> ' + targetUsed
+      });
+      if (!ev.ok) return { ok: false, error: ev.error || 'used-correction-failed' };
+      changed = mergeChanged(changed, ev.changed);
+    }
+    const consumeAmt = Math.min(targetUsed, Math.max(0, derived.dollars));
+    if (consumeAmt > EPS) {
+      const alloc = createAllocation(clone, {
+        expenseEventId: '', campaignId: tx.id, depositLotId: correction.record.id, kind: 'consume',
+        amountUsd: consumeAmt, idempotencyKey: key ? key + ':consume' : '',
+        note: 'Owner correction: allocation rebuilt to corrected used'
+      }, o);
+      changed = mergeChanged(changed, alloc.changed);
+    }
+    const dueAmt = r2(targetUsed - Math.max(0, derived.dollars));
+    if (dueAmt > EPS) {
+      const alloc = createAllocation(clone, {
+        expenseEventId: '', campaignId: tx.id, depositLotId: null, kind: 'due',
+        amountUsd: dueAmt, idempotencyKey: key ? key + ':due' : '',
+        note: 'Owner correction: corrected used exceeds corrected dollars'
+      }, o);
+      changed = mergeChanged(changed, alloc.changed);
+    }
+    syncTxProjection(clone, tx);
+    if (!preserveCarried && num(tx.carriedIn) > 0) tx.carriedIn = 0;
+    if (targetPaid === 0 && !preserveCarried) { tx.marginPct = targetMargin; tx.marginExplicit = true; }
+    if (!campaignEvents(clone, tx.id).length) tx.used = targetUsed;
+    tx.updatedAt = nowISO(o);
+    changedPush(changed, 'tx', tx.id);
+    if (newCustomerId !== oldCustomerId) { changedPush(changed, 'customers', oldCustomerId); changedPush(changed, 'customers', newCustomerId); }
+    let statusNote = '';
+    if (wasHeld) {
+      const leftover = derived.dollars - targetUsed;
+      if (leftover > EPS && tx.status === 'Carry Forward') {
+        const hold = applyCarryForward(clone, tx, { actor: actorOf(o), reason: o.reason, idempotencyKey: key ? key + ':rehold' : '', now: o.now });
+        if (!hold.ok) return { ok: false, error: hold.error || 'rehold-failed' };
+        changed = mergeChanged(changed, hold.changed);
+        statusNote = 'held-carry-reheld';
+      } else if (tx.status === 'Carry Forward') {
+        tx.status = 'Running'; tx.lifecycleStatus = 'Running';
+        statusNote = 'carry-forward-cleared-no-leftover';
+      }
+      changedPush(changed, 'customers', tx.customerId);
+    }
+    const inv = validateCampaignInvariants(clone, tx);
+    const after = Core.calcTx(tx, clone.settings);
+    if (!inv.ok || Math.abs(num(tx.paid) - targetPaid) > 0.005 || Math.abs(num(tx.used) - targetUsed) > 0.005) {
+      return { ok: false, error: 'correction-verification-failed', errors: inv.errors, paid: tx.paid, used: tx.used };
+    }
+    const audit = appendAudit(clone, {
+      action: 'campaign.money-correction', entityType: 'campaign', entityId: tx.id,
+      customerId: tx.customerId, campaignId: tx.id,
+      oldValue: { paid: r2(before.paid), rate: num(before.rate), marginPct: num(before.marginPct), used: r2(before.used), dollars: r2(before.dollars), customerId: oldCustomerId, supersededLotIds: oldLots.map(l => l.id) },
+      newValue: { paid: targetPaid, rate: targetRate, marginPct: targetMargin, used: targetUsed, dollars: r2(after.dollars), customerId: tx.customerId, correctionLotId: correction.record.id, statusNote },
+      reason: o.reason, actor: actorOf(o), sourceCommandId: o.sourceCommandId,
+      idempotencyKey: key ? key + ':money-correction-audit' : '', now: o.now,
+      relatedIds: oldLots.map(l => l.id).concat([correction.record.id])
+    });
+    changed = mergeChanged(changed, audit.changed);
+    commitClone(db, clone);
+    return { ok: true, duplicate: false, changed, tx: findTx(db, campaignId), correctionLotId: correction.record.id, statusNote };
+  }
+
+  /* Owner delete: campaign leaves every active list (tombstone for
+     sync), CAMP number is retired and never reused, held carry is
+     voided, and lots/events/allocations/audit history is preserved. */
+  function deleteCampaign(db, opts) {
+    const o = opts || {};
+    const gate = ownerGate(o); if (gate) return { ok: false, error: gate };
+    const campaignId = str(o.campaignId);
+    if (!campaignId) return { ok: false, error: 'campaign-id-required' };
+    ensureCollections(db);
+    const key = str(o.idempotencyKey);
+    if (key && findAuditByKey(db, key + ':delete-audit')) {
+      return { ok: true, duplicate: true, changed: [], tombstones: [{ type: 'tx', id: campaignId }], deletedCampaignId: campaignId };
+    }
+    const clone = cloneDb(db);
+    const tx = findTx(clone, campaignId);
+    if (!tx) return { ok: false, error: 'no-campaign' };
+    const k = Core.calcTx(tx, clone.settings);
+    const snapshot = {
+      campaignId: tx.id, campaignNumber: displayCampaignNumber(tx), campaignName: tx.campaignName || '',
+      customerId: tx.customerId, page: tx.page || '', date: tx.date || '', status: tx.status,
+      lifecycleStatus: lifecycleOf(tx), paid: r2(k.paid), rate: num(k.rate), marginPct: num(k.marginPct),
+      dollars: r2(k.dollars), used: r2(k.used), remaining: r2(k.remaining),
+      metaCampaignId: str(tx.metaCampaignId), metaBindingStatus: tx.metaBindingStatus || 'unbound',
+      lots: campaignLots(clone, tx.id).length, expenseEvents: campaignEvents(clone, tx.id).length
+    };
+    let changed = [];
+    const cust = findCustomer(clone, tx.customerId);
+    if (cust && Core.heldEntries(cust).some(e => e.sourceTxId === tx.id)) {
+      const v = voidCarryForward(clone, tx, { actor: actorOf(o), reason: o.reason, idempotencyKey: key ? key + ':void-carry' : '', now: o.now });
+      changed = mergeChanged(changed, v.changed);
+      changedPush(changed, 'customers', cust.id);
+    }
+    if (num(tx.campaignNumber) > 0) {
+      if (!Array.isArray(clone.settings.retiredCampaignNumbers)) clone.settings.retiredCampaignNumbers = [];
+      const code = formatCampNumber(tx.campaignNumber);
+      if (!clone.settings.retiredCampaignNumbers.includes(code)) clone.settings.retiredCampaignNumbers.push(code);
+      clone.settings.nextCampaignNumber = Math.max(num(clone.settings.nextCampaignNumber), num(tx.campaignNumber) + 1);
+    }
+    clone.tx = clone.tx.filter(x => x.id !== tx.id);
+    const audit = appendAudit(clone, {
+      action: 'campaign.delete', entityType: 'campaign', entityId: tx.id,
+      customerId: tx.customerId, campaignId: tx.id,
+      oldValue: snapshot, newValue: { deleted: true, retiredCampaignNumber: snapshot.campaignNumber, historyPreserved: true },
+      reason: o.reason, actor: actorOf(o), sourceCommandId: o.sourceCommandId,
+      idempotencyKey: key ? key + ':delete-audit' : '', now: o.now
+    });
+    changed = mergeChanged(changed, audit.changed);
+    commitClone(db, clone);
+    return { ok: true, duplicate: false, changed, tombstones: [{ type: 'tx', id: campaignId }], deleted: snapshot, deletedCampaignId: campaignId };
+  }
+
+  /* Owner delete customer: cascades campaign deletes (each audited,
+     CAMP numbers retired), customer row removed + tombstone, code
+     retired, append-only history preserved. */
+  function deleteCustomer(db, opts) {
+    const o = opts || {};
+    const gate = ownerGate(o); if (gate) return { ok: false, error: gate };
+    const customerId = str(o.customerId);
+    if (!customerId) return { ok: false, error: 'customer-id-required' };
+    ensureCollections(db);
+    const key = str(o.idempotencyKey);
+    if (key && findAuditByKey(db, key + ':delete-customer-audit')) {
+      return { ok: true, duplicate: true, changed: [], tombstones: [{ type: 'customers', id: customerId }], deletedCustomerId: customerId };
+    }
+    const clone = cloneDb(db);
+    const cust = findCustomer(clone, customerId);
+    if (!cust) return { ok: false, error: 'no-customer' };
+    const snapshot = { customerId: cust.id, code: displayCustomerCode(cust), name: cust.name || '', page: cust.page || '', phone: cust.phone || '' };
+    let changed = [];
+    const tombstones = [{ type: 'customers', id: customerId }];
+    const campaignIds = (clone.tx || []).filter(t => t.customerId === customerId).map(t => t.id);
+    for (const cid of campaignIds) {
+      const r = deleteCampaign(clone, {
+        campaignId: cid, confirmed: true, reason: o.reason, actor: actorOf(o),
+        idempotencyKey: key ? key + ':campaign:' + cid : '', now: o.now, sourceCommandId: o.sourceCommandId
+      });
+      if (!r.ok) return { ok: false, error: r.error || 'campaign-delete-failed', campaignId: cid };
+      changed = mergeChanged(changed, r.changed);
+      tombstones.push(...r.tombstones);
+    }
+    if (cust.code) {
+      if (!Array.isArray(clone.settings.retiredCustomerCodes)) clone.settings.retiredCustomerCodes = [];
+      if (!clone.settings.retiredCustomerCodes.includes(cust.code)) clone.settings.retiredCustomerCodes.push(cust.code);
+    }
+    clone.customers = clone.customers.filter(c => c.id !== customerId);
+    const audit = appendAudit(clone, {
+      action: 'customer.delete', entityType: 'customer', entityId: customerId,
+      customerId, oldValue: { ...snapshot, campaignIds },
+      newValue: { deleted: true, retiredCode: snapshot.code, historyPreserved: true },
+      reason: o.reason, actor: actorOf(o), sourceCommandId: o.sourceCommandId,
+      idempotencyKey: key ? key + ':delete-customer-audit' : '', now: o.now, relatedIds: campaignIds
+    });
+    changed = mergeChanged(changed, audit.changed);
+    commitClone(db, clone);
+    return { ok: true, duplicate: false, changed, tombstones, deleted: { ...snapshot, campaignIds }, deletedCustomerId: customerId };
+  }
+
   return {
     APPEND_ONLY, formatCampNumber, formatCustCode, parseCampNumber,
     isPendingCustomer, isPendingCampaign, displayCustomerCode, displayCampaignNumber, campaignLabel,
@@ -1330,6 +1757,7 @@
     bindingConfirmationData, bindMetaCampaign, unbindMetaCampaign, resolveMetaExpense,
     createUnmatched, recordAutomatedMetaSpend, resolveUnmatched, setLifecycle,
     numberingPlan, snapshotFigures, reconciliationReport, dryRunOpening,
-    mergePlan, applyMerge, rollbackMerge, migrationStatus, migrationPreview, applyMigration, ensureCollections, mergeChanged
+    mergePlan, applyMerge, rollbackMerge, migrationStatus, migrationPreview, applyMigration, ensureCollections, mergeChanged,
+    mergeMistakenTopup, correctCampaignMoney, deleteCampaign, deleteCustomer, customerTotals
   };
 });

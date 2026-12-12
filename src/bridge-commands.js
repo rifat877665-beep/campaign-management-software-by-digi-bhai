@@ -42,7 +42,10 @@
     'add_topup', 'bind_meta_campaign', 'resolve_unmatched',
     /* v2.8.0 — approved final migration preview/apply. Apply is
        intercepted by app.js first for Firestore numbering seeding. */
-    'migration_preview', 'migration_apply'];
+    'migration_preview', 'migration_apply',
+    /* v2.8.11 — safe merge of a mistaken top-up campaign into the
+       real campaign (confirmed + reason, totals verified). */
+    'merge_mistaken_topup'];
   const COMMAND_FILE_PREFIX = 'cmd-';
   const COMMAND_FILE_SUFFIX = '.json';
   const RESULT_FILE_SUFFIX = '.result.json';
@@ -303,7 +306,7 @@
     const fields = ['paid', 'rate', 'date', 'note', 'status', 'marginPct', 'used', 'campaignName', 'country', 'page', 'pageUrl', 'pageId', 'lifecycleStatus'].filter(k => args[k] !== undefined);
     if (!fields.length) throw bridgeError('invalid-args', 'update_transaction: nothing to change — pass at least one of paid, rate, date, note, status, marginPct, used, campaignName, country, page, pageUrl, pageId, lifecycleStatus');
     if (args.status !== undefined && (typeof args.status !== 'string' || !TX_STATUSES.includes(args.status))) throw bridgeError('invalid-args', 'update_transaction: status must be one of ' + TX_STATUSES.join(', ') + ' (got: ' + JSON.stringify(args.status) + ')');
-    if (args.paid !== undefined && (typeof args.paid !== 'number' || !isFinite(args.paid) || args.paid <= 0)) throw bridgeError('invalid-amount', 'update_transaction: paid must be a number greater than 0 (got: ' + JSON.stringify(args.paid) + ')');
+    if (args.paid !== undefined && (typeof args.paid !== 'number' || !isFinite(args.paid) || args.paid < 0)) throw bridgeError('invalid-amount', 'update_transaction: paid must be a number of 0 or more (got: ' + JSON.stringify(args.paid) + ')');
     if (args.rate !== undefined && (typeof args.rate !== 'number' || !isFinite(args.rate) || args.rate <= 0)) throw bridgeError('invalid-args', 'update_transaction: rate must be a number greater than 0 (got: ' + JSON.stringify(args.rate) + ')');
     if (args.date !== undefined && (typeof args.date !== 'string' || !isValidDateString(args.date))) throw bridgeError('invalid-date', 'update_transaction needs a valid date YYYY-MM-DD (got: ' + JSON.stringify(args.date) + ')');
     if (args.note !== undefined && (typeof args.note !== 'string' || args.note.length > 500)) throw bridgeError('invalid-args', 'update_transaction: note must be text of at most 500 characters');
@@ -394,16 +397,28 @@
     if (args.confirm !== true) throw bridgeError('confirm-required', kind + ' is destructive — it deletes ' + what + '. Pass confirm:true only when the user explicitly asked for this exact deletion.');
   }
   function validateDeleteTransactionArgs(args) {
-    const extra = unknownArgs(args, ['id', 'confirm']);
+    const extra = unknownArgs(args, ['id', 'confirm', 'confirmed', 'reason']);
     if (extra.length) throw bridgeError('invalid-args', 'delete_transaction: unknown arg(s): ' + extra.join(', '));
     if (typeof args.id !== 'string' || !args.id.trim()) throw bridgeError('invalid-args', 'delete_transaction needs a transaction id (from get_data)');
-    validateConfirmArgs(args, 'delete_transaction', 'a transaction');
+    if (args.confirm !== true && args.confirmed !== true) throw bridgeError('confirm-required', 'delete_transaction is destructive — pass confirm:true (or confirmed:true) only when the user explicitly asked for this exact deletion; a campaign with financial history also needs a reason and is deleted with audit + preserved history, never hard-blocked.');
+    validateTextArg(args, 'delete_transaction', 'reason', 500);
   }
   function validateDeleteCustomerArgs(args) {
-    const extra = unknownArgs(args, ['customer', 'confirm']);
+    const extra = unknownArgs(args, ['customer', 'confirm', 'confirmed', 'reason']);
     if (extra.length) throw bridgeError('invalid-args', 'delete_customer: unknown arg(s): ' + extra.join(', '));
     validateCustomerRef(args, 'delete_customer');
-    validateConfirmArgs(args, 'delete_customer', 'a customer and all of their transactions');
+    if (args.confirm !== true && args.confirmed !== true) throw bridgeError('confirm-required', 'delete_customer is destructive — pass confirm:true (or confirmed:true) only when the user explicitly asked for this exact deletion; a customer with financial history also needs a reason and is deleted with audit + preserved history, never hard-blocked.');
+    validateTextArg(args, 'delete_customer', 'reason', 500);
+  }
+  function validateMergeMistakenTopupArgs(args) {
+    const extra = unknownArgs(args, ['sourceCampaignId', 'targetCampaignId', 'confirmed', 'reason']);
+    if (extra.length) throw bridgeError('invalid-args', 'merge_mistaken_topup: unknown arg(s): ' + extra.join(', '));
+    for (const k of ['sourceCampaignId', 'targetCampaignId']) {
+      if (typeof args[k] !== 'string' || !args[k].trim()) throw bridgeError('invalid-args', 'merge_mistaken_topup needs ' + k + ' (internal campaign id from get_data)');
+    }
+    if (args.sourceCampaignId.trim() === args.targetCampaignId.trim()) throw bridgeError('invalid-args', 'merge_mistaken_topup: source and target must be different campaigns');
+    if (args.confirmed !== true) throw bridgeError('confirm-required', 'merge_mistaken_topup needs confirmed:true plus a reason — read source/target CAMP, paid and remaining back and get the user\'s explicit confirmation first');
+    if (typeof args.reason !== 'string' || !args.reason.trim() || args.reason.length > 500) throw bridgeError('invalid-args', 'merge_mistaken_topup needs a reason (1–500 characters)');
   }
   function validateAddFundArgs(args) {
     const extra = unknownArgs(args, ['date', 'source', 'rate', 'usd', 'note']);
@@ -498,6 +513,7 @@
       case 'resolve_unmatched': validateResolveUnmatchedArgs(args); break;
       case 'migration_preview': validateMigrationArgs(args, 'migration_preview'); break;
       case 'migration_apply': validateMigrationArgs(args, 'migration_apply'); break;
+      case 'merge_mistaken_topup': validateMergeMistakenTopupArgs(args); break;
       case 'get_data':
         if (Object.keys(args).length) throw bridgeError('invalid-args', 'get_data takes no args');
         break;
@@ -627,8 +643,8 @@
       (db.unmatchedExpenses || []).some(r => r && r.assignedCampaignId === tx.id);
   }
   function protectedError(what) {
-    return bridgeError('financial-history-protected',
-      what + ' — this campaign has deposit lots / expense events / a Meta binding / an assigned CAMP number, so paid, rate, margin and used are never overwritten directly. Safe path: add_topup for new money, set_total_spend (Meta-ID addressed) for a spend correction, bind_meta_campaign for binding, or the correction flow in the app. Nothing was changed.');
+    return bridgeError('confirm-required',
+      what + ' — this campaign has deposit lots / expense events / a Meta binding / an assigned CAMP number. Owner correction is allowed (never hard-blocked) with confirmed:true plus a reason: the edit/delete is then recorded append-only with audit and preserved history. New money still uses add_topup; spend totals use set_total_spend (Meta-ID addressed). Nothing was changed.');
   }
   /* Eligible automated-spend campaigns for a Page name (dual mode):
      settlement Running + lifecycle Running + identity not needs-review,
@@ -1086,15 +1102,21 @@
     ensurePhase2Collections(db);
     if (args.status !== undefined && (typeof args.status !== 'string' || !TX_STATUSES.includes(args.status))) throw bridgeError('invalid-args', 'update_transaction: status must be one of ' + TX_STATUSES.join(', ') + ' (got: ' + JSON.stringify(args.status) + ')');
     if (args.lifecycleStatus !== undefined && !LIFECYCLE_STATUSES.includes(args.lifecycleStatus)) throw bridgeError('invalid-args', 'update_transaction: lifecycleStatus must be one of ' + LIFECYCLE_STATUSES.join(', '));
-    const tx = (db.tx || []).find(x => x.id === args.id);
+    let tx = (db.tx || []).find(x => x.id === args.id);
     if (!tx) throw bridgeError('not-found', 'no transaction with id "' + args.id + '" (use get_data to list transaction ids)');
-    const c = (db.customers || []).find(x => x.id === tx.customerId);
+    let c = (db.customers || []).find(x => x.id === tx.customerId);
     const isProtected = hasFinancialHistory(db, tx);
-    /* D3: once lots/events/binding/CAMP number exist, money fields are
-       never direct-overwritten — fail loud with the safe path, change
-       nothing. Legacy no-history campaigns keep the old edit. */
+    /* v2.8.11 owner access: money fields on a history campaign are
+       never hard-blocked and never silently overwritten — with
+       confirmed:true + reason they go through the append-only
+       correction (superseded lots, expense correction event, audit).
+       Without confirmation/reason nothing changes. Legacy no-history
+       campaigns keep the old direct edit. */
     const moneyFields = ['paid', 'rate', 'marginPct', 'used'].filter(k => args[k] !== undefined);
-    if (isProtected && moneyFields.length) throw protectedError('update_transaction cannot overwrite ' + moneyFields.join(', '));
+    const ownerCorrection = isProtected && moneyFields.length > 0;
+    if (ownerCorrection && (args.confirmed !== true || !String(args.reason || '').trim())) {
+      throw protectedError('update_transaction cannot overwrite ' + moneyFields.join(', ') + ' without confirmed:true and a reason');
+    }
     const nextStatus = args.status !== undefined ? args.status : (tx.status || 'Running');
     const nextLifecycle = args.lifecycleStatus;
     if (nextLifecycle === 'Archived') {
@@ -1109,18 +1131,40 @@
       const prospective = { ...tx };
       for (const k of moneyFields) prospective[k] = +args[k];
       if (args.marginPct !== undefined) prospective.marginExplicit = true;
-      const lf = CM.hasLots(db, tx.id)
+      const lf = (CM.hasLots(db, tx.id) && !moneyFields.length)
         ? CM.remainingSlices(db, tx).reduce((sum, x) => sum + x.dollars, 0)
         : Core.carryForwardLeftover(prospective, db.settings);
       if (!(lf > Core.EPS)) throw bridgeError('invalid-args', 'update_transaction: no leftover to carry forward (remaining $' + r2(lf).toFixed(2) + ')');
     }
     const changed = {};
     let outbox = [{ type: 'tx', id: tx.id }];
+    const wasCfBefore = tx.status === 'Carry Forward';
+    let correctionLotId = '';
+    if (ownerCorrection) {
+      const moneyBefore = { paid: tx.paid, rate: tx.rate, marginPct: tx.marginPct, used: tx.used };
+      const corr = CM.correctCampaignMoney(db, {
+        campaignId: tx.id,
+        paid: args.paid !== undefined ? +args.paid : undefined,
+        rate: args.rate !== undefined ? +args.rate : undefined,
+        marginPct: args.marginPct !== undefined ? +args.marginPct : undefined,
+        used: args.used !== undefined ? +args.used : undefined,
+        confirmed: true, reason: args.reason, actor: actor(deps),
+        sourceCommandId: (deps && deps.commandId) || '',
+        idempotencyKey: cmdKey(deps, 'money-correction'), now: deps.nowISO
+      });
+      if (!corr.ok) throw bridgeError(corr.error || 'execution-failed', 'update_transaction owner correction rejected (' + (corr.error || 'unknown') + ') — nothing was changed');
+      correctionLotId = corr.correctionLotId || '';
+      outbox = CM.mergeChanged(outbox, corr.changed);
+      /* Clone-commit replaced db contents: re-find live records. */
+      tx = (db.tx || []).find(x => x.id === args.id);
+      c = (db.customers || []).find(x => x.id === tx.customerId);
+      for (const k of moneyFields) changed[k] = { from: moneyBefore[k] === undefined ? '' : moneyBefore[k], to: tx[k] };
+    }
     const setField = (key, value) => { changed[key] = { from: tx[key] === undefined ? '' : tx[key], to: value }; tx[key] = value; };
-    if (args.paid !== undefined) setField('paid', +args.paid);
-    if (args.rate !== undefined) setField('rate', +args.rate);
-    if (args.marginPct !== undefined) { setField('marginPct', +args.marginPct); tx.marginExplicit = true; }
-    if (args.used !== undefined) setField('used', +args.used);
+    if (!ownerCorrection && args.paid !== undefined) setField('paid', +args.paid);
+    if (!ownerCorrection && args.rate !== undefined) setField('rate', +args.rate);
+    if (!ownerCorrection && args.marginPct !== undefined) { setField('marginPct', +args.marginPct); tx.marginExplicit = true; }
+    if (!ownerCorrection && args.used !== undefined) setField('used', +args.used);
     if (args.date !== undefined) setField('date', args.date);
     if (args.note !== undefined) setField('note', String(args.note).trim());
     if (args.campaignName !== undefined) setField('campaignName', String(args.campaignName).trim());
@@ -1146,7 +1190,7 @@
         else if (args.status === 'Pending') tx.lifecycleStatus = 'Paused';
         else if (args.status === 'Running' || args.status === 'Due') tx.lifecycleStatus = 'Running';
       }
-    } else if (tx.status === 'Carry Forward' && moneyFields.length) {
+    } else if (!ownerCorrection && tx.status === 'Carry Forward' && moneyFields.length) {
       /* Legacy re-hold: held amount must match the new leftover. */
       const v = CM.voidCarryForward(db, tx, { actor: actor(deps), reason: args.reason || '', idempotencyKey: cmdKey(deps, 'void-carry'), now: deps.nowISO });
       outbox = CM.mergeChanged(outbox, v.changed);
@@ -1177,7 +1221,8 @@
       }
       changed.lifecycleStatus = { from, to: tx.lifecycleStatus };
     }
-    if (isProtected || args.campaignName !== undefined || args.country !== undefined || args.page !== undefined) {
+    const nonMoneyChanged = Object.keys(changed).some(k => !moneyFields.includes(k));
+    if ((isProtected && nonMoneyChanged) || args.campaignName !== undefined || args.country !== undefined || args.page !== undefined) {
       const audit = CM.appendAudit(db, {
         action: 'campaign.update', entityType: 'campaign', entityId: tx.id,
         customerId: tx.customerId, campaignId: tx.id,
@@ -1192,13 +1237,14 @@
     tx.updatedAt = deps.nowISO || new Date().toISOString();
     const k = Core.calcTx(tx, db.settings);
     const heldForTx = c ? Core.heldEntries(c).filter(e => e.sourceTxId === tx.id).reduce((sum, e) => sum + (+e.amount || 0), 0) : 0;
-    if (tx.status === 'Carry Forward' || wasCf) outbox = CM.mergeChanged(outbox, [{ type: 'customers', id: tx.customerId }]);
+    if (tx.status === 'Carry Forward' || wasCf || wasCfBefore) outbox = CM.mergeChanged(outbox, [{ type: 'customers', id: tx.customerId }]);
     return {
       result: {
         transactionId: tx.id, customer: c ? { code: displayCode(CM, c), name: c.name } : null, changed,
         paid: k.paid, rate: k.rate, dollars: r2(k.dollars), used: r2(k.used),
         remainingUsd: r2(k.remaining), status: k.status, settlementStatus: tx.status,
         carriedForwardUsd: r2(heldForTx), heldCreditUsd: c ? r2(Core.heldCredit(c)) : 0,
+        ...(correctionLotId ? { correctionLotId, ownerCorrection: true } : {}),
         ...campaignSummaryFields(CM, tx)
       },
       changed: true, outbox
@@ -1207,19 +1253,43 @@
 
   function execDeleteTransaction(db, args, deps) {
     const Core = deps.Core;
+    const CM = campaignModel(deps);
     const tx = (db.tx || []).find(x => x.id === args.id);
     if (!tx) throw bridgeError('not-found', 'no transaction with id "' + args.id + '" (use get_data to list transaction ids)');
     ensurePhase2Collections(db);
-    if (hasFinancialHistory(db, tx)) throw protectedError('delete_transaction is blocked');
+    /* v2.8.11 owner access: a history campaign is deletable with
+       confirm/confirmed + reason — tombstone + audit, CAMP number
+       retired, lots/events/allocations/audit preserved. Without a
+       reason nothing changes. Legacy no-history delete is unchanged. */
+    if (hasFinancialHistory(db, tx) || String(args.reason || '').trim()) {
+      if (args.confirm !== true && args.confirmed !== true) throw bridgeError('confirm-required', 'delete_transaction needs confirm:true (or confirmed:true) plus a reason');
+      if (!String(args.reason || '').trim()) throw protectedError('delete_transaction needs a reason');
+      const r = CM.deleteCampaign(db, {
+        campaignId: tx.id, confirmed: true, reason: args.reason, actor: actor(deps),
+        sourceCommandId: (deps && deps.commandId) || '',
+        idempotencyKey: cmdKey(deps, 'delete-campaign'), now: deps.nowISO
+      });
+      if (!r.ok) throw bridgeError(r.error || 'execution-failed', 'delete_transaction rejected (' + (r.error || 'unknown') + ') — nothing was changed');
+      const c = (db.customers || []).find(x => x.id === r.deleted.customerId);
+      return {
+        result: {
+          deleted: {
+            transactionId: r.deleted.campaignId, campaignNumber: r.deleted.campaignNumber,
+            customer: c ? { code: displayCode(CM, c), name: c.name } : null,
+            date: r.deleted.date, paid: r.deleted.paid, dollars: r.deleted.dollars, used: r.deleted.used,
+            historyPreserved: true
+          },
+          duplicate: !!r.duplicate
+        },
+        changed: !r.duplicate, outbox: r.changed || [], tombstones: r.tombstones
+      };
+    }
     const k = Core.calcTx(tx, db.settings);
     const c = (db.customers || []).find(x => x.id === tx.customerId);
     const deleted = {
       transactionId: tx.id, customer: c ? { code: c.code, name: c.name } : null,
       date: tx.date || '', paid: k.paid, dollars: r2(k.dollars), used: r2(k.used)
     };
-    /* v2.7.0 — deleting a Carry Forward campaign voids its held
-       credit first, so the dollars do not stay held forever. The
-       customer record changed, so it joins the outbox. */
     const wasCf = tx.status === 'Carry Forward';
     if (wasCf) Core.voidCarryForward(db, tx);
     db.tx = (db.tx || []).filter(x => x.id !== tx.id);
@@ -1227,14 +1297,36 @@
   }
 
   function execDeleteCustomer(db, args, deps) {
+    const CM = campaignModel(deps);
     const c = resolveCustomerByCodeOrPage(db, args.customer);
     ensurePhase2Collections(db);
     const txs = (db.tx || []).filter(x => x.customerId === c.id);
     const protectedTxs = txs.filter(x => hasFinancialHistory(db, x));
     const sliceHeld = (c.carriedForward || []).some(e => e && Array.isArray(e.slices) && e.slices.length);
-    if (protectedTxs.length || sliceHeld) {
-      throw bridgeError('financial-history-protected',
-        'delete_customer is blocked — customer ' + (c.code || 'CUST-pending') + ' has ' + protectedTxs.length + ' campaign(s) with deposit lots / expense events / Meta binding / CAMP number' + (sliceHeld ? ' and held carry-forward slices' : '') + '. Financial history is append-only and is never hard-deleted; archive completed campaigns instead. Nothing was changed.');
+    /* v2.8.11 owner access: history customers are deletable with
+       confirm/confirmed + reason — campaigns cascade-delete with
+       audit, CAMP numbers and customer code retired, append-only
+       history preserved. Without a reason nothing changes. */
+    if (protectedTxs.length || sliceHeld || String(args.reason || '').trim()) {
+      if (args.confirm !== true && args.confirmed !== true) throw bridgeError('confirm-required', 'delete_customer needs confirm:true (or confirmed:true) plus a reason');
+      if (!String(args.reason || '').trim()) throw protectedError('delete_customer needs a reason — customer ' + (c.code || 'CUST-pending') + ' has ' + protectedTxs.length + ' campaign(s) with financial history');
+      const r = CM.deleteCustomer(db, {
+        customerId: c.id, confirmed: true, reason: args.reason, actor: actor(deps),
+        sourceCommandId: (deps && deps.commandId) || '',
+        idempotencyKey: cmdKey(deps, 'delete-customer'), now: deps.nowISO
+      });
+      if (!r.ok) throw bridgeError(r.error || 'execution-failed', 'delete_customer rejected (' + (r.error || 'unknown') + ') — nothing was changed');
+      return {
+        result: {
+          deleted: {
+            code: r.deleted.code, id: r.deleted.customerId, name: r.deleted.name, page: r.deleted.page,
+            transactions: r.deleted.campaignIds.length, transactionIds: r.deleted.campaignIds,
+            historyPreserved: true
+          },
+          duplicate: !!r.duplicate
+        },
+        changed: !r.duplicate, outbox: r.changed || [], tombstones: r.tombstones
+      };
     }
     const deleted = {
       code: c.code || 'CUST-pending', id: c.id, name: c.name, page: c.page || '',
@@ -1606,6 +1698,36 @@
   }
 
 
+  function execMergeMistakenTopup(db, args, deps) {
+    const Core = deps.Core;
+    const CM = campaignModel(deps);
+    ensurePhase2Collections(db);
+    const r = CM.mergeMistakenTopup(db, {
+      sourceCampaignId: args.sourceCampaignId, targetCampaignId: args.targetCampaignId,
+      confirmed: args.confirmed === true, reason: args.reason, actor: actor(deps),
+      sourceCommandId: (deps && deps.commandId) || '',
+      idempotencyKey: cmdKey(deps, 'merge-topup'), now: deps.nowISO
+    });
+    if (!r.ok) throw bridgeError(r.error || 'execution-failed', 'merge_mistaken_topup rejected (' + (r.error || 'unknown') + ') — source must be same-customer, unbound, unused, with active lots; target must be Running. Nothing was changed.');
+    const src = (db.tx || []).find(x => x.id === args.sourceCampaignId);
+    const tgt = (db.tx || []).find(x => x.id === args.targetCampaignId);
+    const c = tgt ? (db.customers || []).find(x => x.id === tgt.customerId) : null;
+    const describe = tx => tx ? {
+      ...campaignSummaryFields(CM, tx), status: tx.status, lifecycleStatus: CM.lifecycleOf(tx),
+      paid: r2(tx.paid), used: r2(tx.used), remainingUsd: r2(Core.calcTx(tx, db.settings).remaining)
+    } : null;
+    return {
+      result: {
+        duplicate: !!r.duplicate,
+        customer: c ? { code: displayCode(CM, c), name: c.name } : null,
+        source: describe(src), target: describe(tgt),
+        movedPaid: r.movedPaid, movedDollars: r.movedDollars, movedLots: r.movedLots,
+        beforeTotals: r.beforeTotals, afterTotals: r.afterTotals, checks: r.checks
+      },
+      changed: !r.duplicate, outbox: r.changed || []
+    };
+  }
+
   function execGetData(db, args, deps) {
     const copy = v => JSON.parse(JSON.stringify(v == null ? [] : v));
     return {
@@ -1663,6 +1785,7 @@
       case 'resolve_unmatched': return execResolveUnmatched(db, command.args || {}, deps);
       case 'migration_preview': return execMigrationPreview(db, command.args || {}, deps);
       case 'migration_apply': return execMigrationApply(db, command.args || {}, deps);
+      case 'merge_mistaken_topup': return execMergeMistakenTopup(db, command.args || {}, deps);
       case 'get_data': return execGetData(db, command.args || {}, deps);
       case 'get_state':
         /* no-op — আসল state লেখা app.js-এর কাজ (refreshBridgeStateFile),
@@ -1686,7 +1809,7 @@
     execUpdateCustomer, execAddTransaction, execUpdateTransaction, execDeleteTransaction,
     execDeleteCustomer, execAddFund, execUpdateFund, execDeleteFund, execSetTotalSpend, execGetData,
     execAddFundCredit, execUpdateFundCredit, execDeleteFundCredit,
-    execAddTopup, execBindMetaCampaign, execResolveUnmatched, execMigrationPreview, execMigrationApply,
+    execAddTopup, execBindMetaCampaign, execResolveUnmatched, execMigrationPreview, execMigrationApply, execMergeMistakenTopup,
     spendMatchMode, hasFinancialHistory, eligiblePageCampaigns, LIFECYCLE_STATUSES
   };
 });

@@ -98,12 +98,14 @@ check('delete buttons are view-first: none on list rows/cards; Delete in the det
   const fundFormSrc = appSrc.slice(appSrc.indexOf('function fundTxnForm(r, opts)'), appSrc.indexOf('function repRange()'));
   assert.ok(fundFormSrc.includes('icon-only'), 'fund form footer delete is small icon-only');
   assert.ok(fundFormSrc.includes("'delCreditForm'") && fundFormSrc.includes("'delFundForm'"), 'fund form footer deletes a Credit entry or a fund load, by kind');
-  // Confirm popup is kept on every delete path.
-  for (const [fn, key] of [['delCust', 'cust.delConfirm'], ['delTx', 'tx.delConfirm'], ['delFund', 'fund.delConfirm']]) {
-    const idx = appSrc.indexOf(fn + ': async');
-    assert.ok(idx > 0 && appSrc.slice(idx, idx + 1000).includes('confirmBox'), 'confirm popup kept for ' + fn);
-    assert.ok(appSrc.slice(idx, idx + 1000).includes("t('" + key + "')"), 'confirm uses ' + key);
-  }
+  // Confirm is kept on every delete path: fund via confirmBox,
+  // campaign/customer via owner-delete modal (confirm tick + reason, v2.8.11).
+  const fundIdx = appSrc.indexOf('delFund: async');
+  assert.ok(fundIdx > 0 && appSrc.slice(fundIdx, fundIdx + 1000).includes('confirmBox'), 'confirm popup kept for delFund');
+  assert.ok(appSrc.slice(fundIdx, fundIdx + 1000).includes("t('fund.delConfirm')"), 'confirm uses fund.delConfirm');
+  assert.ok(appSrc.includes('delCust: d => ownerDeleteCustomer(d.id)'), 'delCust owner-delete path');
+  assert.ok(appSrc.includes('delTx: d => ownerDeleteTx(d.id)'), 'delTx owner-delete path');
+  assert.ok(appSrc.includes('deleteConfirm') && appSrc.includes('deleteReason'), 'owner delete confirm tick + reason');
   assert.ok(cssSrc.includes('.btn.icon-only'), 'icon-only button style exists');
   assert.ok(cssSrc.includes('.pc-actions .btn.icon-only'), 'phone-card icon-only delete does not stretch');
 });
@@ -137,14 +139,14 @@ check('invoice: buildInvoice + view + Settings (text/logo) + profile Print opens
 });
 
 /* ---------- 7. Bridge full plan ---------- */
-check('bridge: 22 kinds (Phase 2 + v2.8.1 migration_preview/migration_apply), confirm-required deletes, tombstones reach sync', () => {
+check('bridge: 23 kinds (Phase 2 + v2.8.1 migration_preview/migration_apply), confirm-required deletes, tombstones reach sync', () => {
   const kinds = ['add_daily_spend', 'add_customer', 'update_setting', 'get_state',
     'update_customer', 'add_transaction', 'update_transaction', 'delete_transaction',
     'delete_customer', 'add_fund', 'update_fund', 'delete_fund', 'set_total_spend', 'get_data',
-    'add_fund_credit', 'update_fund_credit', 'delete_fund_credit', 'add_topup', 'bind_meta_campaign', 'resolve_unmatched', 'migration_preview', 'migration_apply'];
+    'add_fund_credit', 'update_fund_credit', 'delete_fund_credit', 'add_topup', 'bind_meta_campaign', 'resolve_unmatched', 'migration_preview', 'migration_apply', 'merge_mistaken_topup'];
   /* v2.5.5 — settle_transaction / unsettle_transaction removed: Complete IS
      the settlement (live derived profit), so no settle command exists. */
-  assert.deepStrictEqual([...Bridge.COMMAND_KINDS].sort(), [...kinds].sort(), 'all 22 command kinds are registered');
+  assert.deepStrictEqual([...Bridge.COMMAND_KINDS].sort(), [...kinds].sort(), 'all 23 command kinds are registered');
   assert.ok(Bridge.parseCommandFile(JSON.stringify({ id: 'x-1', kind: 'get_data' })).ok, 'get_data parses with no args');
   assert.ok(Bridge.parseCommandFile(JSON.stringify({ id: 'x-1', kind: 'get_data', args: {} })).ok, 'get_data parses with empty args');
   assert.ok(Bridge.parseCommandFile(JSON.stringify({ id: 'x-1', kind: 'update_customer', args: { customer: 'CUST-001', phone: '01' } })).ok, 'update_customer parses');

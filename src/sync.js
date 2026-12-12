@@ -450,6 +450,11 @@
     if (Array.isArray(localRetired) && Array.isArray(remoteRetired) && (localRetired.length || remoteRetired.length)) {
       out.settings.retiredCustomerCodes = unionIds(localRetired, remoteRetired);
     }
+    const localRetiredCamp = localSettingsBefore.retiredCampaignNumbers || [];
+    const remoteRetiredCamp = remoteSettings.retiredCampaignNumbers || [];
+    if (Array.isArray(localRetiredCamp) && Array.isArray(remoteRetiredCamp) && (localRetiredCamp.length || remoteRetiredCamp.length)) {
+      out.settings.retiredCampaignNumbers = unionIds(localRetiredCamp, remoteRetiredCamp);
+    }
     // tombstone একত্র করা — append-only tombstone কখনো রাখা/ছড়ানো হয় না
     const seen = new Map();
     for (const t of [...localTomb, ...remoteTomb]) {

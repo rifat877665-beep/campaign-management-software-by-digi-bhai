@@ -2983,7 +2983,7 @@ function txForm(tx, presetCustomerId) {
   /* নতুন লেনদেনের আইডি ফর্ম খোলার সময়ই ঠিক হয় — যাতে সংরক্ষণের
      আগেও প্রুফ attach করা যায় (প্রুফ tx id দিয়ে বাঁধা থাকে)। */
   const formTxId = tx ? tx.id : C.uid();
-  const moneyLocked = !!(tx && Model && Model.hasLots(db, tx.id));
+  const moneyHistory = !!(tx && Model && Model.hasLots(db, tx.id)); /* v2.8.11: history never locks owner editing */
   modal({
     onClose: () => { if (!tx && !db.tx.some(x=>x.id===formTxId)) { /* v2.8.6 (S) proof orphan cleanup on cancel */ proofList(formTxId).then(items=>items.forEach(p=>proofDelete(formTxId,p.id).catch(()=>{}))).catch(()=>{}); } },
     title: tx ? t('tx.edit') : t('tx.new'), wide: true,
@@ -3001,14 +3001,14 @@ function txForm(tx, presetCustomerId) {
       <label>${esc(t('p2.metaAccountId'))}<input name="metaAdAccountId" value="${esc(v.metaAdAccountId || '')}" inputmode="numeric"></label>
       <label>${esc(t('p2.metaAccountName'))}<input name="metaAdAccountName" value="${esc(v.metaAdAccountName || '')}"></label>
       <label class="full check-row"><input type="checkbox" name="bindingConfirm"> ${esc(t('p2.bindingConfirm'))}</label></div></details>
-      <label>${esc(t('tx.paidLabel'))}<input type="number" step="any" name="paid" value="${v.paid}" ${moneyLocked ? 'disabled' : ''}></label>
-      <label>${esc(t('tx.rateLabel'))}<input type="number" step="any" name="rate" value="${v.rate}" ${moneyLocked ? 'disabled' : ''}></label>
-      <label>${esc(t('tx.marginLabel'))}<input type="number" step="any" name="marginPct" value="${v.marginPct}" ${moneyLocked ? 'disabled' : ''}></label>
-      <label>${esc(t('tx.usedLabel'))}<input type="number" step="any" name="used" value="${v.used}" ${moneyLocked ? 'disabled' : ''}></label>
+      <label>${esc(t('tx.paidLabel'))}<input type="number" step="any" name="paid" value="${v.paid}"></label>
+      <label>${esc(t('tx.rateLabel'))}<input type="number" step="any" name="rate" value="${v.rate}"></label>
+      <label>${esc(t('tx.marginLabel'))}<input type="number" step="any" name="marginPct" value="${v.marginPct}"></label>
+      <label>${esc(t('tx.usedLabel'))}<input type="number" step="any" name="used" value="${v.used}"></label>
       <label>${esc(t('tx.statusLabel'))}<select name="status">${['Running', 'Completed', 'Pending', 'Due', 'Carry Forward'].map(x => `<option value="${x}" ${x === v.status ? 'selected' : ''}>${esc(t('status.' + x))}</option>`).join('')}</select></label>
       <label class="full">${esc(t('tx.noteLabel'))}<input name="note" value="${esc(v.note)}"></label>
       <div class="full"><div class="row"><button type="button" class="btn sm" data-act="attachProof" data-id="${formTxId}">${esc(t('proof.attach'))}</button><span class="muted" id="proofCountLbl"></span></div><input type="file" id="proofInput" accept="image/*" capture="environment" style="display:none"><div class="hint">${esc(t('proof.localOnly'))}</div></div>
-      ${moneyLocked ? `<div class="full hint">${esc(t('tx.moneyLocked'))}</div>` : ''}
+      ${moneyHistory ? `<div class="full hint">${esc(t('p2.ownerCorrectionHint'))}</div><label class="full check-row"><input type="checkbox" name="correctionConfirm"><span>${esc(t('p2.ownerCorrection'))}</span></label><label class="full">${esc(t('p2.reason'))}<input name="correctionReason" placeholder="${esc(t('p2.correctionReasonRequired'))}"></label>` : ''}
       <div class="full preview" id="pv"></div></div>`,
     onOpen: ov => {
       const g = n => ov.querySelector(`[name=${n}]`);
@@ -3105,22 +3105,42 @@ function txForm(tx, presetCustomerId) {
         : (lifeSel === 'Running' || lifeSel === 'Paused');
       if (!comboOk) { toast(t('p2.invalidCombo'), true); return false; }
       if (tx && d.status === 'Carry Forward' && Model && lifeSel !== Model.lifecycleOf(tx) && Model.lifecycleOf(tx) !== 'Completed') { toast(t('p2.invalidCombo'), true); return false; }
+      let ownerCorrection = false;
       if (tx && Model && Model.hasLots(db, tx.id)) {
         const moneyChanged = Math.abs((+d.paid||0)-(+tx.paid||0))>0.004 || Math.abs((+d.rate||0)-(+tx.rate||0))>0.0001 || Math.abs((+d.marginPct||0)-(+tx.marginPct||0))>0.0001 || Math.abs((+d.used||0)-(+tx.used||0))>0.004 || d.customerId !== tx.customerId;
-        if (moneyChanged) { toast(t('p2.blockedOverwrite'), true); return false; }
+        if (moneyChanged) {
+          if (!d.correctionConfirm || !String(d.correctionReason || '').trim()) { toast(t('p2.correctionReasonRequired'), true); return false; }
+          ownerCorrection = true;
+        }
       }
       /* v2.7.0 — Carry Forward: a NEW campaign funded from the
          customer's held carried-forward dollars skips the ৳ deposit
          checks entirely (no margin, no rate). */
       const isCarryNew = !tx && d.depositType === 'carry';
       if (!isCarryNew) {
-        if (!(+d.paid > 0)) { toast(t('tx.invalidPaid'), true); return false; }
+        /* v2.8.11: editing may set paid to 0 (owner correction);
+           a brand-new campaign still needs a positive deposit. */
+        if (String(d.paid == null ? '' : d.paid).trim() === '' || (tx ? !(+d.paid >= 0) : !(+d.paid > 0))) { toast(t('tx.invalidPaid'), true); return false; }
         if (!(+d.rate > 0)) { toast(t('tx.invalidRate'), true); return false; }
       }
       const rec = { date: d.date, customerId: d.customerId, campaignName: String(d.campaignName||'').trim(), country: String(d.country||'').trim(), page: d.page.trim(), paid: +d.paid, rate: +d.rate, marginPct: +d.marginPct || 0, marginExplicit: true, used: +d.used || 0, status: d.status, note: d.note.trim() };
       if (!isCarryNew && rec.used > 0 && rec.used > K(rec).dollars + C.EPS && !(await confirmBox(esc(t('tx.usedOverWarn'))))) return false;
       if (tx) {
-        const oldUsed = +tx.used || 0, oldPaid = +tx.paid || 0, oldStatus = tx.status;
+        const oldUsed = +tx.used || 0, oldPaid = +tx.paid || 0;
+        let oldStatus = tx.status;
+        let correctionChanged = [];
+        if (ownerCorrection) {
+          /* Append-only owner correction first (atomic in the model);
+             the form then applies label/status changes on the fresh
+             record. Money/customer fields are stripped from rec so
+             the corrected projection is never overwritten. */
+          const corr = Model.correctCampaignMoney(db, { campaignId: tx.id, paid: +d.paid, rate: +d.rate, marginPct: +d.marginPct || 0, used: +d.used || 0, customerId: d.customerId, confirmed: true, reason: String(d.correctionReason).trim(), actor: actor(), idempotencyKey: 'ui-money-correction:' + tx.id + ':' + Date.now() });
+          if (!corr.ok) return rollback(spendErrorText(corr.error));
+          correctionChanged = corr.changed || [];
+          tx = db.tx.find(x => x.id === formTxId) || tx;
+          oldStatus = tx.status;
+          delete rec.paid; delete rec.rate; delete rec.marginPct; delete rec.marginExplicit; delete rec.used; delete rec.customerId;
+        }
         /* v2.7.1 — Carry Forward is a HOLDING status: the campaign
            keeps its ORIGINAL numbers; the leftover is HELD (not
            moved) until a new campaign actually USES it. Flipping
@@ -3134,7 +3154,7 @@ function txForm(tx, presetCustomerId) {
           const lf = C.carryForwardLeftover({ ...tx, ...rec }, db.settings);
           if (!(lf > 0)) { toast(t('cf.noLeftover'), true); return false; }
         }
-        let modelChangedList = []; if (wasCarryFwd) { const vr = Model ? Model.voidCarryForward(db, tx, {actor:actor(), reason:'Status changed in campaign form'}) : null; if (!Model) C.voidCarryForward(db, tx); if (vr) modelChangedList = Model.mergeChanged(modelChangedList, vr.changed); }
+        let modelChangedList = correctionChanged; if (wasCarryFwd) { const vr = Model ? Model.voidCarryForward(db, tx, {actor:actor(), reason:'Status changed in campaign form'}) : null; if (!Model) C.voidCarryForward(db, tx); if (vr) modelChangedList = Model.mergeChanged(modelChangedList, vr.changed); }
         Object.assign(tx, rec);
         let cfCarried = false;
         if (toCarryFwd) { const ar = Model ? Model.applyCarryForward(db, tx, {actor:actor()}) : C.applyCarryForward(db, tx); cfCarried = ar.ok; if (Model && ar.changed) modelChangedList = Model.mergeChanged(modelChangedList, ar.changed); if (!ar.ok) return rollback(t('cf.noLeftover')); }
@@ -3178,8 +3198,8 @@ function txForm(tx, presetCustomerId) {
         const custChanged = wasCarryFwd || cfCarried;
         await commit(alarmCancelled && rec.status === 'Completed' ? t('alarm.autoCancelled') : t('tx.updated'), Model ? Model.mergeChanged([{ type: 'tx', id: tx.id }].concat(custChanged ? [{ type: 'customers', id: tx.customerId }] : []), modelChangedList) : [{ type: 'tx', id: tx.id }].concat(custChanged ? [{ type: 'customers', id: tx.customerId }] : []));
         const nm = custName(tx.customerId);
-        audit('tx.edit', oldUsed !== rec.used ? nm + ': Used $' + oldUsed.toFixed(2) + ' → $' + rec.used.toFixed(2)
-          : oldPaid !== rec.paid ? nm + ': Paid ৳' + N(oldPaid) + ' → ৳' + N(rec.paid)
+        audit('tx.edit', oldUsed !== (+tx.used || 0) ? nm + ': Used $' + oldUsed.toFixed(2) + ' → $' + (+tx.used || 0).toFixed(2)
+          : oldPaid !== (+tx.paid || 0) ? nm + ': Paid ৳' + N(oldPaid) + ' → ৳' + N(tx.paid)
           : oldStatus !== rec.status ? nm + ': ' + oldStatus + ' → ' + rec.status : nm);
       }
       else if (isCarryNew) {
@@ -3267,6 +3287,66 @@ function spendErrorText(code) {
   if (c.includes('reason')) return t('spendErr.reason');
   return t('spendErr.generic');
 }
+/* v2.8.11 owner delete: financial history never hard-blocks deletion.
+   Confirm tick + reason are required; the model tombstones the record,
+   retires its CAMP/customer code, voids held carry, preserves
+   lots/events/allocations/audit, and writes an audit event. */
+function ownerDeleteTx(id) {
+  const tx = db.tx.find(x => x.id === id); if (!tx) return;
+  const label = custName(tx.customerId) + ' · ' + campLabelCode(tx) + ' · ৳' + N(tx.paid);
+  modal({
+    title: t('common.delete'), saveLabel: t('common.delete'),
+    body: `<p style="margin-top:0"><b>${esc(label)}</b></p><p class="hint">${esc(t('p2.deleteHistoryHint'))}</p><div class="form"><label class="full check-row"><input type="checkbox" name="deleteConfirm"><span>${esc(t('p2.deleteConfirmTick'))}</span></label><label class="full">${esc(t('p2.deleteReason'))}<input name="deleteReason"></label></div>`,
+    onSave: async d => {
+      if (!d.deleteConfirm || !String(d.deleteReason || '').trim()) { toast(t('p2.correctionReasonRequired'), true); return false; }
+      const reason = String(d.deleteReason).trim();
+      if (Alarm) Alarm.cancel(id).catch(() => {});
+      if (Model) {
+        const r = Model.deleteCampaign(db, { campaignId: id, confirmed: true, reason, actor: actor(), idempotencyKey: 'ui-delete-campaign:' + id + ':' + Date.now() });
+        if (!r.ok) { toast(spendErrorText(r.error), true); return false; }
+        for (const tb of (r.tombstones || [])) Sync.markDeleted(db, tb.type, tb.id);
+        await commit(t('tx.deleted'), r.changed);
+      } else {
+        const wasCf = tx.status === 'Carry Forward';
+        if (wasCf) C.voidCarryForward(db, tx);
+        db.tx = db.tx.filter(x => x.id !== id);
+        Sync.markDeleted(db, 'tx', id);
+        await commit(t('tx.deleted'), wasCf ? [{ type: 'customers', id: tx.customerId }] : undefined);
+      }
+      audit('tx.delete', label + ' — ' + reason);
+    }
+  });
+}
+function ownerDeleteCustomer(id) {
+  const c = custById(id); if (!c) return;
+  const n = db.tx.filter(tx => tx.customerId === id).length;
+  modal({
+    title: t('common.delete'), saveLabel: t('common.delete'),
+    body: `<p style="margin-top:0"><b>${esc(c.name)}</b> · ${n} ${esc(t('rep.txCol'))}</p><p class="hint">${esc(t('p2.deleteCustomerHistoryHint'))}</p><div class="form"><label class="full check-row"><input type="checkbox" name="deleteConfirm"><span>${esc(t('p2.deleteConfirmTick'))}</span></label><label class="full">${esc(t('p2.deleteReason'))}<input name="deleteReason"></label></div>`,
+    onSave: async d => {
+      if (!d.deleteConfirm || !String(d.deleteReason || '').trim()) { toast(t('p2.correctionReasonRequired'), true); return false; }
+      const reason = String(d.deleteReason).trim();
+      const campaignIds = db.tx.filter(tx => tx.customerId === id).map(tx => tx.id);
+      if (Alarm) campaignIds.forEach(cid => Alarm.cancel(cid).catch(() => {}));
+      if (Model) {
+        const r = Model.deleteCustomer(db, { customerId: id, confirmed: true, reason, actor: actor(), idempotencyKey: 'ui-delete-customer:' + id + ':' + Date.now() });
+        if (!r.ok) { toast(spendErrorText(r.error), true); return false; }
+        for (const tb of (r.tombstones || [])) Sync.markDeleted(db, tb.type, tb.id);
+        custPhotoDeleteBestEffort(id);
+        await commit(t('cust.deleted'), r.changed);
+      } else {
+        db.tx = db.tx.filter(x => x.customerId !== id);
+        db.customers = db.customers.filter(x => x.id !== id);
+        Sync.markDeleted(db, 'customers', id);
+        campaignIds.forEach(cid => Sync.markDeleted(db, 'tx', cid));
+        custPhotoDeleteBestEffort(id);
+        await commit(t('cust.deleted'));
+      }
+      audit('customer.delete', c.name + ' — ' + reason);
+    }
+  });
+}
+
 function addUse(id) {
   const tx = db.tx.find(x => x.id === id); if (!tx) return; if (tx.status === 'Completed' || tx.status === 'Carry Forward' || (Model && Model.lifecycleOf(tx) === 'Archived')) { toast(t('p2.spendBlocked'), true); return; } const k = K(tx);
   /* v2.1.5: দ্রুত চিপ ($5 / $10 / গতবারের অঙ্ক — গতবারেরটা settings-এ
@@ -3744,7 +3824,7 @@ async function viewSettings(v, top) {
     <div class="about-text"><h3 class="flush mb-sm">${esc(t('set.aboutTitle'))}</h3>
     <p class="muted flush lh">${esc(t('app.full'))}</p></div></div>
     <details class="mt-sm"><summary>${esc(t('set.aboutMore'))}</summary><p class="lh">${esc(t('set.aboutGuide'))}</p></details>
-    <div class="row mt center-y"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.8.10')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint mt">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
+    <div class="row mt center-y"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.8.11')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint mt">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
     ${updaterState.downloading ? `<div class="row mt center-y"><progress id="updProgress" max="100" value="0" style="flex:1;height:14px"></progress><span id="updProgressTxt" class="muted">${esc(t('upd.downloading'))}</span></div>` : ''}
     <div id="updaterResult" class="hint mt">${updaterResultHtml()}</div>
     ${updaterState.downloadedPath && String(updaterState.downloadedPath).startsWith('browser:') ? `<p class="hint">${esc(t('upd.browserDownloading'))}</p>` : (updaterState.downloadedPath ? `<p class="hint">${esc(t('upd.manualFile'))}: ${esc(updaterState.downloadedPath)}<br>${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : (updaterState.status === 'available' ? `<p class="hint">${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : ''))}
@@ -3888,7 +3968,7 @@ async function viewSettings(v, top) {
   <section class="card diag-mini set-diag"><details><summary><b>${esc(t('diag.title'))}</b></summary>
     <p class="muted mt lh" id="diagLine">${esc(diagLineText())}</p>
     <div class="list">
-    <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.8.10')}</b></div>
+    <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.8.11')}</b></div>
     <div class="it"><span>Device ID</span><span><code>${esc(shortDevId)}</code> <button class="btn sm" data-act="copyDeviceId">${esc(t('set.copyId'))}</button></span></div>
     <div class="it"><span>${esc(t('sync.pendingLabel'))}</span><b>${esc(String(st.pending))}</b></div>
     ${lastSyncError ? `<div class="it"><span>${esc(t('sync.errorReason'))}</span><span style="text-align:right;word-break:break-word">${esc(lastSyncError)}</span></div>` : ''}
@@ -4961,18 +5041,7 @@ const actions = {
   newCust: () => custForm(null),
   editCust: d => custForm(custById(d.id)),
   profile: d => profile(d.id),
-  delCust: async d => {
-    const c = custById(d.id); const n = db.tx.filter(tx => tx.customerId === d.id).length;
-    if (n || C.heldCredit(c)>0 || (db.deposits||[]).some(x=>x.customerId===d.id) || (db.auditEvents||[]).some(x=>x.customerId===d.id)) return toast(t('p2.blockedHistory'), true);
-    if (await confirmBox(`"${esc(c.name)}" ${esc(t('cust.delConfirm'))}`)) {
-      closeModal();
-      db.customers = db.customers.filter(x => x.id !== d.id);
-      Sync.markDeleted(db, 'customers', d.id);
-      custPhotoDeleteBestEffort(d.id);
-      commit(t('cust.deleted'));
-      audit('customer.delete', c.name);
-    }
-  },
+  delCust: d => ownerDeleteCustomer(d.id),
   wa: d => {
     const c = custById(d.id); if (!c) return;
     if (!d.tx) { /* v2.8.6 (R): Started also picks the campaign — never silently latest */
@@ -5124,21 +5193,10 @@ const actions = {
       refreshProofBadges();
     } else toast(t('proof.invalid'), true);
   },
-  delTxForm: async d => { const tx = db.tx.find(x => x.id === d.id); if (tx && Model && (Model.hasLots(db,tx.id) || Model.campaignEvents(db,tx.id).length || (db.expenseAllocations||[]).some(x=>x.campaignId===tx.id) || (db.auditEvents||[]).some(x=>x.campaignId===tx.id) || tx.campaignNumber>0 || tx.metaBindingStatus==='active')) return toast(t('p2.blockedHistory'), true); if (await confirmBox(esc(t('tx.delConfirm')))) { if (Alarm) Alarm.cancel(d.id).catch(() => {}); const wasCf = tx && tx.status === 'Carry Forward'; if (wasCf) C.voidCarryForward(db, tx); db.tx = db.tx.filter(tx => tx.id !== d.id); Sync.markDeleted(db, 'tx', d.id); closeModal(); commit(t('tx.deleted'), wasCf ? [{ type: 'customers', id: tx.customerId }] : undefined); if (tx) audit('tx.delete', custName(tx.customerId) + ' — ' + fdate(tx.date) + ' · ৳' + N(tx.paid)); } },
-  delCustForm: async d => {
-    const c = custById(d.id); if (!c) return;
-    const n = db.tx.filter(tx => tx.customerId === d.id).length;
-    if (n || C.heldCredit(c)>0 || (db.deposits||[]).some(x=>x.customerId===d.id) || (db.auditEvents||[]).some(x=>x.customerId===d.id)) return toast(t('p2.blockedHistory'), true);
-    if (await confirmBox(`"${esc(c.name)}" ${esc(t('cust.delConfirm'))}`)) {
-      db.customers = db.customers.filter(x => x.id !== d.id);
-      Sync.markDeleted(db, 'customers', d.id);
-      custPhotoDeleteBestEffort(d.id);
-      closeModal(); commit(t('cust.deleted'));
-      audit('customer.delete', c.name);
-    }
-  },
+  delTxForm: d => ownerDeleteTx(d.id),
+  delCustForm: d => ownerDeleteCustomer(d.id),
   delFundForm: async d => { const f = db.fund.find(x => x.id === d.id); if (await confirmBox(esc(t('fund.delConfirm')))) { db.fund = db.fund.filter(f => f.id !== d.id); Sync.markDeleted(db, 'fund', d.id); closeModal(); commit(t('fund.deleted')); if (f) audit('fund.delete', (f.source || '—') + ': $' + f.usd + ' @ ' + f.rate); } },
-  delTx: async d => { const tx = db.tx.find(x => x.id === d.id); if (tx && Model && (Model.hasLots(db,tx.id) || Model.campaignEvents(db,tx.id).length || (db.expenseAllocations||[]).some(x=>x.campaignId===tx.id) || (db.auditEvents||[]).some(x=>x.campaignId===tx.id) || tx.campaignNumber>0 || tx.metaBindingStatus==='active')) return toast(t('p2.blockedHistory'), true); if (await confirmBox(esc(t('tx.delConfirm')))) { if (Alarm) Alarm.cancel(d.id).catch(() => {}); const wasCf = tx && tx.status === 'Carry Forward'; if (wasCf) C.voidCarryForward(db, tx); closeModal(); db.tx = db.tx.filter(tx => tx.id !== d.id); Sync.markDeleted(db, 'tx', d.id); commit(t('tx.deleted'), wasCf ? [{ type: 'customers', id: tx.customerId }] : undefined); if (tx) audit('tx.delete', custName(tx.customerId) + ' — ' + fdate(tx.date) + ' · ৳' + N(tx.paid)); } },
+  delTx: d => ownerDeleteTx(d.id),
   /* v2.5.5 — NO settleTx / unsettleTx actions any more: there is no
      Settled state to settle into or reopen from. Marking a transaction
      'Completed' (status dropdown / txForm) makes its leftover

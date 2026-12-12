@@ -1,5 +1,12 @@
 # Drive Bridge — দ্বিমুখী সংযোগ (v2.4.0)
 
+> **v2.8.11 (13 Dec 2026) — কমান্ড এখন ২৩টি:** ভুল top-up ক্যাম্পেইন
+> নিরাপদে আসল ক্যাম্পেইনে merge (`merge_mistaken_topup`, নিচের ৩.২৫),
+> আর মালিকের manual access সর্বত্র: আর্থিক ইতিহাস থাকলেও
+> edit/delete/correct কখনো hard-block হয় না — `confirmed: true` +
+> `reason` থাকলে append-only correction/reversal + audit দিয়ে হয়,
+> ইতিহাস সংরক্ষিত থাকে (৩.৭–৩.৯ দেখুন)।
+
 > **Phase 2 candidate (12 Dec 2026) — কমান্ড এখন ২০টি:** Meta-ID খরচ
 > ঠিকানা (`metaCampaignId` + `metaAdAccountId` + `expectedCampaignId`
 > guard), `spendMatchMode` অনুযায়ী legacy Page নিয়ম, unmatched
@@ -77,12 +84,12 @@
 | ফিল্ড | নিয়ম |
 |---|---|
 | `id` | **আবশ্যক।** ছোট অনন্য স্ট্রিং — শুধু অক্ষর, সংখ্যা, `-`, `_` (প্রথম অক্ষর অক্ষর/সংখ্যা)। `/`, `.`, ফাঁকা — কিছুই চলবে না। উদাহরণ: `mumax-20261206-013000-a1b2`। **ফাইলের নামের id আর body-র id হুবহু এক হতে হবে** — না মিললে কমান্ড চলবে না (`id-mismatch`)। |
-| `kind` | **আবশ্যক।** নিচের ২০টির একটা — আর কিছু নয়। |
+| `kind` | **আবশ্যক।** নিচের ২৩টির একটা — আর কিছু নয়। |
 | `args` | **আবশ্যক** (শুধু `get_state`-এ `{}` বা না থাকলেও চলে)। kind অনুযায়ী আকার নিচে। অচেনা key থাকলে বাতিল। |
 | `requestedAt` | ঐচ্ছিক। থাকলে ISO তারিখ-সময় হতে হবে (যেমন `2026-12-06T01:30:00.000Z`)। |
 | `requestedBy` | ঐচ্ছিক। থাকলে শুধু `"mumax"` হতে হবে — অন্য কিছু হলে বাতিল। |
 
-## ৩. অনুমোদিত কমান্ড (শুধু এই ২২টি — Phase 2-তে `add_topup`, `bind_meta_campaign`, `resolve_unmatched` যোগ হয়েছে, নিচের ৩.২০–৩.২২ দেখুন; আগে ১৭টি ছিল — v2.5.0-এ পূর্ণ করা হয়েছে; আগে MCP-র allow-list-এর হুবহু একই ছিল, v2.4.4-এ MCP তুলে দেওয়া হয়েছে, তালিকাটা এখন শুধু bridge-এর। v2.5.5-এ `settle_transaction` আর `unsettle_transaction` তুলে দেওয়া হয়েছে — নিচের ৩.১৯ দেখুন। v2.7.4-এ ফান্ড ক্রেডিটের ৩টি কমান্ড যোগ হয়েছে — নিচের ৩.১৬–৩.১৮ দেখুন।)
+## ৩. অনুমোদিত কমান্ড (শুধু এই ২৩টি — v2.8.11-এ `merge_mistaken_topup` যোগ হয়েছে, নিচের ৩.২৫ দেখুন;  Phase 2-তে `add_topup`, `bind_meta_campaign`, `resolve_unmatched` যোগ হয়েছে, নিচের ৩.২০–৩.২২ দেখুন; আগে ১৭টি ছিল — v2.5.0-এ পূর্ণ করা হয়েছে; আগে MCP-র allow-list-এর হুবহু একই ছিল, v2.4.4-এ MCP তুলে দেওয়া হয়েছে, তালিকাটা এখন শুধু bridge-এর। v2.5.5-এ `settle_transaction` আর `unsettle_transaction` তুলে দেওয়া হয়েছে — নিচের ৩.১৯ দেখুন। v2.7.4-এ ফান্ড ক্রেডিটের ৩টি কমান্ড যোগ হয়েছে — নিচের ৩.১৬–৩.১৮ দেখুন।)
 
 ### ৩.১ `add_daily_spend` — দৈনিক খরচ যোগ করা
 
@@ -274,7 +281,7 @@ target lot বনে ও source ক্যাম্পেইন তখনই Comp
 | arg | নিয়ম |
 |---|---|
 | `id` | **আবশ্যক।** লেনদেনের id — `get_data` (৩.১৪) থেকে পাওয়া যায়। |
-| `paid` | ঐচ্ছিক। ০-এর বেশি সংখ্যা। |
+| `paid` | ঐচ্ছিক। ০ বা তার বেশি সংখ্যা (`paid: 0`-ও চলবে — মালিকের সংশোধন)। |
 | `rate` | ঐচ্ছিক। ০-এর বেশি সংখ্যা। |
 | `date` | ঐচ্ছিক। বৈধ `YYYY-MM-DD`। |
 | `note` | ঐচ্ছিক। সর্বোচ্চ ৫০০ অক্ষর। |
@@ -285,12 +292,16 @@ target lot বনে ও source ক্যাম্পেইন তখনই Comp
 (`Running`/`Paused`/`Completed`/`Archived` — settlement `status`-এর
 থেকে আলাদা মাত্রা), `confirmed`, `reason`, আর `status`
 (`Running`/`Completed`/`Pending`/`Due`/`Carry Forward`)।
-**Phase 2 সুরক্ষা:** যে ক্যাম্পেইনে deposit lot / expense event /
-Meta binding / CAMP নম্বর আছে, তার `paid`/`rate`/`marginPct`/`used`
-সরাসরি overwrite করা যায় না — `financial-history-protected` দিয়ে
-বাতিল হয় ও নিরাপদ পথ বলা থাকে (`add_topup`, Meta-ID
-`set_total_spend`, অ্যাপের correction)। নাম/দেশ/Page/lifecycle বদলানো
-যায় (অডিটসহ)। Archive শুধু Completed/Carry Forward থেকে,
+**মালিকের সংশোধন (v2.8.11):** যে ক্যাম্পেইনে deposit lot / expense
+event / Meta binding / CAMP নম্বর আছে, তারও
+`paid`/`rate`/`marginPct`/`used` বদলানো যায় — কখনো hard-block নয়।
+শর্ত: `confirmed: true` + `reason` আবশ্যক (না থাকলে
+`confirm-required`, কিছুই বদলায় না)। বদলটি silent overwrite নয়:
+পুরনো lot superseded হয়ে correction lot বসে, `used` বদলালে expense
+correction event হয়, allocation নতুন করে মেলে, audit-এ old/new +
+reason থাকে, ইতিহাস সংরক্ষিত থাকে। `paid: 0`-ও চলবে। নতুন টাকার
+জন্য আগের মতোই `add_topup`, মোট খরচের জন্য Meta-ID
+`set_total_spend`। নাম/দেশ/Page/lifecycle বদলানো যায় (অডিটসহ)। Archive শুধু Completed/Carry Forward থেকে,
 `confirmed: true`সহ; unarchive (`lifecycleStatus: "Running"`)
 Completed-এ ফেরায়। সফল ফল:
 `{ "transactionId": "…", "customer": { "code": "…", "name": "…" }, "changed": { "paid": { "from": …, "to": … } }, "paid": …, "rate": …, "dollars": …, "used": …, "remainingUsd": …, "status": "…" }`।
@@ -307,9 +318,13 @@ Completed-এ ফেরায়। সফল ফল:
 মিললে `not-found`। সফল ফল — ঠিক কী মোছা হয়েছে তা-ই লেখা থাকে:
 `{ "deleted": { "transactionId": "tx-2", "customer": { "code": "CUST-002", "name": "…" }, "date": "…", "paid": …, "dollars": …, "used": … } }`।
 মোছা এন্ট্রি সিঙ্কে tombstone হয়ে অন্য ডিভাইসেও মোছে।
-**Phase 2:** deposit lot / expense event / Meta binding / CAMP নম্বর
-থাকা ক্যাম্পেইন মোছা যায় না (`financial-history-protected`) —
-আর্থিক ইতিহাস append-only; Completed ক্যাম্পেইন archive করুন।
+**মালিকের মোছা (v2.8.11):** deposit lot / expense event / Meta
+binding / CAMP নম্বর থাকলেও মোছা যায় — কখনো hard-block নয়। শর্ত:
+`confirm: true` (বা `confirmed: true`) + `reason` আবশ্যক (reason না
+থাকলে `confirm-required`)। ক্যাম্পেইন সক্রিয় তালিকা থেকে সরে যায়,
+tombstone সিঙ্কে মোছে, CAMP নম্বর retired হয় (কখনো আবার ব্যবহার
+নয়), held carry void হয়, আর lot/event/allocation/audit ইতিহাস
+সংরক্ষিত থাকে।
 
 ### ৩.৯ `delete_customer` — কাস্টমার মোছা (তার সব লেনদেনসহ, শুধু `confirm:true` থাকলে)
 
@@ -323,9 +338,11 @@ Completed-এ ফেরায়। সফল ফল:
 `confirm-required`। সফল ফল:
 `{ "deleted": { "code": "CUST-001", "id": "…", "name": "…", "page": "…", "transactions": 1, "transactionIds": ["tx-1"] } }`।
 কাস্টমার + তার সব লেনদেন — দুটোই tombstone হয়ে সিঙ্কে মোছে।
-**Phase 2:** কাস্টমারের কোনো ক্যাম্পেইনে আর্থিক ইতিহাস (lot/event/
-binding/CAMP নম্বর) বা held carry slice থাকলে মোছা বাতিল
-(`financial-history-protected`)।
+**মালিকের মোছা (v2.8.11):** কাস্টমারের ক্যাম্পেইনে আর্থিক ইতিহাস
+বা held carry slice থাকলেও মোছা যায় — কখনো hard-block নয়। শর্ত:
+`confirm: true` (বা `confirmed: true`) + `reason` আবশ্যক। সব
+ক্যাম্পেইন cascade-delete হয় (প্রতিটির audit, CAMP নম্বর retired),
+কাস্টমার কোড retired হয়, ইতিহাস সংরক্ষিত থাকে।
 
 ### ৩.১০ `add_fund` — ফান্ডে ডলার লোড করা
 
@@ -589,6 +606,34 @@ Forward/Archived ক্যাম্পেইনে top-up বসে না — �
   `.itcb` backup restore — retired code কখনো পুনরায় দেওয়া হয় না।
 
 
+### ৩.২৫ `merge_mistaken_topup` — ভুল top-up ক্যাম্পেইন আসল ক্যাম্পেইনে merge (v2.8.11)
+
+```json
+{ "id": "…", "kind": "merge_mistaken_topup",
+  "args": { "sourceCampaignId": "tx-mistake", "targetCampaignId": "tx-hotel",
+            "confirmed": true, "reason": "top-up added to a new campaign by mistake" },
+  "requestedAt": "…", "requestedBy": "mumax" }
+```
+
+- `confirmed: true` + `reason` আবশ্যক (`confirm-required` নইলে)।
+  পাঠানোর আগে source/target CAMP, paid, remaining পড়ে শুনিয়ে
+  ব্যবহারকারীর স্পষ্ট সম্মতি নিতে হয়।
+- Guard: একই কাস্টমার, আলাদা ক্যাম্পেইন; source unbound (Meta ID
+  নেই), `used` ০ ও expense event যোগফল ০, consume/due allocation
+  নেই, active lot আছে; target `Running` (Completed/Carry
+  Forward/Archived নয়)। Guard ব্যর্থ হলে কিছুই বদলায় না।
+- প্রয়োগ: source-এর প্রতিটা active lot-এর পুরো basis-এ
+  transfer-out allocation + negative refund/reversal lot বসে
+  (source paid/dollars ০ হয়), target-এ একই paid/margin/rate/date-এর
+  top-up lot বসে (`sourceCampaignId`/`sourceLotId` provenance +
+  note/reasonসহ)। Source `Completed` + `Archived`, alarm বন্ধ,
+  note-এ "Merged into CAMP-…"। দুই ক্যাম্পেইনেই audit event।
+- Atomic: clone-এ পুরো কাজ হয়ে কাস্টমারের মোট paid/remaining
+  (এবং dollars/used, fund, profit) আগের সঙ্গে মিললেই commit;
+  অমিল হলে rollback, কিছুই বদলায় না।
+- একই command id আবার পাঠালে `duplicate: true` — টাকা দুইবার
+  সরে না।
+
 ## ৪. ফল ফাইলের আকার
 
 সফল:
@@ -717,12 +762,13 @@ Forward/Archived ক্যাম্পেইনে top-up বসে না — �
 - **Meta ক্যাম্পেইন / WhatsApp কখনো ছোঁয়া হয় না** — bridge শুধু
   অ্যাপের নিজের ডাটার জন্য; ক্যাম্পেইনের বাজেট/টার্গেটিং/কপি/
   স্ট্যাটাস বদলানো বা WhatsApp পাঠানোর কোনো কমান্ড নেই।
-- **টাকা সরাসরি ছোঁয়া হয় না** — খরচ শুধু `add_daily_spend`-এর
+- **টাকা চুপচাপ ছোঁয়া হয় না** — খরচ শুধু `add_daily_spend`-এর
   নির্ধারিত পথে (Running লেনদেনে, dedup-সহ) বা `set_total_spend`-এ
-  যোগ হয়। Phase 2-তে lot/bound/numbered ক্যাম্পেইনের টাকা কখনো
-  overwrite/মোছা হয় না; নতুন টাকা `add_topup` lot হিসেবে, সংশোধন
-  correction event হিসেবে যায়। Unmatched/audit/আর্থিক রেকর্ড
-  মোছার কোনো কমান্ড নেই।
+  যোগ হয়। মালিকের edit/delete/correct কখনো hard-block নয়
+  (v2.8.11): lot/bound/numbered ক্যাম্পেইনেও `confirmed: true` +
+  `reason` দিয়ে append-only correction/reversal + audit-এ হয়,
+  ইতিহাস কখনো মোছে না। নতুন টাকা `add_topup` lot হিসেবে যায়।
+  Unmatched/audit/আর্থিক রেকর্ড নিজে মোছার কোনো কমান্ড নেই।
 - **`state.json` whitelist (Phase 2)** — ক্যাম্পেইনের সারাংশ
   (CAMP নম্বর/নাম, customer কোড/নাম, Page, দেশ, lifecycle/settlement
   status, remaining, Meta Campaign ID/account, binding status) ও

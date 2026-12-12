@@ -92,7 +92,7 @@ check('pending flow: add_customer/add_transaction allocate no final numbers; ini
   assert.strictEqual(t.dollars, 77, 'settings margin 23% snapshot');
   const tx = db.tx[0];
   assert.strictEqual(tx.campaignNumber, 0);
-  assert.strictEqual(tx.country, 'Oman');
+  assert.strictEqual(db.tx.find(x => x.id === tx.id).country, 'Oman');
   assert.strictEqual(tx.page, 'Hotel Page');
   assert.strictEqual(db.deposits.length, 1, 'initial lot');
   assert.strictEqual(db.deposits[0].kind, 'initial');
@@ -280,22 +280,27 @@ check('unmatched resolution: assign after binding, duplicate/invalid terminals, 
   throwsCode(() => exec(db, 'resolve_unmatched', { unmatchedId: out.result.unmatchedId, action: 'resolved-duplicate', confirmed: true, reason: 'dup' }), 'existing-expense-required');
 });
 
-check('update_transaction: money overwrite blocked on lot/bound/numbered, labels + lifecycle allowed, legacy edit preserved', () => {
+check('update_transaction: money edit needs confirmed+reason on lot/bound/numbered (owner correction, never hard-blocked), labels + lifecycle allowed, legacy edit preserved', () => {
   const { db, tx } = boundDb('dual');
   for (const args of [{ paid: 1 }, { rate: 1 }, { marginPct: 5 }, { used: 1 }]) {
-    const e = throwsCode(() => exec(db, 'update_transaction', { id: tx.id, ...args }), 'financial-history-protected');
-    assert.ok(/add_topup/.test(e.message) && /set_total_spend/.test(e.message), 'safe path named');
+    const e = throwsCode(() => exec(db, 'update_transaction', { id: tx.id, ...args }), 'confirm-required');
+    assert.ok(/confirmed:true/.test(e.message) && /add_topup/.test(e.message), 'owner-correction path named');
   }
-  assert.strictEqual(tx.paid, 10000, 'nothing changed');
+  assert.strictEqual(tx.paid, 10000, 'nothing changed without confirmation');
+  /* With confirmed + reason the owner correction applies append-only. */
+  const corr = exec(db, 'update_transaction', { id: tx.id, paid: 0, confirmed: true, reason: 'owner correction in test' });
+  assert.strictEqual(corr.result.paid, 0, 'owner can edit paid to 0');
+  const restored = exec(db, 'update_transaction', { id: tx.id, paid: 10000, confirmed: true, reason: 'owner restores' });
+  assert.strictEqual(restored.result.paid, 10000, 'owner restores paid');
   let out = exec(db, 'update_transaction', { id: tx.id, campaignName: 'Hotel Renamed', country: 'Oman', reason: 'label fix' });
   assert.strictEqual(out.result.campaignName, 'Hotel Renamed');
-  assert.strictEqual(tx.country, 'Oman');
+  assert.strictEqual(db.tx.find(x => x.id === tx.id).country, 'Oman');
   out = exec(db, 'update_transaction', { id: tx.id, lifecycleStatus: 'Paused' });
   assert.strictEqual(out.result.lifecycleStatus, 'Paused');
-  assert.strictEqual(tx.status, 'Running', 'settlement untouched by pause');
+  assert.strictEqual(db.tx.find(x => x.id === tx.id).status, 'Running', 'settlement untouched by pause');
   throwsCode(() => exec(db, 'update_transaction', { id: tx.id, lifecycleStatus: 'Archived', confirmed: true }), 'invalid-args', 'archive requires Completed');
   exec(db, 'update_transaction', { id: tx.id, status: 'Completed' });
-  assert.strictEqual(tx.lifecycleStatus, 'Completed');
+  assert.strictEqual(db.tx.find(x => x.id === tx.id).lifecycleStatus, 'Completed');
   throwsCode(() => exec(db, 'update_transaction', { id: tx.id, lifecycleStatus: 'Archived' }), 'confirm-required');
   out = exec(db, 'update_transaction', { id: tx.id, lifecycleStatus: 'Archived', confirmed: true, reason: 'done' });
   assert.strictEqual(out.result.lifecycleStatus, 'Archived');
@@ -308,11 +313,15 @@ check('update_transaction: money overwrite blocked on lot/bound/numbered, labels
   assert.strictEqual(out2.result.used, 12);
 });
 
-check('delete blocked for financial-history campaigns/customers; legacy delete preserved', () => {
+check('delete needs reason for financial-history campaigns/customers, then owner delete allowed; legacy delete preserved', () => {
   const { db, tx } = boundDb('dual');
-  throwsCode(() => exec(db, 'delete_transaction', { id: tx.id, confirm: true }), 'financial-history-protected');
-  throwsCode(() => exec(db, 'delete_customer', { customer: db.customers[0].id, confirm: true }), 'financial-history-protected');
-  assert.strictEqual(db.tx.length, 1);
+  throwsCode(() => exec(db, 'delete_transaction', { id: tx.id, confirm: true }), 'confirm-required');
+  throwsCode(() => exec(db, 'delete_customer', { customer: db.customers[0].id, confirm: true }), 'confirm-required');
+  assert.strictEqual(db.tx.length, 1, 'nothing deleted without reason');
+  const del = exec(db, 'delete_transaction', { id: tx.id, confirmed: true, reason: 'owner delete in test' });
+  assert.strictEqual(del.result.deleted.transactionId, tx.id, 'owner deletes history campaign');
+  assert.strictEqual(db.tx.length, 0, 'campaign removed from active list');
+  assert.ok(db.deposits.length > 0, 'history preserved after delete');
   const db2 = legacyDb('legacy-page');
   const out = exec(db2, 'delete_transaction', { id: 'tx1', confirm: true });
   assert.strictEqual(out.result.deleted.transactionId, 'tx1');

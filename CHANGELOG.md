@@ -4,6 +4,14 @@
 
 ---
 
+## v2.8.11 — ভুল top-up merge + মালিকের manual access সর্বত্র (13 Dec 2026)
+
+**আগের সংস্করণ:** v2.8.10। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.8.11 / Android versionCode 53 (কোনো build marker নেই)।
+
+- **ভুল top-up merge:** নতুন ক্যাম্পেইনে ভুল করে top-up যোগ হয়ে গেলে `merge_mistaken_topup` bridge কমান্ডে সেটা আসল Running ক্যাম্পেইনে নিরাপদে merge হয় — একই কাস্টমার, source unbound ও unused হতে হবে, `confirmed` + reason লাগে। Source-এর lot পুরো basis-এ reversal হয়ে target-এ একই paid/margin/rate/date-এর top-up lot বসে; source Completed/Archived হয় (alarm বন্ধ, note-এ merged-into CAMP)। কাস্টমারের মোট paid/remaining, fund ও profit হুবহু এক থাকে — যাচাই না মিললে কিছুই বদলায় না। একই কমান্ড আবার পাঠালে duplicate, টাকা দুইবার সরে না।
+- **মালিকের manual access:** আর্থিক ইতিহাস (deposit lot/expense event/Meta binding/CAMP নম্বর) থাকলেও edit/delete/correct আর hard-block হয় না — অ্যাপের ফর্মে টাকার ঘর খোলা, paid ০-ও করা যায়; bridge-এও একই। শর্ত শুধু confirm + reason; বদল append-only correction/reversal record ও audit (old/new) দিয়ে হয়, ইতিহাস সংরক্ষিত থাকে। ক্যাম্পেইন/কাস্টমার মুছলে সক্রিয় তালিকা থেকে সরে যায়, CAMP নম্বর/কাস্টমার কোড retired হয় (কখনো আবার ব্যবহার নয়), lot/event/audit ইতিহাস থেকে যায়।
+- Portable build নেই।
+
 ## v2.8.8 — Sync conflict জরুরি fix: pending আটকে থাকা শেষ (12 Dec 2026)
 
 **আগের সংস্করণ:** v2.8.7। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.8.8 / Android versionCode 50 (কোনো build marker নেই)।
