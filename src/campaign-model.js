@@ -176,6 +176,20 @@
   }
   function activeLots(db, campaignId) { return campaignLots(db, campaignId).filter(d => d.status === 'active'); }
   function hasLots(db, campaignId) { return activeLots(db, campaignId).length > 0; }
+  /* v2.8.12: ONE protected-history definition, shared by the app form
+     and the bridge (bridge hasFinancialHistory mirrors this exactly):
+     CAMP number / Meta binding / any deposit, expense, allocation or
+     assigned unmatched record. Money edits on such a campaign always
+     need confirm + reason — no active-lots-only bypass in the UI. */
+  function hasProtectedHistory(db, tx) {
+    if (!tx) return false;
+    if (+tx.campaignNumber > 0) return true;
+    if (tx.metaBindingStatus && tx.metaBindingStatus !== 'unbound') return true;
+    if (str(tx.metaCampaignId).trim()) return true;
+    const hit = list => (list || []).some(r => r && r.campaignId === tx.id);
+    return hit(db.deposits) || hit(db.expenseEvents) || hit(db.expenseAllocations) ||
+      (db.unmatchedExpenses || []).some(r => r && r.assignedCampaignId === tx.id);
+  }
   function campaignEvents(db, campaignId) {
     return (db.expenseEvents || []).filter(e => e.campaignId === campaignId)
       .sort((a, b) => str(a.createdAt).localeCompare(str(b.createdAt)) || str(a.id).localeCompare(str(b.id)));
@@ -389,13 +403,21 @@
     if (changed.length || projectionBefore !== projectionAfter) changedPush(changed, 'tx', tx.id);
     return { ok: true, changed, tx };
   }
-  function expenseEligibility(tx, mode) {
+  function expenseEligibility(tx, mode, opts) {
     if (!tx) return { ok: false, reason: 'no-campaign' };
     const life = lifecycleOf(tx); const settle = tx.status || 'Running';
     if (life === 'Archived') return { ok: false, reason: 'completed-or-archived' };
     if (settle === 'Completed' || life === 'Completed') return { ok: false, reason: 'completed-or-archived' };
     if (settle === 'Carry Forward') return { ok: false, reason: 'not-running' };
-    if (mode === 'automated' && (life === 'Paused' || settle === 'Pending')) return { ok: false, reason: 'not-running' };
+    /* v2.8.12 late spend: Paused/Pending still reconciles automated
+       spend ONLY when the exact Meta binding was proven by the
+       resolver (opts.exactMetaBinding). Generic automated/Page spend
+       to a Paused campaign stays blocked; Completed/Archived/Carry
+       Forward above still park for review. */
+    if (mode === 'automated' && (life === 'Paused' || settle === 'Pending')) {
+      if (opts && opts.exactMetaBinding) return { ok: true, lateSpend: true };
+      return { ok: false, reason: 'not-running' };
+    }
     if (mode === 'manual' && (life === 'Paused' || settle === 'Pending')) return { ok: true, requiresReason: true };
     return { ok: true };
   }
@@ -415,7 +437,7 @@
     else delta = r2(num(o.amountUsd));
     if (Math.abs(delta) <= EPS && !o.allowZero) return { ok: true, duplicate: true, delta: 0, totalBeforeUsd: before, totalAfterUsd: before, changed };
     if (!o.skipEligibility) {
-      const elig = expenseEligibility(tx, o.mode || (o.kind === 'automated-daily-delta' ? 'automated' : 'manual'));
+      const elig = expenseEligibility(tx, o.mode || (o.kind === 'automated-daily-delta' ? 'automated' : 'manual'), { exactMetaBinding: !!o.exactMetaBinding });
       if (!elig.ok) return { ok: false, error: elig.reason, reason: elig.reason };
       if (elig.requiresReason && !str(o.reason).trim()) return { ok: false, error: 'reason-required', reason: 'reason-required' };
     }
@@ -788,7 +810,7 @@
     const customer = findCustomer(db, tx.customerId);
     if (tx.identityReviewStatus === 'needs-review' || (customer && customer.identityReviewStatus === 'needs-review')) return { ok: false, reason: 'identity-needs-review', tx };
     if (a.expenseDate && tx.metaBindingEffectiveFrom && str(a.expenseDate).slice(0, 10) < str(tx.metaBindingEffectiveFrom).slice(0, 10) && !a.historicalApproved) return { ok: false, reason: 'before-binding', tx };
-    const elig = expenseEligibility(tx, 'automated');
+    const elig = expenseEligibility(tx, 'automated', { exactMetaBinding: true }); /* exact binding proven above */
     if (!elig.ok) return { ok: false, reason: elig.reason, tx };
     return { ok: true, tx, customer };
   }
@@ -798,6 +820,16 @@
     const payload = { metaCampaignId: str(a.metaCampaignId).trim(), metaAdAccountId: str(a.metaAdAccountId).trim(), expenseDate: a.expenseDate || a.date || today(o), amountUsd: r2(a.amountUsd), dailyTotalUsd: a.dailyTotalUsd == null ? null : r2(a.dailyTotalUsd), reason: a.reason || 'no-match', dedupKey: str(a.dedupKey) };
     const existing = findIdempotent(db, 'unmatchedExpenses', o.idempotencyKey || a.idempotencyKey, (o.idempotencyKey || a.idempotencyKey) ? payload : null);
     if (existing) return { ok: true, record: existing, duplicate: true, changed: [] };
+    /* v2.8.12: resend under a NEW command id must not duplicate the
+       review record — same dedupKey + same amounts + still pending
+       is the same parked spend. A grown daily total (different
+       amount) is new information and parks as its own record. */
+    if (payload.dedupKey) {
+      const dup = (db.unmatchedExpenses || []).find(r => r && r.status === 'pending' && str(r.dedupKey) === payload.dedupKey &&
+        Math.abs(num(r.amountUsd) - payload.amountUsd) <= EPS &&
+        ((r.dailyTotalUsd == null && payload.dailyTotalUsd == null) || Math.abs(num(r.dailyTotalUsd) - num(payload.dailyTotalUsd)) <= EPS));
+      if (dup) return { ok: true, record: dup, duplicate: true, changed: [] };
+    }
     const at = nowISO(o);
     const rec = {
       id: a.id || ((o.idempotencyKey || a.idempotencyKey) ? deterministicId('unmatched', o.idempotencyKey || a.idempotencyKey) : uid('unmatched')),
@@ -823,9 +855,10 @@
     const date = str(a.date || a.expenseDate || today(o)).slice(0, 10);
     const dailyTotal = r2(a.dailyTotalUsd != null ? a.dailyTotalUsd : a.amountUsd);
     const resolved = resolveMetaExpense(db, { metaCampaignId: a.metaCampaignId, metaAdAccountId: a.metaAdAccountId, expectedCampaignId: a.expectedCampaignId, expenseDate: date, historicalApproved: a.historicalApproved });
+    const dedupKey = str(a.dedupKey) || [str(a.metaCampaignId).trim(), str(a.metaAdAccountId).trim(), date, str(a.source || 'meta-id')].join('|');
     if (!resolved.ok) {
-      const un = createUnmatched(db, { ...a, expenseDate: date, amountUsd: dailyTotal, dailyTotalUsd: dailyTotal, reason: resolved.reason }, o);
-      return { ok: false, unmatched: true, reason: resolved.reason, record: un.record, changed: un.changed };
+      const un = createUnmatched(db, { ...a, expenseDate: date, amountUsd: dailyTotal, dailyTotalUsd: dailyTotal, reason: resolved.reason, dedupKey }, o);
+      return { ok: false, unmatched: true, reason: resolved.reason, record: un.record, duplicate: !!un.duplicate, changed: un.changed };
     }
     const tx = resolved.tx;
     const source = str(a.source || 'meta-id');
@@ -835,18 +868,19 @@
     if (Math.abs(delta) <= EPS) return { ok: true, duplicate: true, delta: 0, tx, changed: [] };
     const k = Core.calcTx(tx, db.settings);
     if (delta > 0 && k.remaining - delta < -EPS && !a.allowOverspend) {
-      const un = createUnmatched(db, { ...a, expenseDate: date, amountUsd: delta, dailyTotalUsd: dailyTotal, reason: 'guard-mismatch' }, o);
-      return { ok: false, unmatched: true, reason: 'overspend-not-authorized', record: un.record, changed: un.changed, tx };
+      const un = createUnmatched(db, { ...a, expenseDate: date, amountUsd: delta, dailyTotalUsd: dailyTotal, reason: 'guard-mismatch', dedupKey }, o);
+      return { ok: false, unmatched: true, reason: 'overspend-not-authorized', record: un.record, duplicate: !!un.duplicate, changed: un.changed, tx };
     }
+    const lateSpend = lifecycleOf(tx) === 'Paused' || tx.status === 'Pending';
     const ev = recordExpense(db, {
-      tx, amountUsd: delta, kind: 'automated-daily-delta', date, actor: actorOf(o), source,
+      tx, amountUsd: delta, kind: 'automated-daily-delta', date, actor: actorOf(o), source, exactMetaBinding: true,
       metaCampaignId: str(a.metaCampaignId).trim(), metaAdAccountId: str(a.metaAdAccountId).trim(), metaDailyTotalUsd: dailyTotal,
       dedupKey: [str(a.metaCampaignId).trim(), str(a.metaAdAccountId).trim(), date, source].join('|'),
       idempotencyKey: o.idempotencyKey, sourceCommandId: a.sourceCommandId, createOpeningIfNeeded: true,
       spendLogEntry: { date, amount: dailyTotal, source, metaCampaignId: str(a.metaCampaignId).trim(), metaAdAccountId: str(a.metaAdAccountId).trim(), campaignId: tx.id, bindingVersion: 2 },
-      now: o.now, reason: a.reason || ''
+      now: o.now, reason: a.reason || (lateSpend ? 'late-spend-after-pause' : '')
     });
-    return { ...ev, tx, delta, dailyTotalUsd: dailyTotal, previousDailyTotalUsd: prevTotal };
+    return { ...ev, tx, delta, dailyTotalUsd: dailyTotal, previousDailyTotalUsd: prevTotal, lateSpend };
   }
   function resolveUnmatched(db, unmatchedId, resolution, opts) {
     ensureCollections(db);
@@ -859,11 +893,33 @@
     if (r.action === 'assign') {
       const tx = findTx(db, r.campaignId); if (!tx) return { ok: false, error: 'no-campaign' };
       if (tx.metaBindingStatus !== 'active' || str(tx.metaCampaignId).trim() !== rec.metaCampaignId) return { ok: false, error: 'binding-not-confirmed' };
-      const amount = r.amountUsd != null ? num(r.amountUsd) : num(rec.amountUsd);
-      const ev = recordExpense(db, { tx, amountUsd: amount, kind: 'automated-daily-delta', date: rec.expenseDate, actor: actorOf(o), source: rec.source || 'unmatched-review', metaCampaignId: rec.metaCampaignId, metaAdAccountId: rec.metaAdAccountId, metaDailyTotalUsd: rec.dailyTotalUsd, dedupKey: rec.dedupKey, idempotencyKey: o.idempotencyKey ? o.idempotencyKey + ':assign-expense' : 'unmatched-assign:' + rec.id, createOpeningIfNeeded: true, skipEligibility: !!r.skipEligibility, now: o.now, reason: r.reason || o.reason });
-      if (!ev.ok) return ev;
-      changed = mergeChanged(changed, ev.changed);
-      rec.status = 'assigned'; rec.assignedCampaignId = tx.id; rec.assignedExpenseEventId = ev.record ? ev.record.id : '';
+      if (str(rec.metaAdAccountId).trim() && str(tx.metaAdAccountId).trim() && str(tx.metaAdAccountId).trim() !== str(rec.metaAdAccountId).trim()) return { ok: false, error: 'binding-not-confirmed' };
+      /* v2.8.12: assign to a Paused/Pending exact-bound campaign is
+         allowed (late spend); Completed/Archived/Carry Forward stay
+         blocked. Expense is the DELTA vs spendLog for that date —
+         never the full parked daily total (double-count) — and
+         spendLog is updated so a resend deltas to zero. */
+      const elig = expenseEligibility(tx, 'automated', { exactMetaBinding: true });
+      if (!elig.ok && !r.skipEligibility) return { ok: false, error: elig.reason, reason: elig.reason };
+      const dailyTotal = rec.dailyTotalUsd == null ? num(rec.amountUsd) : num(rec.dailyTotalUsd);
+      const prevEntry = (tx.spendLog || []).find(e => e && e.date === rec.expenseDate &&
+        ((str(e.metaCampaignId || '').trim() === str(rec.metaCampaignId).trim() && str(rec.metaCampaignId).trim()) ||
+         (!str(e.metaCampaignId || '').trim() && str(e.source || '') === 'mcp')));
+      const prevTotal = prevEntry ? num(prevEntry.amount) : 0;
+      const amount = r.amountUsd != null ? r2(r.amountUsd) : r2(dailyTotal - prevTotal);
+      const spendLogEntry = { date: rec.expenseDate, amount: r2(dailyTotal), source: 'mcp', metaCampaignId: str(rec.metaCampaignId).trim(), metaAdAccountId: str(rec.metaAdAccountId).trim(), campaignId: tx.id, bindingVersion: 2 };
+      if (Math.abs(amount) <= EPS) {
+        if (!Array.isArray(tx.spendLog)) tx.spendLog = [];
+        const idx = tx.spendLog.findIndex(e => e.date === spendLogEntry.date && str(e.source) === 'mcp' && str(e.metaCampaignId || '') === spendLogEntry.metaCampaignId && str(e.metaAdAccountId || '') === spendLogEntry.metaAdAccountId);
+        if (idx >= 0) tx.spendLog[idx] = { ...tx.spendLog[idx], ...spendLogEntry }; else tx.spendLog.push(spendLogEntry);
+        changedPush(changed, 'tx', tx.id);
+        rec.status = 'assigned'; rec.assignedCampaignId = tx.id; rec.assignedExpenseEventId = '';
+      } else {
+        const ev = recordExpense(db, { tx, amountUsd: amount, kind: 'automated-daily-delta', date: rec.expenseDate, actor: actorOf(o), source: 'mcp', exactMetaBinding: true, metaCampaignId: rec.metaCampaignId, metaAdAccountId: rec.metaAdAccountId, metaDailyTotalUsd: dailyTotal, dedupKey: rec.dedupKey, spendLogEntry, idempotencyKey: o.idempotencyKey ? o.idempotencyKey + ':assign-expense' : 'unmatched-assign:' + rec.id, createOpeningIfNeeded: true, skipEligibility: !!r.skipEligibility, now: o.now, reason: r.reason || o.reason });
+        if (!ev.ok) return ev;
+        changed = mergeChanged(changed, ev.changed);
+        rec.status = 'assigned'; rec.assignedCampaignId = tx.id; rec.assignedExpenseEventId = ev.record ? ev.record.id : '';
+      }
     } else if (r.action === 'resolved-duplicate') {
       if (!r.existingExpenseEventId || !(db.expenseEvents || []).some(e => e.id === r.existingExpenseEventId)) return { ok: false, error: 'existing-expense-required' };
       rec.status = 'resolved-duplicate'; rec.assignedExpenseEventId = r.existingExpenseEventId;
@@ -1747,7 +1803,7 @@
     APPEND_ONLY, formatCampNumber, formatCustCode, parseCampNumber,
     isPendingCustomer, isPendingCampaign, displayCustomerCode, displayCampaignNumber, campaignLabel,
     preparePendingCustomer, preparePendingCampaign, lifecycleOf, cutoverEligibility, identityConflicts, assignReservedNumber,
-    appendAudit, lotDerived, campaignLots, activeLots, hasLots, campaignEvents, campaignAllocations,
+    appendAudit, lotDerived, campaignLots, activeLots, hasLots, hasProtectedHistory, campaignEvents, campaignAllocations,
     lotBalances, campaignLotTotals, syncTxProjection, validateCampaignInvariants,
     allocationPlan, releasePlan, openingLotInput, recordDepositLot, ensureOpeningRecords,
     expenseEligibility, recordExpense, correctExpense, refundDeposit,

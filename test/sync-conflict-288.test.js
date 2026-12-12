@@ -1,5 +1,5 @@
 'use strict';
-/* v2.8.11: append-only-push-conflict stuck pending 23 after v2.8.7
+/* v2.8.12: append-only-push-conflict stuck pending 23 after v2.8.7
    (first expenseEvents/expense-vaqfcy1s4303w). Same append-only
    record with different execution metadata must reconcile when
    money/idempotency are identical; differing money is parked for

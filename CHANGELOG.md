@@ -4,6 +4,18 @@
 
 ---
 
+## v2.8.12 — Pause-এর পর late spend delta + মার্জিন টাকা লুকানো + সহজ লেবেল (13 Dec 2026)
+
+**আগের সংস্করণ:** v2.8.11। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.8.12 / Android versionCode 54 (কোনো build marker নেই)।
+
+- **Late spend (গুরুত্বপূর্ণ fix):** ক্যাম্পেইন Paused/Pending থাকলেও exact Meta binding-এ আসা `add_daily_spend` এখন শুধু delta (নতুন daily total − আগের total) হিসেবে যোগ হয়, audit-এ `late-spend-after-pause` থাকে, spendLog update হয়; একই total আবার এলে duplicate (টাকা দুইবার নয়)। ভুল/না-বাঁধা binding, Completed/Archived/Carry Forward আগের মতোই unmatched review-তে যায়। `resolve_unmatched` assign Paused ক্যাম্পেইনেও হয় এবং পুরো parked total নয়, spendLog-এর বিপরীতে delta খরচ হয়। Unmatched resend dedupKey দিয়ে duplicate ধরা পড়ে। Overspend guard অপরিবর্তিত।
+- **মার্জিন:** ক্যাম্পেইন detail ও edit form preview-তে মার্জিনের টাকার অঙ্ক default লুকানো (`৳•••`), % দেখা যায়; ⓘ বোতামে টাকা + হিসাব দেখা যায়, modal বন্ধ/পেজ বদলালে আবার লুকায়। হিসাব/ডেটা বদলায়নি।
+- **সহজ লেবেল:** UI-তে "Lifecycle" শব্দ নেই — "Campaign: Running/Paused…" ও "Status (money)" আলাদা দেখায়; Pause/Resume বোতাম detail-এ সামনে ও স্পষ্ট। ভেতরের field/logic অপরিবর্তিত।
+- **Reason:** manual money edit-এ confirm + reason বাধ্যতামূলকই আছে; অ্যাপের form এখন bridge-এর একই protected-history নিয়মে reason চায় (active lot না থাকলেও CAMP নম্বর/binding থাকলে bypass নেই)।
+- Meta ID Matching OFF-ই আছে (legacy-page default অপরিবর্তিত), কোনো migration/data বদল নেই। Portable build নেই।
+
+---
+
 ## v2.8.11 — ভুল top-up merge + মালিকের manual access সর্বত্র (13 Dec 2026)
 
 **আগের সংস্করণ:** v2.8.10। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.8.11 / Android versionCode 53 (কোনো build marker নেই)।

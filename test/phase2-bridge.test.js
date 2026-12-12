@@ -213,10 +213,13 @@ check('set_total_spend: Meta-ID exact correction event; Paused settling needs re
   throwsCode(() => exec(db, 'set_total_spend', { metaCampaignId: '120001', metaAdAccountId: 'act_9', total: 25 }), 'reason-required');
   out = exec(db, 'set_total_spend', { metaCampaignId: '120001', metaAdAccountId: 'act_9', total: 25, reason: 'final settling spend' });
   assert.strictEqual(out.result.usedUsd, 25);
-  /* Automated spend to a Paused campaign goes to review. */
+  /* v2.8.12: automated spend to a Paused exact-bound campaign
+     reconciles the delta (late spend), never parks the full total. */
   out = exec(db, 'add_daily_spend', { date: '2026-12-13', metaCampaignId: '120001', metaAdAccountId: 'act_9', amount: 5 });
-  assert.strictEqual(out.result.unmatched, true);
-  assert.strictEqual(out.result.reason, 'not-running');
+  assert.strictEqual(out.result.unmatched, undefined);
+  assert.strictEqual(out.result.amountAddedUsd, 5);
+  assert.strictEqual(out.result.lateSpendAfterPause, true);
+  assert.strictEqual(out.result.usedUsd, 30);
 });
 
 check('add_topup: new lot, Due settled first, backdated needs approval, Completed blocked', () => {

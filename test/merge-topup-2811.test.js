@@ -1,5 +1,5 @@
 'use strict';
-/* v2.8.11 — safe merge of a mistaken top-up + owner manual access.
+/* v2.8.12 — safe merge of a mistaken top-up + owner manual access.
    Owner edit/delete/correct is never hard-blocked by financial
    history: confirmed + reason, append-only correction/reversal
    records, audit old/new, preserved history, retired CAMP numbers.

@@ -99,7 +99,7 @@ check('delete buttons are view-first: none on list rows/cards; Delete in the det
   assert.ok(fundFormSrc.includes('icon-only'), 'fund form footer delete is small icon-only');
   assert.ok(fundFormSrc.includes("'delCreditForm'") && fundFormSrc.includes("'delFundForm'"), 'fund form footer deletes a Credit entry or a fund load, by kind');
   // Confirm is kept on every delete path: fund via confirmBox,
-  // campaign/customer via owner-delete modal (confirm tick + reason, v2.8.11).
+  // campaign/customer via owner-delete modal (confirm tick + reason, v2.8.12).
   const fundIdx = appSrc.indexOf('delFund: async');
   assert.ok(fundIdx > 0 && appSrc.slice(fundIdx, fundIdx + 1000).includes('confirmBox'), 'confirm popup kept for delFund');
   assert.ok(appSrc.slice(fundIdx, fundIdx + 1000).includes("t('fund.delConfirm')"), 'confirm uses fund.delConfirm');

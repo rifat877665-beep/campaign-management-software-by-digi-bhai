@@ -750,7 +750,7 @@
             spendMatchMode: mode, matchMode: 'meta-id',
             warning: 'UNMATCHED — spend was NOT assigned to any campaign; it is held in the unmatched review area (' + r.reason + '). Fix the binding/mapping, then resolve_unmatched.'
           },
-          changed: true, outbox: r.changed || []
+          changed: !r.duplicate, outbox: r.changed || []
         };
       }
       const tx = r.tx;
@@ -765,6 +765,7 @@
           usedUsd: r2(after.used), remainingUsd: r2(after.remaining),
           status: after.status, dueBdt: r2(Math.max(0, -after.remaining) * Core.customerRate(db.settings)),
           overspend: after.remaining < -Core.EPS, duplicate: !!r.duplicate,
+          lateSpendAfterPause: !!r.lateSpend, /* v2.8.12 delta reconciled while Paused/Pending */
           spendMatchMode: mode, matchMode: 'meta-id',
           ...campaignSummaryFields(CM, tx)
         },
@@ -1647,6 +1648,7 @@
         assignedCampaignId: rec.assignedCampaignId || '',
         assignedExpenseEventId: rec.assignedExpenseEventId || '',
         amountUsd: r2(rec.amountUsd), reason: rec.reason,
+        assignedAmountUsd: (() => { const e = (db.expenseEvents || []).find(x => x.id === rec.assignedExpenseEventId); return e ? r2(e.amountUsd) : 0; })(),
         unmatchedPending: (db.unmatchedExpenses || []).filter(x => x.status === 'pending').length
       },
       changed: true, outbox: r.changed

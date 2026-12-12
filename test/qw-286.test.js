@@ -92,7 +92,7 @@ for (const [needle, label] of [
   ['tx.spendDate', 'R spend date choice'],
   ['tx.newLeft', 'R spend Left/Due preview'],
   ['dbSnapshot', 'S edit/new rollback snapshot'],
-  ['p2.ownerCorrectionHint', 'owner correction confirm+reason hint (v2.8.11)'],
+  ['p2.ownerCorrectionHint', 'owner correction confirm+reason hint (v2.8.12)'],
   ['metaCampaignName = String(d.metaCampaignName', 'S meta name-only save'],
   ['new campaign directly Carry Forward', 'S direct carry held credit'],
   ['carry-funded again', 'S carry-funded re-carry held'],
@@ -124,7 +124,7 @@ ok(!app.includes("startsWith('fallback-')"), 'W checksum fallback bypass closed'
 ok(!css.includes('body.dark'), 'W no dead body.dark selectors');
 ok(css.includes('[data-theme=dark] .btn.act-pause'), 'W dark pause variant');
 ok(css.includes(':focus-visible'), 'W focus-visible');
-/* v2.8.11 owner delete on BOTH paths: confirm+reason, never hard-blocked */
+/* v2.8.12 owner delete on BOTH paths: confirm+reason, never hard-blocked */
 ok(!app.includes('p2.blockedHistory'), 'delete not hard-blocked by history');
 ok((app.match(/ownerDeleteTx/g) || []).length >= 3, 'owner delete campaign paths');
 ok((app.match(/ownerDeleteCustomer/g) || []).length >= 3, 'owner delete customer paths');

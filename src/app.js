@@ -81,6 +81,7 @@ function backgroundRender() {
    profitVisible is the same pattern for the Dashboard Additional Profit
    section (v2.5.4) — clients sometimes see the screen. */
 let marginVisible = false, profitVisible = false, profitExpanded = false, lastView = 'dashboard';
+let detailMarginRevealed = false; /* v2.8.12 (i) reveal: in-memory only, resets on close/page change */
 /* v2.7.4 — Fund view sub-section: 'loads' (ফান্ড লোড) or 'credit'
    (ক্রেডিট খরচ). Module state like marginVisible — never persisted. */
 let fundSubTab = 'loads';
@@ -1118,7 +1119,7 @@ function render() {
   /* Leaving a page hides the margin again (privacy: clients must never see profit). */
   const pageChanged = view !== lastView;
   if (pageChanged) {
-    marginVisible = false; ui.showMarginColumn = false; profitVisible = false; profitExpanded = false; fundSubTab = 'loads'; lastView = view; /* v2.8.3: margin column re-hides on page change */
+    marginVisible = false; detailMarginRevealed = false; ui.showMarginColumn = false; profitVisible = false; profitExpanded = false; fundSubTab = 'loads'; lastView = view; /* v2.8.3: margin column re-hides on page change */
     /* Search state never persists across pages (v2.2.0 Phase B §8):
        পেজ ছাড়লেই খোঁজ মুছে যাবে — ফিরে এলে খালি সার্চের মৃত প্রান্ত নয়। */
     ui.cust = { q: '', status: '', filtersOpen: false, searchOpen: false };
@@ -2983,7 +2984,7 @@ function txForm(tx, presetCustomerId) {
   /* নতুন লেনদেনের আইডি ফর্ম খোলার সময়ই ঠিক হয় — যাতে সংরক্ষণের
      আগেও প্রুফ attach করা যায় (প্রুফ tx id দিয়ে বাঁধা থাকে)। */
   const formTxId = tx ? tx.id : C.uid();
-  const moneyHistory = !!(tx && Model && Model.hasLots(db, tx.id)); /* v2.8.11: history never locks owner editing */
+  const moneyHistory = !!(tx && Model && Model.hasProtectedHistory(db, tx)); /* v2.8.12: same protected-history trigger as bridge — no active-lots bypass */
   modal({
     onClose: () => { if (!tx && !db.tx.some(x=>x.id===formTxId)) { /* v2.8.6 (S) proof orphan cleanup on cancel */ proofList(formTxId).then(items=>items.forEach(p=>proofDelete(formTxId,p.id).catch(()=>{}))).catch(()=>{}); } },
     title: tx ? t('tx.edit') : t('tx.new'), wide: true,
@@ -3011,6 +3012,8 @@ function txForm(tx, presetCustomerId) {
       ${moneyHistory ? `<div class="full hint">${esc(t('p2.ownerCorrectionHint'))}</div><label class="full check-row"><input type="checkbox" name="correctionConfirm"><span>${esc(t('p2.ownerCorrection'))}</span></label><label class="full">${esc(t('p2.reason'))}<input name="correctionReason" placeholder="${esc(t('p2.correctionReasonRequired'))}"></label>` : ''}
       <div class="full preview" id="pv"></div></div>`,
     onOpen: ov => {
+      let formMarginRevealed = false; /* v2.8.12: resets every form open/close */
+      ov.addEventListener('click', e => { if (e.target.closest('[data-margin-info]')) { formMarginRevealed = !formMarginRevealed; pv(); } });
       const g = n => ov.querySelector(`[name=${n}]`);
       const pv = () => {
         const depSel = ov.querySelector('[name=depositType]');
@@ -3030,7 +3033,7 @@ function txForm(tx, presetCustomerId) {
           return;
         }
         const k = K({ paid: g('paid').value, rate: g('rate').value, marginPct: g('marginPct').value, marginExplicit: true, used: g('used').value });
-        ov.querySelector('#pv').innerHTML = `<div class="margin-tint"><small>${esc(t('tx.previewMargin'))}</small><b>${bdt(k.marginCost)}</b></div><div><small>${esc(t('tx.previewNet'))}</small><b>${bdt(k.net)}</b></div><div><small>${esc(t('tx.previewDollars'))}</small><b>${usd(k.dollars)}</b></div><div><small>${esc(t('tx.previewPerDollar'))}</small><b>${bdt(k.perDollarCommission)}</b></div>`;
+        ov.querySelector('#pv').innerHTML = `<div class="margin-tint"><small>${esc(t('tx.previewMargin'))} (${N(k.marginPct)}%) <button type="button" class="margin-info-btn" data-margin-info title="${esc(t('p2.marginInfo'))}" aria-label="${esc(t('p2.marginInfo'))}">ⓘ</button></small><b>${formMarginRevealed ? bdt(k.marginCost) : '৳•••'}</b>${formMarginRevealed ? `<small class="muted">${esc(t('p2.marginFormula').replace('{pct}', N(k.marginPct)))}</small>` : ''}</div><div><small>${esc(t('tx.previewNet'))}</small><b>${bdt(k.net)}</b></div><div><small>${esc(t('tx.previewDollars'))}</small><b>${usd(k.dollars)}</b></div><div><small>${esc(t('tx.previewPerDollar'))}</small><b>${bdt(k.perDollarCommission)}</b></div>`;
       };
       /* v2.7.1 — Carry Forward: a NEW campaign for a customer with
          held carried-forward dollars offers the deposit choice
@@ -3106,7 +3109,7 @@ function txForm(tx, presetCustomerId) {
       if (!comboOk) { toast(t('p2.invalidCombo'), true); return false; }
       if (tx && d.status === 'Carry Forward' && Model && lifeSel !== Model.lifecycleOf(tx) && Model.lifecycleOf(tx) !== 'Completed') { toast(t('p2.invalidCombo'), true); return false; }
       let ownerCorrection = false;
-      if (tx && Model && Model.hasLots(db, tx.id)) {
+      if (tx && Model && Model.hasProtectedHistory(db, tx)) {
         const moneyChanged = Math.abs((+d.paid||0)-(+tx.paid||0))>0.004 || Math.abs((+d.rate||0)-(+tx.rate||0))>0.0001 || Math.abs((+d.marginPct||0)-(+tx.marginPct||0))>0.0001 || Math.abs((+d.used||0)-(+tx.used||0))>0.004 || d.customerId !== tx.customerId;
         if (moneyChanged) {
           if (!d.correctionConfirm || !String(d.correctionReason || '').trim()) { toast(t('p2.correctionReasonRequired'), true); return false; }
@@ -3435,8 +3438,8 @@ function topUpForm(id) {
 function lifecycleAction(id, lifecycle) {
   const tx=db.tx.find(x=>x.id===id); if(!tx||!Model) return;
   const confirmKey = lifecycle === 'Paused' ? 'p2.confirmPause' : lifecycle === 'Running' ? 'p2.confirmResume' : lifecycle === 'Archived' ? 'p2.confirmArchive' : 'p2.confirmUnarchive';
-  modal({title:t('p2.lifecycle')+' — '+campLabelCode(tx),body:`<div class="form"><label class="full">${esc(t('p2.reason'))}<input name="reason"></label><label class="full check-row"><input type="checkbox" name="confirm"><span>${esc(t(confirmKey))}</span></label></div>`,
-  onSave:async d=>{if(!d.confirm){toast(t(confirmKey),true);return false;}const r=Model.setLifecycle(db,tx,lifecycle,{actor:actor(),confirmed:true,reason:String(d.reason||'').trim()||lifecycle});if(!r.ok){toast(r.error,true);return false;}if((lifecycle==='Archived'||lifecycle==='Completed')&&Alarm&&Alarm.cancel)Alarm.cancel(tx.id).catch(()=>{});await commit(t('p2.lifecycle')+': '+lifecycle,r.changed);}});
+  modal({title:t('p2.lifecycle')+' — '+esc(t(lifecycle==='Paused'?'p2.pause':lifecycle==='Running'?'p2.resume':lifecycle==='Archived'?'p2.archive':'p2.unarchive'))+' · '+campLabelCode(tx),body:`<div class="form"><label class="full">${esc(t('p2.reason'))}<input name="reason"></label><label class="full check-row"><input type="checkbox" name="confirm"><span>${esc(t(confirmKey))}</span></label></div>`,
+  onSave:async d=>{if(!d.confirm){toast(t(confirmKey),true);return false;}const r=Model.setLifecycle(db,tx,lifecycle,{actor:actor(),confirmed:true,reason:String(d.reason||'').trim()||lifecycle});if(!r.ok){toast(r.error,true);return false;}if((lifecycle==='Archived'||lifecycle==='Completed')&&Alarm&&Alarm.cancel)Alarm.cancel(tx.id).catch(()=>{});await commit(t('p2.lifecycle')+': '+t('status.'+lifecycle),r.changed);}});
 }
 function unmatchedReview() {
   const rows=(db.unmatchedExpenses||[]).slice().sort((a,b)=>String(b.receivedAt||b.createdAt).localeCompare(String(a.receivedAt||a.createdAt)));
@@ -3449,6 +3452,7 @@ function unmatchedResolve(id, action) {
   onSave:async d=>{if(!d.confirm||!String(d.reason||'').trim()){toast(t('p2.reasonRequired'),true);return false;}const modelAction=action==='duplicate'?'resolved-duplicate':action==='invalid'?'resolved-invalid-source':action; const existing=(db.expenseEvents||[]).find(e=>e.metaCampaignId===u.metaCampaignId); const r=Model.resolveUnmatched(db,u.id,{action:modelAction,campaignId:d.campaignId,existingExpenseEventId:existing?existing.id:'',confirmed:true,reason:String(d.reason).trim(),actor:actor()});if(!r.ok){toast(r.error,true);return false;}await commit(t('p2.unmatched'),r.changed);setTimeout(unmatchedReview,0);}});
 }
 function viewTxDetail(id) {
+  detailMarginRevealed = false; /* v2.8.12: masked again on every open */
   const tx = db.tx.find(x => x.id === id); if (!tx) return;
   const k = K(tx);
   const c = custById(tx.customerId);
@@ -3459,14 +3463,18 @@ function viewTxDetail(id) {
   const carriedAmt = (tx.carriedFrom && tx.carriedFrom.length ? tx.carriedFrom.reduce((s, x) => s + (+x.amount || 0), 0) : (+k.carriedIn || 0));
   modal({
     title: t('tx.viewTitle') + ' — ' + (c ? c.name : '') + ' · ' + campLabelCode(tx), wide: true, noFooter: true,
+    onClose: () => { detailMarginRevealed = false; },
+    onOpen: ov => { const btn = ov.querySelector('[data-margin-info]'); if (btn) btn.addEventListener('click', () => { detailMarginRevealed = !detailMarginRevealed; const amt = ov.querySelector('[data-margin-amount]'); if (amt) amt.textContent = detailMarginRevealed ? bdt(k.marginCost) : '৳•••'; const f = ov.querySelector('[data-margin-formula]'); if (f) { f.style.display = detailMarginRevealed ? '' : 'none'; const b = f.querySelector('b'); if (b) b.textContent = detailMarginRevealed ? bdt(k.marginCost) : ''; } }); },
     body: `<div class="list">
       <div class="it"><span>${esc(t('p2.campaign'))}</span><b>${esc(campLabelCode(tx))}</b></div>
       <div class="it"><span>${esc(t('common.date'))}</span><b>${fdate(tx.date)}</b></div>
       <div class="it"><span>${esc(t('common.page'))}</span><b>${esc(tx.page || '')}${tx.country?' · '+esc(tx.country):''}</b></div>
-      <div class="it"><span>${esc(t('p2.lifecycle'))} / ${esc(t('p2.settlement'))}</span><b>${esc(tx.status==='Pending'?t('status.Pending'):t('status.'+(Model?Model.lifecycleOf(tx):tx.status)))} / ${settleBadge(tx, k)}</b></div>
+      <div class="it"><span>${esc(t('p2.lifecycle'))}</span><b>${esc(tx.status==='Pending'?t('status.Pending'):t('status.'+(Model?Model.lifecycleOf(tx):tx.status)))}</b></div>
+      <div class="it"><span>${esc(t('p2.settlement'))}</span><b>${settleBadge(tx, k)}</b></div>
       <div class="it"><span>${esc(t('p2.metaBinding'))}</span><b>${tx.metaBindingStatus==='active'?esc(t('p2.bound'))+' · '+esc(tx.metaCampaignId||'')+' · '+esc(tx.metaAdAccountId||''):esc(t('p2.unbound'))}</b></div>
       <div class="it"><span>${esc(t('cust.paid'))}</span><b>${bdt(k.paid)}</b></div>
-      <div class="it margin-tint"><span>${esc(t('tx.marginCol'))}</span><b>${bdt(k.marginCost)} (${N(k.marginPct)}%)</b></div>
+      <div class="it margin-tint"><span>${esc(t('tx.marginCol'))} (${N(k.marginPct)}%) <button type="button" class="margin-info-btn" data-margin-info title="${esc(t('p2.marginInfo'))}" aria-label="${esc(t('p2.marginInfo'))}">ⓘ</button></span><b data-margin-amount>${detailMarginRevealed ? bdt(k.marginCost) : '৳•••'}</b></div>
+      <div class="it margin-formula" data-margin-formula style="display:${detailMarginRevealed ? '' : 'none'}"><span class="muted">${esc(t('p2.marginFormula').replace('{pct}', N(k.marginPct)))}</span><b>${detailMarginRevealed ? bdt(k.marginCost) : ''}</b></div>
       <div class="it"><span>${esc(t('tx.rateCol'))}</span><b>৳${N(k.rate)}</b></div>
       <div class="it"><span>${esc(t('tx.dollarsCol'))}</span><b>${usd(k.dollars)}</b></div>
       <div class="it"><span>${esc(t('tx.usedCol'))}</span><b>${usd(k.usedShown)} ${txUsedPctHtml(k)}</b></div>
@@ -3478,7 +3486,7 @@ function viewTxDetail(id) {
     ${Model&&Model.campaignLots(db,tx.id).length?`<details style="margin-top:14px"><summary><b>${esc(t('p2.depositLots'))}</b> <small class="muted">${esc(t('audit.openHint'))}</small></summary><div class="list">${Model.lotBalances(db,tx.id).lots.map(r=>`<div class="it"><span>#${r.lot.lotSequence} · ${esc(r.lot.kind)} · ${fdate(r.lot.date)} <small class="muted">${bdt(r.lot.paidBdt)} · ${N(r.lot.marginPct||0)}% · ৳${N(r.lot.rate)}</small></span><b>${usd(r.remaining)} / ${usd(r.lot.dollars)}</b></div>`).join('')}</div></details>`:''}
     ${Model&&Model.campaignEvents(db,tx.id).length?`<details style="margin-top:14px"><summary><b>${esc(t('p2.expenseHistory'))}</b> <small class="muted">${esc(t('audit.openHint'))}</small></summary><div class="list">${Model.campaignEvents(db,tx.id).slice(-20).reverse().map(e=>`<div class="it"><span>${fdate(e.date)} · ${esc(e.kind)} <small class="muted">${esc(e.reason||'')}</small></span><b>${usd(e.amountUsd)} → ${usd(e.totalAfterUsd)}</b></div>`).join('')}${Model.campaignEvents(db,tx.id).length>20?`<div class="it muted">${esc(t('common.moreHistory'))} (${Model.campaignEvents(db,tx.id).length})</div>`:''}</div></details>`:''}
     ${(db.auditEvents||[]).filter(e=>e.campaignId===tx.id).length?`<details style="margin-top:14px"><summary><b>${esc(t('p2.auditSynced'))}</b> <small class="muted">${esc(t('audit.openHint'))}</small></summary><div class="list">${(db.auditEvents||[]).filter(e=>e.campaignId===tx.id).slice(-20).reverse().map(e=>`<div class="it"><span>${esc(auditActLabel(e.action))} <small class="muted">${esc(e.reason||'')}</small></span><small>${esc(String(e.at||'').slice(0,16).replace('T',' '))}</small></div>`).join('')}${(db.auditEvents||[]).filter(e=>e.campaignId===tx.id).length>20?`<div class="it muted">${esc(t('common.moreHistory'))}</div>`:''}</div></details>`:''}
-    <div class="row no-print tx-detail-actions">${tx.status !== 'Completed' && tx.status !== 'Carry Forward' && tx.lifecycleStatus !== 'Archived' ? `<button class="btn pri sm" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button><button class="btn sm act-total" data-act="setTotalSpend" data-id="${tx.id}">${esc(t('tx.setTotalSpend'))}</button><button class="btn sm act-profile" data-act="topUp" data-id="${tx.id}">${esc(t('p2.topUp'))}</button>` : ''}${Model&&Model.lifecycleOf(tx)==='Running'&&tx.status!=='Pending'?`<button class="btn sm act-pause" data-act="lifecycle" data-id="${tx.id}" data-life="Paused">${esc(t('p2.pause'))}</button>`:''}${Model&&tx.lifecycleStatus==='Paused'&&tx.status!=='Pending'?`<button class="btn sm act-profile" data-act="lifecycle" data-id="${tx.id}" data-life="Running">${esc(t('p2.resume'))}</button>`:''}${(tx.status==='Completed'||tx.status==='Carry Forward')&&Model&&Model.lifecycleOf(tx)!=='Archived'?`<button class="btn sm act-archive" data-act="lifecycle" data-id="${tx.id}" data-life="Archived">${esc(t('p2.archive'))}</button>`:''}${Model&&Model.lifecycleOf(tx)==='Archived'?`<button class="btn sm act-profile" data-act="lifecycle" data-id="${tx.id}" data-life="Completed">${esc(t('p2.unarchive'))}</button>`:''}<button class="btn sm" data-act="viewNote" data-id="${tx.id}">${ic('note')} ${esc(t('tx.viewNote'))}</button><button class="btn sm act-total" data-act="receipt" data-id="${tx.id}">${ic('receipt')} ${esc(t('profile.receipt'))}</button><button class="btn sm act-view" data-act="editTx" data-id="${tx.id}">${ic('edit')} ${esc(t('common.edit'))}</button><button class="btn sm danger icon-only" data-act="delTx" data-id="${tx.id}" title="${esc(t('common.delete'))}" aria-label="${esc(t('common.delete'))}">${ic('trash')}</button></div>`
+    <div class="row no-print tx-detail-actions">${Model&&Model.lifecycleOf(tx)==='Running'&&tx.status!=='Pending'?`<button class="btn pri sm act-pause" data-act="lifecycle" data-id="${tx.id}" data-life="Paused">${esc(t('p2.pause'))}</button>`:''}${Model&&tx.lifecycleStatus==='Paused'&&tx.status!=='Pending'?`<button class="btn pri sm act-resume" data-act="lifecycle" data-id="${tx.id}" data-life="Running">${esc(t('p2.resume'))}</button>`:''}${tx.status !== 'Completed' && tx.status !== 'Carry Forward' && tx.lifecycleStatus !== 'Archived' ? `<button class="btn pri sm" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button><button class="btn sm act-total" data-act="setTotalSpend" data-id="${tx.id}">${esc(t('tx.setTotalSpend'))}</button><button class="btn sm act-profile" data-act="topUp" data-id="${tx.id}">${esc(t('p2.topUp'))}</button>` : ''}${(tx.status==='Completed'||tx.status==='Carry Forward')&&Model&&Model.lifecycleOf(tx)!=='Archived'?`<button class="btn sm act-archive" data-act="lifecycle" data-id="${tx.id}" data-life="Archived">${esc(t('p2.archive'))}</button>`:''}${Model&&Model.lifecycleOf(tx)==='Archived'?`<button class="btn sm act-profile" data-act="lifecycle" data-id="${tx.id}" data-life="Completed">${esc(t('p2.unarchive'))}</button>`:''}<button class="btn sm" data-act="viewNote" data-id="${tx.id}">${ic('note')} ${esc(t('tx.viewNote'))}</button><button class="btn sm act-total" data-act="receipt" data-id="${tx.id}">${ic('receipt')} ${esc(t('profile.receipt'))}</button><button class="btn sm act-view" data-act="editTx" data-id="${tx.id}">${ic('edit')} ${esc(t('common.edit'))}</button><button class="btn sm danger icon-only" data-act="delTx" data-id="${tx.id}" title="${esc(t('common.delete'))}" aria-label="${esc(t('common.delete'))}">${ic('trash')}</button></div>`
   });
 }
 /* v2.5.7 (item 25) — ফান্ড এন্ট্রির বিস্তারিত ভিউ: Edit/Delete এখানেই। */
@@ -3824,7 +3832,7 @@ async function viewSettings(v, top) {
     <div class="about-text"><h3 class="flush mb-sm">${esc(t('set.aboutTitle'))}</h3>
     <p class="muted flush lh">${esc(t('app.full'))}</p></div></div>
     <details class="mt-sm"><summary>${esc(t('set.aboutMore'))}</summary><p class="lh">${esc(t('set.aboutGuide'))}</p></details>
-    <div class="row mt center-y"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.8.11')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint mt">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
+    <div class="row mt center-y"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.8.12')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint mt">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
     ${updaterState.downloading ? `<div class="row mt center-y"><progress id="updProgress" max="100" value="0" style="flex:1;height:14px"></progress><span id="updProgressTxt" class="muted">${esc(t('upd.downloading'))}</span></div>` : ''}
     <div id="updaterResult" class="hint mt">${updaterResultHtml()}</div>
     ${updaterState.downloadedPath && String(updaterState.downloadedPath).startsWith('browser:') ? `<p class="hint">${esc(t('upd.browserDownloading'))}</p>` : (updaterState.downloadedPath ? `<p class="hint">${esc(t('upd.manualFile'))}: ${esc(updaterState.downloadedPath)}<br>${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : (updaterState.status === 'available' ? `<p class="hint">${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : ''))}
@@ -3968,7 +3976,7 @@ async function viewSettings(v, top) {
   <section class="card diag-mini set-diag"><details><summary><b>${esc(t('diag.title'))}</b></summary>
     <p class="muted mt lh" id="diagLine">${esc(diagLineText())}</p>
     <div class="list">
-    <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.8.11')}</b></div>
+    <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.8.12')}</b></div>
     <div class="it"><span>Device ID</span><span><code>${esc(shortDevId)}</code> <button class="btn sm" data-act="copyDeviceId">${esc(t('set.copyId'))}</button></span></div>
     <div class="it"><span>${esc(t('sync.pendingLabel'))}</span><b>${esc(String(st.pending))}</b></div>
     ${lastSyncError ? `<div class="it"><span>${esc(t('sync.errorReason'))}</span><span style="text-align:right;word-break:break-word">${esc(lastSyncError)}</span></div>` : ''}

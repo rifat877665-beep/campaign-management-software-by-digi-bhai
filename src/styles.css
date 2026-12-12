@@ -1328,3 +1328,7 @@ td.act.cust-act{justify-content:flex-end;width:176px;min-width:176px;max-width:1
 td.act.cust-act .act-slot{width:0;min-width:0}
 [data-theme=dark] .badge.b-New{background:rgba(59,130,246,.28);color:#93c5fd}
 .form input[type=checkbox],.form input[type=radio]{align-self:flex-start}
+/* v2.8.12 margin (i) reveal button */
+.margin-info-btn{all:unset;cursor:pointer;font-size:15px;line-height:1;color:var(--brand);padding:4px 6px;border-radius:50%;vertical-align:middle}
+.margin-info-btn:hover{background:rgba(0,108,255,.12)}
+.margin-info-btn:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
