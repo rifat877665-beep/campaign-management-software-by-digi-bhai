@@ -124,10 +124,10 @@ check('item 29/37: sortCustRows does not mutate the input and customerActiveSumm
 
 /* ---------- Item 28: Completed customer bar is blue 100% (not green 0%) ---------- */
 check('item 28: usedPct(Complete) is 100% blue even when received is $0 (active-only summary)', () => {
-  assert.ok(appSrc.includes("if (complete) return { text: '100%', cls: 'b' };"), 'usedPct returns 100%/blue for Complete first');
+  assert.ok(appSrc.includes("if (complete) return { text: '100%', cls: 'b'"), 'usedPct returns 100%/blue for Complete first');
   const cards = fnBody(appSrc, 'function custCards()');
   assert.ok(cards.includes("const pct = s.status === 'Completed' ? 100 :"), 'customer card forces 100% for a Completed customer');
-  assert.ok(cards.includes("class=\"pbar ${q.cls || 'g'}\""), 'card bar uses the usedPct class (b = blue for Completed)');
+  assert.ok(cards.includes("pbar ${q.cls || 'g'}"), 'card bar uses the usedPct class (b = blue for Completed)');
 });
 check('item 26/27: customer card has no Delete in front; Completed card has no spend buttons, only WhatsApp + View', () => {
   const cards = fnBody(appSrc, 'function custCards()');

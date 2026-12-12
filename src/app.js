@@ -2583,14 +2583,14 @@ function custCards() {
     const q = usedPct(s.usedShown, s.received, s.status === 'Completed');
     /* v2.5.8, item 28 — fully-Completed কাস্টমারের বার নীল 100%:
        active-only summary-তে received $0 বলে pct 0% হিসাব হতো। */
-    const pct = s.status === 'Completed' ? 100 : (s.received > 0 ? Math.max(0, Math.min(100, s.usedShown / s.received * 100)) : 0);
+    const pct = s.status === 'Completed' ? 100 : (s.received > 0 ? Math.max(0, s.usedShown / s.received * 100) : 0);
     const lt = latestTx(c.id), nt = latestNotedTx(c.id);
     return `<article class="pcard${s.status === 'Completed' ? ' tx-completed' : ''}">
     <div class="pc-row1"><b class="pc-name">${esc(c.name)}</b><span class="pc-row1-right">${nt ? `<button class="icon-btn" data-act="viewNote" data-id="${nt.id}" title="${esc(t('tx.viewNote'))}" aria-label="${esc(t('tx.viewNote'))}">${ic('note')}</button>` : ''}${badge(s.status)}</span></div>
     <div class="pc-row2">${esc(custCode(c))} · ${esc([...new Set(db.tx.filter(tx=>tx.customerId===c.id).map(tx=>tx.page).filter(Boolean))].join(', ') || c.page || t('profile.noPage'))}</div>
     ${c.phone ? `<div class="pc-row2">${esc(c.phone)}</div>` : ''}
     <div class="pc-money"><div><small class="muted">${esc(t('cust.remaining'))}</small><br><b class="amt ${negCls(s.remaining)}">${usd(s.remaining)}</b></div><div class="pc-sub"><span>${esc(t('cust.received'))} ${usd(s.received)}</span><span>${esc(t('cust.used'))} ${usd(s.usedShown)}${s.received > 0 ? ' · ' + q.text : ''}</span></div></div>
-    <div class="pbar-wrap"><div class="pbar ${q.cls || 'g'}"><i style="width:${pct.toFixed(0)}%"></i></div><small>${pct.toFixed(0)}% ${esc(t('tx.spentCol'))}</small></div>
+    <div class="pbar-wrap"><div class="pbar ${q.cls || 'g'}${q.over ? ' over' : ''}"><i style="width:${Math.min(100,pct).toFixed(0)}%"></i></div><small>${pct.toFixed(0)}% ${esc(t('tx.spentCol'))}</small></div>
     <div class="pc-actions">${db.tx.some(tx=>tx.customerId===c.id && tx.status!=='Completed' && tx.status!=='Carry Forward') ? `<button class="btn pri" data-act="pickSpend" data-id="${c.id}" data-mode="total">${esc(t('tx.setTotalSpend'))}</button><button class="btn" data-act="pickSpend" data-id="${c.id}" data-mode="add">${esc(t('tx.addSpend'))}</button>` : (!lt ? `<button class="btn pri" data-act="newTx">+ ${esc(t('tx.new'))}</button>` : '')}${c.phone ? `<button class="btn wa" data-act="wa" data-id="${c.id}">${ic('chat')} WhatsApp</button>` : ''}</div>
     <div class="pc-actions"><button class="btn" data-act="profile" data-id="${c.id}">${ic('eye')} ${esc(t('common.view'))}</button></div>
     <div class="pc-proof"><button class="btn sm" data-act="viewCustProofs" data-id="${c.id}" style="display:none">${ic('clip')} <span data-proof-for-cust="${c.id}"></span> ${esc(t('profile.proofs'))}</button></div>
@@ -2734,10 +2734,10 @@ function usedPct(used, received, complete) {
   /* v2.5.8, item 28 — Completed মানে 100% নীল, received $0 হলেও
      (fully-Completed কাস্টমারের active-only summary-তে received $0
      হয় — v2.5.7 item 5 — তবু বার সবুজ 0% দেখানো যাবে না)। */
-  if (complete) return { text: '100%', cls: 'b' };
+  if (complete) return { text: '100%', cls: 'b', over: false, real: 100 };
   if (!(received > 0)) return { text: '—', cls: '' };
   const p = used / received * 100;
-  return { text: p.toFixed(0) + '%', cls: p < 80 ? 'g' : p < 100 ? 'a' : 'r' };
+  return { text: p.toFixed(0) + '%', cls: p < 80 ? 'g' : p < 100 ? 'a' : 'r', over: p > 100, real: p };
 }
 const usedPctHtml = (used, received, sep, complete) => { const q = usedPct(used, received, complete); return `<span class="used-pct ${q.cls}">${sep === undefined ? '· ' : sep}${q.text}</span>`; };
 /* v2.8.2 — Used cell: fixed standard track width, $ amount and %
@@ -2746,7 +2746,7 @@ const usedPctHtml = (used, received, sep, complete) => { const q = usedPct(used,
 function usedCellHtml(used, received, complete) {
   const q = usedPct(used, received, complete);
   const pct = complete ? 100 : (received > 0 ? Math.max(0, Math.min(100, used / received * 100)) : 0);
-  return `<div class="used-cell"><span class="used-amt">${usd(used)}</span><span class="used-pct ${q.cls}">${q.text}</span><div class="pbar ${q.cls || 'g'}"><i style="width:${pct.toFixed(0)}%"></i></div></div>`;
+  return `<div class="used-cell"><span class="used-amt">${usd(used)}</span><span class="used-pct ${q.cls}">${q.text}</span><div class="pbar ${q.cls || 'g'}${q.over ? ' over' : ''}" title="${q.over ? q.text : '' }"><i style="width:${pct.toFixed(0)}%"></i></div></div>`;
 }
 /* v2.5.5 — Complete = done (live): NO Settle button, NO Settled state.
    A Completed order's leftover is Additional Profit automatically, so
@@ -2758,7 +2758,7 @@ function settleBadge(tx, k) {
   if (k.status === 'Due') return badge('Due');
   return badge(k.status);
 }
-function spentPctOf(k) { return k.dollars > 0 ? Math.max(0, Math.min(100, k.usedShown / k.dollars * 100)) : 0; }
+function spentPctOf(k) { return k.complete ? 100 : (k.dollars > 0 ? Math.max(0, k.usedShown / k.dollars * 100) : 0); }
 function spentBarClsOf(k) { if (k.complete) return 'b'; const q = usedPct(k.usedShown, k.dollars); return q.cls || 'g'; }
 function txUsedPctHtml(k) { return usedPctHtml(k.usedShown, k.dollars, undefined, k.complete); }
 
@@ -2829,7 +2829,7 @@ function txCards() {
     <div class="pc-row1"><b class="pc-name">${esc(custName(tx.customerId))} · ${esc(campName(tx))}</b><span class="muted pc-date">${fdate(tx.date)}</span></div>
     <div class="pc-row2">${esc(tx.campaignName && tx.campaignName !== campCode(tx) ? campCode(tx) + ' · ' : '')}${esc(truncWords(tx.page || '', 4))}${tx.country?' · '+esc(tx.country):''} · ${esc(Model?Model.lifecycleOf(tx):tx.status)}${tx.metaBindingStatus==='active'?' · '+esc(t('p2.bound')):''}</div>
     <div class="pc-money"><div class="pc-amounts"><span>${bdt(k.paid)} → ${usd(k.dollars)}</span><span class="muted">${esc(t('tx.usedCol'))} ${usd(k.usedShown)}</span></div><div class="pc-remaining"><small class="muted">${esc(t('tx.leftCol'))}</small><br><b class="amt ${negCls(k.remaining)}">${usd(k.remaining)}</b></div></div>
-    <div class="pbar-wrap"><div class="pbar ${spentBarClsOf(k)}"><i style="width:${pct.toFixed(0)}%"></i></div><small>${k.complete ? `<span class="used-pct b">${pct.toFixed(0)}%</span>` : pct.toFixed(0) + '%'} · ${settleBadge(tx, k)}</small></div>
+    <div class="pbar-wrap"><div class="pbar ${spentBarClsOf(k)}${pct > 100 ? ' over' : ''}"><i style="width:${Math.min(100,pct).toFixed(0)}%"></i></div><small>${k.complete ? `<span class="used-pct b">${pct.toFixed(0)}%</span>` : pct.toFixed(0) + '%'} · ${settleBadge(tx, k)}</small></div>
     <!-- v2.5.7 (items 17+25) — ONE action row: View first; spend buttons only for active orders (Completed-এ আর খরচ নেই); Edit/Delete শুধু View-এর ভেতরে। -->
     <div class="pc-actions"><button class="btn" data-act="viewTx" data-id="${tx.id}">${ic('eye')} ${esc(t('common.view'))}</button>${tx.status !== 'Completed' && tx.status !== 'Carry Forward' ? `<button class="btn" data-act="setTotalSpend" data-id="${tx.id}">${esc(t('tx.setTotalSpend'))}</button><button class="btn" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button>` : ''}<button class="btn sm icon-only" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}" aria-label="${esc(t('tx.viewNote'))}">${ic('note')}</button><button class="btn sm icon-only" data-act="profile" data-id="${tx.customerId}" title="${esc(t('common.viewProfile'))}" aria-label="${esc(t('common.viewProfile'))}">${ic('user')}</button>${alarmBtnHtml(tx)}<button class="btn" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">${ic('clip')}</button></div>
   </article>`;

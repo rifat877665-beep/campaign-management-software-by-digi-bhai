@@ -151,3 +151,13 @@ check('282.9 clean version 2.8.2 / code 44, no fix marker anywhere in UI', () =>
 });
 
 console.log('ui-fix-282 tests passed (' + passed + ' checks)');
+// 282.10 overspend: real % uncapped (101%+), bar over-full striped state
+{
+  const app = fs.readFileSync(path.join(__dirname, '..', 'src', 'app.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'styles.css'), 'utf8');
+  assert.ok(app.includes('over: p > 100'), 'usedPct flags overspend');
+  assert.ok(!app.includes('Math.min(100, k.usedShown / k.dollars'), 'spentPctOf not capped');
+  assert.ok(!app.includes('Math.min(100, s.usedShown / s.received'), 'custCards pct not capped');
+  assert.ok(css.includes('.pbar.over'), 'over-full bar style');
+  console.log('PASS 282.10 overspend real % + over-full bar');
+}

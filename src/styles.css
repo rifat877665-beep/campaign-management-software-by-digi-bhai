@@ -944,3 +944,8 @@ td.act .btn.icon-only{min-width:0;width:auto}
   .pc-actions .btn{flex-basis:92px}
 }
 @media(min-width:1100px) and (max-width:1400px){.kpi b{font-size:20px}}
+
+/* v2.8.2 overspend: bar full + striped red overflow state, real % text uncapped */
+.pbar.over{outline:2px solid #d92d20;outline-offset:1px}
+.pbar.over i{background:repeating-linear-gradient(45deg,#d92d20 0 8px,#ff6b5e 8px 16px)}
+.used-pct.r{color:#ff6b5e;font-weight:700}
