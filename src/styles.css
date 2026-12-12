@@ -1318,3 +1318,13 @@ html[lang=bn] .btn,html[lang=bn] .badge{line-height:1.45}
 .tablewrap{min-height:0}
 .rep-card td.act{width:236px;min-width:236px;max-width:236px}
 .compact-table td.act{width:236px;min-width:236px;max-width:236px}
+
+/* v2.8.10 verifier-loop fixes */
+.form input[type=checkbox],.form input[type=radio]{width:auto;max-width:none;flex:none}
+td.status-col,th.status-col{min-width:96px}
+.tablewrap table{min-width:1000px}
+.recent-wrap table.recent-table{min-width:880px}
+td.act.cust-act{justify-content:flex-end;width:176px;min-width:176px;max-width:176px}
+td.act.cust-act .act-slot{width:0;min-width:0}
+[data-theme=dark] .badge.b-New{background:rgba(59,130,246,.28);color:#93c5fd}
+.form input[type=checkbox],.form input[type=radio]{align-self:flex-start}
