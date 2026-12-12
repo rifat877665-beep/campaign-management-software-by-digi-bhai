@@ -879,6 +879,9 @@
     if (lifecycle === 'Archived' && !(tx.status === 'Completed' || tx.status === 'Carry Forward')) return { ok: false, error: 'archive-requires-completed' };
     if (!o.confirmed && lifecycle === 'Archived') return { ok: false, error: 'confirmation-required' };
     tx.lifecycleStatus = lifecycle;
+    /* v2.8.6 (S): archiving/completing closes the alarm RECORD too,
+       not only the OS schedule — a Carry archive must never ring. */
+    if ((lifecycle === 'Archived' || lifecycle === 'Completed') && tx.alarm && tx.alarm.enabled) tx.alarm.enabled = false;
     if (lifecycle === 'Completed' && tx.status !== 'Carry Forward') tx.status = 'Completed';
     if (lifecycle === 'Running' && tx.status === 'Completed') tx.status = 'Running';
     let changed = [{ type: 'tx', id: tx.id }];

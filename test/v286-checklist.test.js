@@ -60,7 +60,7 @@ ok(css.includes('--gap:14px') && css.includes('.kpi .sub{min-height'), 'F: spaci
 
 /* G filter clarity + overspend real % */
 ok(js.includes("f.status === 'Paused' ? (tx.lifecycleStatus === 'Paused' && tx.status !== 'Pending')"), 'G/I: Paused filter excludes Pending');
-ok(js.includes("f.status === 'Active' ? (k.status === 'Active' && tx.lifecycleStatus !== 'Paused')"), 'G: Active filter excludes Paused');
+ok(js.includes("f.status === 'Active' ? ((k.status === 'Active' || k.status === 'Due') && tx.lifecycleStatus !== 'Paused')"), 'G/T: Active filter excludes Paused, includes Due');
 ok(js.includes('complete && !(received > 0 && used > received + 0.005)'), 'G: completed overspend shows real %');
 
 /* H form/lifecycle/carry */

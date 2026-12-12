@@ -220,7 +220,7 @@ check('Dashboard Additional Profit section: total + applied + outstanding, eye-m
 
 /* ---------- 3. One Completed status: no Settled pseudo-option, no edit lock ---------- */
 check('status dropdown is exactly Running / Completed / Pending / Due / Carry Forward; Completed txs are NOT locked; no settled branch in the save', () => {
-  const form = fnBody(appSrc, 'function txForm(tx)');
+  const form = fnBody(appSrc, 'function txForm(tx, presetCustomerId)');
   assert.ok(form.includes("['Running', 'Completed', 'Pending', 'Due', 'Carry Forward']"), 'dropdown options are Running, Completed, Pending, Due, Carry Forward only');
   assert.ok(!form.includes("'Settled'"), 'no Settled pseudo-option in the edit form');
   assert.ok(!form.includes('isSettled'), 'no settled lock in the edit form');

@@ -152,8 +152,11 @@
      চলে — Running/Pending-এর অ্যালার্ম ভুল করে কখনো বন্ধ হবে না।
      tx.alarm.enabled=false করে দেয়; true ফিরলে কলার প্লাগইন cancel
      + commit করবে। (কখনো Completed transaction-এর অ্যালার্ম বাজবে না।) */
+  function alarmBlocked(tx) {
+    return !tx || tx.status === 'Completed' || tx.status === 'Carry Forward' || tx.lifecycleStatus === 'Archived';
+  }
   function applyCompleted(tx) {
-    if (!tx || tx.status !== 'Completed') return false;
+    if (!alarmBlocked(tx)) return false;
     if (!tx.alarm || typeof tx.alarm !== 'object') return false;
     if (tx.alarm.enabled !== true) return false;
     tx.alarm.enabled = false;
@@ -298,7 +301,7 @@
       var tx = txs[i];
       var a = normalizeAlarm(tx.alarm);
       if (!a || !a.enabled) continue;
-      if (tx.status === 'Completed') {
+      if (alarmBlocked(tx)) { /* v2.8.6 (S): Carry/Archived alarms never ring either */
         /* Completed — অটো-বাতিল (প্লাগইন cancel + ফ্ল্যাগ নামানো;
            ফ্ল্যাগ নামানোটা কলার commit করে)। */
         await cancel(tx.id);
@@ -332,6 +335,7 @@
     payload: payload,
     isMissed: isMissed,
     applyCompleted: applyCompleted,
+    alarmBlocked: alarmBlocked,
     getPlugin: getPlugin,
     isNativeAlarmAvailable: isNativeAlarmAvailable,
     ensureActionTypes: ensureActionTypes,

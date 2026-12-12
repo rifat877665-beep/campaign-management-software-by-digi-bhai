@@ -11,6 +11,8 @@
     update: "আসসালামু আলাইকুম {name}, আপনার '{page}' পেইজের ক্যাম্পেইন আপডেট: মোট প্রাপ্ত ${received}, ব্যবহৃত ${used} এবং অবশিষ্ট ব্যালেন্স ${remaining} (স্ট্যাটাস: {status})। ধন্যবাদ।",
     due: "আসসালামু আলাইকুম {name}, আপনার '{page}' পেইজের অ্যাড ক্যাম্পেইনের ${due} বকেয়া (Due) রয়েছে। আপনার ডিউ খুব জরুরি পরিশোধ করার জন্য অনুরোধ করা গেল। ধন্যবাদ।",
     paused: "আসসালামু আলাইকুম {name}, বিশেষ কোনো কারণে আপনার '{page}' পেইজের ক্যাম্পেইনটি এখন বন্ধ আছে। দয়া করে {owner} এর সাথে যোগাযোগ করুন। ধন্যবাদ।",
+    /* v2.8.6 (R): Pending is NOT paused/closed — its own wording. */
+    pending: "আসসালামু আলাইকুম {name}, আপনার '{page}' পেইজের ক্যাম্পেইনটি এখন Pending অবস্থায় আছে — চালু হলেই আমরা জানিয়ে দেবো। ধন্যবাদ।",
     /* v2.1.5: নতুন ৩টি টেমপ্লেট — কম ব্যালেন্সের সতর্কতা, ক্যাম্পেইন সম্পন্ন, পেমেন্ট পাওয়া গেছে।
        শুধু টেক্সট; কোনো গণিত বদলানো হয়নি। {name} {page} {received} {used} {remaining} {due} {status} চলকগুলো আগের মতোই। */
     lowbalance: "আসসালামু আলাইকুম {name}, আপনার '{page}' পেইজের ক্যাম্পেইনের ব্যালেন্স কমে গেছে — অবশিষ্ট ${remaining}। ক্যাম্পেইন চালু রাখতে দয়া করে টপ-আপ করুন। ধন্যবাদ।",
@@ -193,17 +195,22 @@
      normalised number; invalid candidates dropped. */
   function waNumbersFor(c) {
     const out = [], seen = new Set();
-    const push = raw => {
+    const push = (raw, source, label) => {
       if (!waNumberValid(raw)) return;
       const n = waNumber(raw);
       if (seen.has(n)) return;
-      seen.add(n); out.push({ raw: String(raw).trim(), number: n });
+      seen.add(n); out.push({ raw: String(raw).trim(), number: n, source: source || 'primary', label: label || '' });
     };
     if (c) {
-      push(c.phone);
+      push(c.phone, 'primary', '');
       const note = String(c.note || '');
-      const found = note.match(/\+?880[\s-]?1[3-9][0-9\s-]{8,11}|\b01[3-9][0-9\s-]{8,10}\b/g) || [];
-      found.forEach(push);
+      const re = /\+?880[\s-]?1[3-9][0-9\s-]{8,11}|\b01[3-9][0-9\s-]{8,10}\b/g;
+      let m;
+      while ((m = re.exec(note))) {
+        const lineStart = note.lastIndexOf('\n', m.index) + 1;
+        const label = note.slice(lineStart, m.index).replace(/[\s:\-–—]+$/, '').trim().slice(0, 60);
+        push(m[0], 'note', label);
+      }
     }
     return out;
   }
@@ -506,7 +513,7 @@
     let paid = 0, received = 0, used = 0, usedShown = 0, margin = 0, remaining = 0;
     /* v2.7.0 — Carry Forward অর্ডারও Completed-এর মতোই list-এ 0:
        held/বাইরে যাওয়া ডলার চলমান হিসাব নয়। */
-    for (const t of db.tx.filter(t => t.customerId === c.id && t.status !== 'Completed' && t.status !== 'Carry Forward')) {
+    for (const t of db.tx.filter(t => t.customerId === c.id && t.status !== 'Completed' && t.status !== 'Carry Forward' && t.lifecycleStatus !== 'Archived')) { /* v2.8.6 (Q) archived never adds to Customers remaining */
       const k = calcTx(t, db.settings);
       paid += k.paid; received += k.dollars; used += k.used; usedShown += k.usedShown; margin += k.marginCost;
       remaining += k.remaining;
@@ -524,7 +531,8 @@
     const s = calcTx(tx).status;
     if (s === 'Due') return 0;
     if (s === 'Pending') return 1;
-    if (s === 'Active' || s === 'Running') return 2;
+    if (tx.lifecycleStatus === 'Archived') return 4; /* v2.8.6 (T) Archived separate, last */
+    if (s === 'Active' || s === 'Running') return tx.lifecycleStatus === 'Paused' ? 2.5 : 2; /* Paused own group */
     return 3; /* Completed + Carry Forward (done — সবার নিচে) */
   }
   function sortTxByStatus(rows) {
@@ -1096,28 +1104,44 @@
   }
   function waTypeFor(db, c, kind, tx) {
     if (kind === 'welcome') return 'welcome';
-    const explicit = ['due', 'paused', 'started', 'completed', 'carryforward'];
-    if (explicit.includes(kind)) return kind;
-    if (tx) {
-      const k = calcTx(tx, db.settings);
-      if (k.remaining < -EPS) return 'due';
-      if (tx.status === 'Completed') return 'completed';
-      if (tx.status === 'Carry Forward') return 'carryforward';
-      if (tx.status === 'Pending') return 'paused';
-      const low = +(db.settings && db.settings.lowBalanceUsd) || 5;
-      if (k.remaining <= low) return 'lowbalance';
-      return 'update';
-    }
-    const txs = ((db && db.tx) || []).filter(x => x.customerId === c.id);
-    if (txs.length && txs.every(x => x.status === 'Completed')) return 'completed';
-    if (txs.length && txs.every(x => x.status === 'Completed' || x.status === 'Carry Forward') &&
-        txs.some(x => x.status === 'Carry Forward')) return 'carryforward';
-    const s = customerSummary(db, c);
-    if (s.remaining < -EPS) return 'due';
-    if (s.status === 'Pending') return 'paused';
+    /* v2.8.6 (R): an explicit type is honoured ONLY when the campaign
+       really is in that state — Due with $0.00 due, Paused on a Running
+       campaign and Started on a Completed one can never be sent; the
+       type falls back to the campaign's true state. Pending has its
+       own type (never "paused/closed"). Low is strict < limit, exactly
+       like Report.campaignKind ($5.00 at a $5 limit is NOT low). */
     const low = +(db.settings && db.settings.lowBalanceUsd) || 5;
-    if (s.count && s.remaining <= low) return 'lowbalance';
-    return 'update';
+    const stateOf = () => {
+      if (tx) {
+        const k = calcTx(tx, db.settings);
+        if (tx.status === 'Completed') return 'completed';
+        if (tx.status === 'Carry Forward') return 'carryforward';
+        if (k.remaining < -EPS) return 'due';
+        if (tx.status === 'Pending') return 'pending';
+        if (tx.lifecycleStatus === 'Paused') return 'paused';
+        if (k.remaining >= -EPS && k.remaining < low) return 'lowbalance';
+        return 'update';
+      }
+      const txs = ((db && db.tx) || []).filter(x => x.customerId === c.id);
+      if (txs.length && txs.every(x => x.status === 'Completed')) return 'completed';
+      if (txs.length && txs.every(x => x.status === 'Completed' || x.status === 'Carry Forward') &&
+          txs.some(x => x.status === 'Carry Forward')) return 'carryforward';
+      const three = customerThreeFigures(db, c);
+      if (three.overallDue > EPS) return 'due';
+      const s = customerSummary(db, c);
+      if (s.status === 'Pending') return 'pending';
+      if (s.count && s.remaining >= -EPS && s.remaining < low) return 'lowbalance';
+      return 'update';
+    };
+    const state = stateOf();
+    if (!kind || kind === 'update' || kind === 'lowbalance') return state;
+    if (kind === 'due') return state === 'due' ? 'due' : state;
+    if (kind === 'paused') return (state === 'paused' || state === 'pending') ? state : state;
+    if (kind === 'pending') return state;
+    if (kind === 'started') return (state === 'completed' || state === 'carryforward') ? state : 'started';
+    if (kind === 'completed') return state === 'completed' ? 'completed' : state;
+    if (kind === 'carryforward') return state === 'carryforward' ? 'carryforward' : state;
+    return state;
   }
   function messageFor(db, c, kind, tx) {
     if (!tx && kind === 'started') tx = newestTx(db, c); /* started = newest campaign */

@@ -120,9 +120,9 @@ function mkTx(db, c, o) {
   assert.ok(repText.includes('মোট বকেয়া: $40.00'), 'report text totals the Due amount');
   const mornText = Report.morningShareText(db, items, '2026-12-05');
   assert.ok(mornText.includes('সকালের সারাংশ — 2026-12-05'));
-  assert.ok(mornText.includes('DueBig — বকেয়া $30.00'));
-  assert.ok(mornText.includes('LowCust — কম ব্যালেন্স $3.00'));
-  assert.ok(mornText.includes('আদায় করতে হবে: DueBig $30.00, DueSmall $10.00 (মোট $40.00)'), 'collect-from section lists Due clients');
+  assert.ok(mornText.includes('DueBig — CAMP-pending — বকেয়া $30.00'), mornText); /* v2.8.6 Q campaign grain */
+  assert.ok(mornText.includes('LowCust — CAMP-pending — কম ব্যালেন্স $3.00'), mornText);
+  assert.ok(mornText.includes('আদায় করতে হবে: DueBig CAMP-pending $30.00, DueSmall CAMP-pending $10.00 (মোট $40.00)'), 'collect-from section lists Due clients');
   assert.ok(Report.morningShareText(db, [], '2026-12-05').includes('নজর দেওয়ার কিছু নেই'), 'empty morning summary says so');
 
   // 5. রিপোর্টের সময়: ডিফল্ট 12:00, ভুল মান → ডিফল্ট, পরের ট্রিগার।

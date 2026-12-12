@@ -101,8 +101,8 @@ check('delete buttons are view-first: none on list rows/cards; Delete in the det
   // Confirm popup is kept on every delete path.
   for (const [fn, key] of [['delCust', 'cust.delConfirm'], ['delTx', 'tx.delConfirm'], ['delFund', 'fund.delConfirm']]) {
     const idx = appSrc.indexOf(fn + ': async');
-    assert.ok(idx > 0 && appSrc.slice(idx, idx + 400).includes('confirmBox'), 'confirm popup kept for ' + fn);
-    assert.ok(appSrc.slice(idx, idx + 400).includes("t('" + key + "')"), 'confirm uses ' + key);
+    assert.ok(idx > 0 && appSrc.slice(idx, idx + 1000).includes('confirmBox'), 'confirm popup kept for ' + fn);
+    assert.ok(appSrc.slice(idx, idx + 1000).includes("t('" + key + "')"), 'confirm uses ' + key);
   }
   assert.ok(cssSrc.includes('.btn.icon-only'), 'icon-only button style exists');
   assert.ok(cssSrc.includes('.pc-actions .btn.icon-only'), 'phone-card icon-only delete does not stretch');

@@ -49,7 +49,7 @@ check('P1 restore has a phone safety net + honest phone text', () => {
   assert.ok(I18n.STRINGS.en['msg.restoreReplacePhone'].includes('safety backup'), 'phone restore text promises the safety backup');
   const restoreIdx = appSrc.indexOf('async function doRestore(');
   const phoneNet = appSrc.slice(restoreIdx, restoreIdx + 2000);
-  assert.ok(phoneNet.includes('else if (driveToken()) await driveBackupNow({ silent: true });'), 'restore: Drive backup on phone');
+  assert.ok(phoneNet.includes('driveBackupNow({ silent: true })') && phoneNet.includes('msg.safetyBackupFail'), 'restore: Drive safety backup on phone, failure stops (v2.8.6 W)');
   assert.ok(phoneNet.includes('else await doBackupWeb();'), 'restore: .itcb download on phone');
 });
 check('P1 reset templates asks first + Reset is away from Save', () => {
@@ -57,8 +57,8 @@ check('P1 reset templates asks first + Reset is away from Save', () => {
   assert.ok(I18n.STRINGS.en['set.resetTplConfirm'].includes('Reset all'), 'confirm text exists EN');
   assert.ok(I18n.STRINGS.bn['set.resetTplConfirm'].includes('ডিফল্ট'), 'confirm text exists BN');
   const tplCard = appSrc.slice(appSrc.indexOf("t('set.tplTitle')"), appSrc.indexOf("t('set.tplTitle')") + 1200);
-  assert.ok(tplCard.indexOf('resetTpl') < tplCard.indexOf('saveSettings'), 'Reset comes before Save in the card');
-  assert.ok(!/resetTpl.*saveSettings/.test(tplCard.split('\n').join(' ')) || tplCard.indexOf('resetTpl') < tplCard.indexOf('tplRows'), 'Reset is in its own row above the templates');
+  assert.ok(tplCard.indexOf('resetTpl') < tplCard.indexOf('saveTemplates'), 'Reset comes before Save in the card');
+  assert.ok(!/resetTpl.*saveTemplates/.test(tplCard.split('\n').join(' ')) || tplCard.indexOf('resetTpl') < tplCard.indexOf('tplRows'), 'Reset is in its own row above the templates');
 });
 check('P1 daily report never hijacks + new switches exist and default ON', () => {
   assert.ok(!/function fireDailyReport\(\) \{[^}]*go\('reports'\)/.test(appSrc), 'fireDailyReport must not navigate');
@@ -113,7 +113,7 @@ check('P2 dead code/keys/files are gone', () => {
   assert.strictEqual(core.STATUS_BN, undefined, 'STATUS_BN gone');
   assert.strictEqual(core.parseLegacy, undefined, 'parseLegacy gone');
   assert.strictEqual(core.mergeImport, undefined, 'mergeImport gone');
-  assert.deepStrictEqual(Object.keys(core.DEFAULT_TEMPLATES).sort(), ['carryforward', 'completed', 'due', 'lowbalance', 'paused', 'started', 'update', 'welcome'], '8 templates (v2.8.6 welcome)');
+  assert.deepStrictEqual(Object.keys(core.DEFAULT_TEMPLATES).sort(), ['carryforward', 'completed', 'due', 'lowbalance', 'paused', 'pending', 'started', 'update', 'welcome'], '9 templates (v2.8.6 welcome)');
   const Store = require('../src/store.js');
   assert.strictEqual(Store.stampRecord, undefined, 'Store.stampRecord gone');
   assert.strictEqual(Store.downloadCsv, undefined, 'Store.downloadCsv gone');

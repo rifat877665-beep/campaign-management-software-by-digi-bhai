@@ -233,10 +233,10 @@ check('item 25: tx + fund detail views exist; list rows no longer carry Edit/Del
 
 /* ---------- Item 17: spend buttons only on active orders ---------- */
 check('item 17: + Spend / Set Total Spend are gated on status !== Completed and !== Carry Forward', () => {
-  const gated = (appSrc.match(/tx\.status !== 'Completed' && tx\.status !== 'Carry Forward' \? `<button class="btn pri sm" data-act="addUse"/g) || []).length;
+  const gated = (appSrc.match(/tx\.status !== 'Completed' && tx\.status !== 'Carry Forward' && tx\.lifecycleStatus !== 'Archived' \? `<button class="btn pri sm" data-act="addUse"/g) || []).length;
   assert.ok(gated >= 1, 'tx detail view gates spend buttons');
   const table = appSrc.slice(appSrc.indexOf('function txTable()'), appSrc.indexOf('function txCards()'));
-  assert.ok(table.includes("tx.status !== 'Completed' && tx.status !== 'Carry Forward' ? `<button class=\"btn sm\" data-act=\"addUse\""), 'tx table gates spend buttons on Completed and Carry Forward');
+  assert.ok(table.includes("tx.status !== 'Completed' && tx.status !== 'Carry Forward' && tx.lifecycleStatus !== 'Archived' ? `<button class=\"btn sm\" data-act=\"addUse\""), 'tx table gates spend buttons on Completed and Carry Forward');
   assert.ok(appSrc.includes("tx.status !== 'Completed'"), 'spend gating present');
 });
 

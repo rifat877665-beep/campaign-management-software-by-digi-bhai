@@ -142,7 +142,7 @@ function mkCustomer(db, name, extra) {
   db.settings.invoiceLogo = 'logo-x';
   db.settings.invoiceSeal = 'seal-x';
   const inv = Receipt.buildInvoice(db, cust, C);
-  assert.ok(/^INV-CUST001-\d{8}$/.test(inv.invoiceNo), 'invoice number preserved: ' + inv.invoiceNo);
+  assert.ok(/^INV-CUST001-\d{8}-\d{9}$/.test(inv.invoiceNo), 'invoice number preserved: ' + inv.invoiceNo);
   assert.strictEqual(inv.text, 'Custom invoice text.');
   assert.strictEqual(inv.logo, 'logo-x');
   assert.strictEqual(inv.seal, 'seal-x');

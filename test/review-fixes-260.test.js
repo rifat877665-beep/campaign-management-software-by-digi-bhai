@@ -128,7 +128,7 @@ chk('banner: PC sound + phone vibrate; 30s due-check with missed safety net', ()
 /* ---------- অটো-বাতিল + সিঙ্ক ---------- */
 chk('auto-cancel: Completed via form, bridge, delete; status-guard in applyCompleted', () => {
   assert.ok(appSrc.includes('Alarm.applyCompleted(tx)'), 'applyCompleted called');
-  assert.ok(alarmSrc.includes("tx.status !== 'Completed'"), 'applyCompleted refuses non-Completed');
+  assert.ok(alarmSrc.includes('alarmBlocked') && alarmSrc.includes("tx.status === 'Carry Forward'") && alarmSrc.includes("lifecycleStatus === 'Archived'"), 'applyCompleted blocks Completed/Carry/Archived (v2.8.6)');
   assert.ok(coreSrc.includes('alarm'), 'core.ensure normalizes alarm');
   assert.ok(appSrc.includes('reconcileAlarms()'), 'reconcile called');
   assert.ok(appSrc.includes('onActionPerformed'), 'notification action listener registered');
@@ -163,7 +163,7 @@ chk('alarm icon on campaign card (PC table + phone cards), hidden for Completed 
   assert.ok(appSrc.includes("alarm: '<path d=\"M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9\""), 'alarm bell icon (Feather) in ICONS');
   assert.ok(appSrc.includes('function alarmBtnHtml(tx)'), 'alarmBtnHtml helper');
   assert.ok((appSrc.match(/alarmBtnHtml\(tx\)/g) || []).length >= 3, 'button in PC table + phone cards');
-  assert.ok(appSrc.includes("if (!tx || tx.status === 'Completed' || tx.status === 'Carry Forward') return '';"), 'alarmBtnHtml hides the button for Completed and Carry Forward');
+  assert.ok(appSrc.includes("tx.lifecycleStatus === 'Archived') return '';"), 'alarmBtnHtml hides the button for Completed and Carry Forward');
 });
 chk('no Portable mention anywhere in src', () => {
   for (const [name, src] of [['app.js', appSrc], ['alarm.js', alarmSrc], ['index.html', htmlSrc], ['styles.css', cssSrc]]) {
