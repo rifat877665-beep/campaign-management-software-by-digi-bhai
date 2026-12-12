@@ -298,7 +298,7 @@ check('"View Profile" button on tx rows/cards + Dashboard recent list, opening t
 check('customer cards/table show spend picker buttons (Phase 2, no latest-order auto-target)', () => {
   const cards = fnBody(appSrc, 'function custCards()');
   assert.ok(!cards.includes('C.calcTx(lt).settled'), 'customer cards never check settled');
-  assert.ok(cards.includes('data-act="pickSpend"') && cards.includes('data-mode="total"'), 'customer card offers Set Total Spend via campaign picker');
+  assert.ok(!cards.includes('pickSpend') && cards.includes('waWelcome'), 'v2.8.6 customer card: View + WhatsApp welcome only');
   const table = fnBody(appSrc, 'function custTable()');
   assert.ok(!table.includes('!C.calcTx(lt).settled'), 'customer table never hides spend buttons for settled latest orders');
 });

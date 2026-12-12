@@ -113,7 +113,7 @@ check('P2 dead code/keys/files are gone', () => {
   assert.strictEqual(core.STATUS_BN, undefined, 'STATUS_BN gone');
   assert.strictEqual(core.parseLegacy, undefined, 'parseLegacy gone');
   assert.strictEqual(core.mergeImport, undefined, 'mergeImport gone');
-  assert.deepStrictEqual(Object.keys(core.DEFAULT_TEMPLATES).sort(), ['carryforward', 'completed', 'due', 'lowbalance', 'paused', 'started', 'update'], '7 templates (v2.8.5)');
+  assert.deepStrictEqual(Object.keys(core.DEFAULT_TEMPLATES).sort(), ['carryforward', 'completed', 'due', 'lowbalance', 'paused', 'started', 'update', 'welcome'], '8 templates (v2.8.6 welcome)');
   const Store = require('../src/store.js');
   assert.strictEqual(Store.stampRecord, undefined, 'Store.stampRecord gone');
   assert.strictEqual(Store.downloadCsv, undefined, 'Store.downloadCsv gone');
@@ -252,12 +252,12 @@ check('NEW customer pageUrl field + photo (local-only) wired', () => {
   assert.ok(I18n.STRINGS.bn['cust.pageUrlLabel'] && I18n.STRINGS.en['cust.pageUrlLabel'], 'pageUrl label EN+BN');
   assert.ok(appSrc.includes('custPhotoDeleteBestEffort(d.id)'), 'photo deleted best-effort with the customer');
 });
-check('NEW Spend buttons on profile + PC customers row (Phase 2 picker)', () => {
-  assert.ok(appSrc.includes('data-act="pickSpend" data-id="${id}" data-mode="add"'), 'profile modal Add Spend opens campaign picker');
-  assert.ok(appSrc.includes('data-act="pickSpend" data-id="${id}" data-mode="total"'), 'profile modal Set Total opens campaign picker');
+check('v2.8.6: Customers row View+WhatsApp only; profile per-campaign spend (no picker)', () => {
+  assert.ok(appSrc.includes('profileCampActions(tx, c)'), 'profile per-campaign spend/total/WhatsApp');
+  assert.ok(appSrc.includes('data-act="addUse" data-id="${tx.id}"'), 'profile Add Spend direct manual popup');
   const custTable = appSrc.slice(appSrc.indexOf('function custTable()'), appSrc.indexOf('function custCards()'));
-  assert.ok(custTable.includes('data-act="pickSpend"'), 'PC customers row Spend buttons open picker');
-  assert.ok(!custTable.includes('latestTx(c.id)'), 'Phase 2: row buttons never target latest tx automatically');
+  assert.ok(!custTable.includes('pickSpend') && custTable.includes('waWelcome'), 'PC customers row: no spend, WhatsApp welcome');
+  assert.ok(!custTable.includes('latestTx(c.id)'), 'row buttons never target latest tx automatically');
 });
 
 /* ---------- Versions ---------- */

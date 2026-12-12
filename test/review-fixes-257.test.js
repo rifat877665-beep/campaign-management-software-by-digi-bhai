@@ -301,7 +301,7 @@ check('item 6: PDF via Electron printToPDF (PC) + Save-as-PDF hint (phone)', () 
   assert.ok(preloadSrc.includes('printPdf:'), 'preload exposes printPdf');
   assert.ok(appSrc.includes('window.api.printPdf'), 'renderer calls printPdf');
   assert.ok(appSrc.includes('rc.pdf'), 'Download PDF button key');
-  assert.ok(appSrc.includes('rc.printPdfHint'), 'phone Save-as-PDF hint');
+  assert.ok(!appSrc.replace(/\/\*[\s\S]*?\*\//g,'').includes('window.print()'), 'v2.8.6 print removed, Download PDF only');
 });
 
 /* ---------- Item 7: print CSS — no blank first page ---------- */

@@ -127,13 +127,13 @@ check('search is an icon toggle (same ids, same filtering); filter toggle shares
    Edit and Delete now live in the profile modal / edit form. */
 check('customer card: Set Total Spend first + pri, Edit + Delete removed (both stay in the profile modal / edit form)', () => {
   const body = fnBody(appSrc, 'function custCards()');
-  assert.ok(body.indexOf('data-mode="total"') < body.indexOf('data-mode="add"'), 'Phase 2 picker: Set Total Spend comes before Add Spend in the card');
-  assert.ok(body.includes('class="btn act-total" data-act="pickSpend" data-id="${c.id}" data-mode="total"'), 'Set Total Spend picker is yellow act-total (v2.8.5)');
+  assert.ok(!body.includes('pickSpend'), 'v2.8.6: customer card has no spend buttons');
+  assert.ok(body.includes('data-act="waWelcome"'), 'v2.8.6: customer card WhatsApp is welcome');
   assert.ok(!body.includes('editCust'), 'duplicate Edit button is gone from the customer card');
   assert.ok(!body.includes('delCust'), 'Delete is gone from the customer card (view-first)');
   assert.ok(appSrc.includes('data-act="editCust"'), 'Edit still exists somewhere (profile modal)');
   // Labels and behaviour of the spend buttons are untouched.
-  assert.ok(body.includes("t('tx.addSpend')") && body.includes("t('tx.setTotalSpend')"), 'spend button labels unchanged');
+  assert.ok(!body.includes("t('tx.addSpend')"), 'v2.8.6: spend labels gone from customer card');
 });
 
 /* ---------- 5. Transaction card: Note icon-only; Edit/Delete moved to the detail view ----------
@@ -217,7 +217,7 @@ check('WhatsApp on the phone opens via location.assign (no window.open on the ph
   assert.ok(wa.includes('openWa(') && appSrc.includes('function openWa(customerId, kind, txId)'), 'Phase 2 wa action uses campaign-aware openWa helper');
   assert.ok(!wa.includes('window.open'), 'wa action has no window.open left');
   const share = fnBody(appSrc, 'receiptShare: d => {');
-  assert.ok(share.includes('openWaUrl(url)'), 'receipt share uses the helper');
+  assert.ok(share.includes('openWaPreview('), 'v2.8.6 receipt share via preview+number');
   assert.ok(!share.includes('window.open'), 'receipt share has no window.open left');
   // The four WhatsApp places all go through the one wa action.
   for (const anchor of ['data-kind="${Report.waKindForItem(it)}"', 'data-act="wa" data-id="${c.id}"', 'data-kind="${Report.waKindForRow(r)}"']) {

@@ -18,7 +18,7 @@ ok(js.includes('const waIc ='),'whatsapp svg helper');
 ok((js.match(/waIc\(\)/g)||[]).length>=8,'whatsapp icon used widely');
 ok(!js.includes("${ic('chat')} WhatsApp"),'no generic chat icon for WhatsApp');
 ok(js.includes('btn sm act-view" data-act="profile"'),'customers View blue');
-ok(js.includes('btn sm act-total" data-act="pickSpend"'),'customers Total spend yellow');
+ok(!js.slice(js.indexOf('function custTable()'),js.indexOf('function viewCustomers')).includes('pickSpend'),'v2.8.6 customers: no spend buttons');
 /* 3 status beside search + Trans compact */
 ok(js.indexOf('id="tq"')<js.indexOf('id="ts"')&&js.indexOf('id="ts"')<js.indexOf('id="txFilters"'),'tx status beside search');
 ok(js.indexOf('id="fq"')<js.indexOf('id="fs"'),'cust status beside search');

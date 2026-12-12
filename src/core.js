@@ -7,6 +7,7 @@
 
   const EPS = 0.005;
   const DEFAULT_TEMPLATES = {
+    welcome: "আসসালামু আলাইকুম, মোকাম্মেল হক মান্নুর পক্ষ থেকে আপনাকে স্বাগতম।",
     update: "আসসালামু আলাইকুম {name}, আপনার '{page}' পেইজের ক্যাম্পেইন আপডেট: মোট প্রাপ্ত ${received}, ব্যবহৃত ${used} এবং অবশিষ্ট ব্যালেন্স ${remaining} (স্ট্যাটাস: {status})। ধন্যবাদ।",
     due: "আসসালামু আলাইকুম {name}, আপনার '{page}' পেইজের অ্যাড ক্যাম্পেইনের ${due} বকেয়া (Due) রয়েছে। আপনার ডিউ খুব জরুরি পরিশোধ করার জন্য অনুরোধ করা গেল। ধন্যবাদ।",
     paused: "আসসালামু আলাইকুম {name}, বিশেষ কোনো কারণে আপনার '{page}' পেইজের ক্যাম্পেইনটি এখন বন্ধ আছে। দয়া করে {owner} এর সাথে যোগাযোগ করুন। ধন্যবাদ।",
@@ -1094,6 +1095,7 @@
     return txs[0] || null;
   }
   function waTypeFor(db, c, kind, tx) {
+    if (kind === 'welcome') return 'welcome';
     const explicit = ['due', 'paused', 'started', 'completed', 'carryforward'];
     if (explicit.includes(kind)) return kind;
     if (tx) {
@@ -1144,7 +1146,7 @@
       heldCarryForward: f2(three.heldCarryForward)
     };
     let msg = tpl.replace(/\{(\w+)\}/g, (m, key) => (key in map ? map[key] : m));
-    if (tx && !/\{(campaignRemaining|customerTotalBalance|customerTotalDue|heldCarryForward)\}/.test(tpl)) {
+    if (type !== 'welcome' && tx && !/\{(campaignRemaining|customerTotalBalance|customerTotalDue|heldCarryForward)\}/.test(tpl)) {
       msg += '\nক্যাম্পেইন: ' + map.campaign + ' (' + campId + ') — অবশিষ্ট ব্যালেন্স $' + map.campaignRemaining +
         '\nসর্বমোট অবশিষ্ট ব্যালেন্স: $' + map.customerTotalBalance +
         '\nসর্বমোট বকেয়া (Due): $' + map.customerTotalDue +

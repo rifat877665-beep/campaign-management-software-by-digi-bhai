@@ -124,7 +124,7 @@ check('item 29/37: sortCustRows does not mutate the input and customerActiveSumm
 
 /* ---------- Item 28: Completed customer bar is blue 100% (not green 0%) ---------- */
 check('item 28: usedPct(Complete) is 100% blue even when received is $0 (active-only summary)', () => {
-  assert.ok(appSrc.includes("if (complete) return { text: '100%', cls: 'b'"), 'usedPct returns 100%/blue for Complete first');
+  assert.ok(appSrc.includes("if (complete && !(received > 0 && used > received + 0.005)) return { text: '100%', cls: 'b'"), 'usedPct 100%/blue for Complete, real % if overspent (v2.8.6)');
   const cards = fnBody(appSrc, 'function custCards()');
   assert.ok(cards.includes("const pct = s.status === 'Completed' ? 100 :"), 'customer card forces 100% for a Completed customer');
   assert.ok(cards.includes("pbar ${q.cls || 'g'}"), 'card bar uses the usedPct class (b = blue for Completed)');
@@ -132,8 +132,8 @@ check('item 28: usedPct(Complete) is 100% blue even when received is $0 (active-
 check('item 26/27: customer card has no Delete in front; Completed card has no spend buttons, only WhatsApp + View', () => {
   const cards = fnBody(appSrc, 'function custCards()');
   assert.ok(!cards.includes('data-act="delCust"'), 'no Delete on the customer card');
-  assert.ok(cards.includes("db.tx.some(tx=>tx.customerId===c.id && tx.status!=='Completed' && tx.status!=='Carry Forward')"), 'Phase 2 picker spend buttons gated on any eligible campaign, not latest');
-  assert.ok(cards.includes('data-act="wa"'), 'WhatsApp stays in front');
+  assert.ok(!cards.includes('pickSpend'), 'v2.8.6: customer card no spend buttons at all');
+  assert.ok(cards.includes('data-act="waWelcome"'), 'WhatsApp welcome stays in front (v2.8.6)');
   assert.ok(cards.includes('data-act="profile"'), 'View stays in front');
 });
 
@@ -203,7 +203,7 @@ check('item 39: tx table Profile button is icon-only (like Note), with title + a
 /* ---------- Item 42: profile receipt order + receipt modal has no Print ---------- */
 check('item 42: profile tx list — Receipt next to View, Note last (table + phone list)', () => {
   const prof = fnBody(appSrc, 'function profile(id)');
-  const row = prof.slice(prof.indexOf('<td class="act">'));
+  const row = prof.slice(prof.indexOf('<td class="act profile-camp-act">'));
   const order = ['data-act="viewTx"', 'data-act="receipt"', 'data-act="viewNote"'];
   let last = -1;
   for (const a of order) { const i = row.indexOf(a); assert.ok(i > last, a + ' comes after the previous action'); last = i; }
