@@ -70,8 +70,10 @@ let profileOpenId = null, pendingExternalReload = false;
    নষ্ট হবে); মোডাল বন্ধ হলে একবার render হয়। */
 let pendingBackgroundRender = false;
 function modalOpen() { const ov = document.getElementById('overlay'); return !!(ov && !ov.classList.contains('hidden')); }
+let settingsDirty = false;
 function backgroundRender() {
   if (modalOpen()) { pendingBackgroundRender = true; return; }
+  if (view === 'settings' && settingsDirty) { pendingBackgroundRender = true; return; } /* v2.8.6 (V) unsaved Settings text survives background sync */
   render();
 }
 /* Margin privacy: profit figure is hidden by default on every load.
@@ -749,9 +751,9 @@ function renderGate(notice) {
     ${notice === 'removed' ? `<div class="note" style="margin-top:14px;text-align:left">${esc(t('auth.removedDevice'))}</div>` : ''}
     ${notice === 'relogin' ? `<div class="note" style="margin-top:14px;text-align:left">${esc(t('auth.reloginAfterUpdate'))}</div>` : ''}
     <div class="form" style="margin-top:16px">
-      <label class="full">${esc(t('auth.email'))}<input type="email" id="gateEmail" autocomplete="off"></label>
-      <label class="full">${esc(t('auth.password'))}<input type="password" id="gatePass" autocomplete="off"></label>
-      <label class="full">${esc(t('auth.confirmPassword'))}<input type="password" id="gatePass2" autocomplete="off"></label>
+      <label class="full">${esc(t('auth.email'))}<input type="email" id="gateEmail" autocomplete="username"></label>
+      <label class="full">${esc(t('auth.password'))}<span class="row"><input type="password" id="gatePass" autocomplete="current-password" style="flex:1"><button type="button" class="btn sm" data-act="gatePassEye" aria-label="${esc(t('auth.showPassword'))}">${ic('eye')}</button></span></label>
+      <label class="full hidden" id="gatePass2Wrap">${esc(t('auth.confirmPassword'))}<input type="password" id="gatePass2" autocomplete="new-password"></label>
     </div>
     <p class="hint" style="margin-top:10px;text-align:left">${esc(t('auth.registerHint'))}</p>
     <div class="row" style="margin-top:14px"><button class="btn pri" style="flex:1" data-act="authLogin">${esc(t('auth.login'))}</button><button class="btn" style="flex:1" data-act="authRegister">${esc(t('auth.register'))}</button></div>
@@ -965,7 +967,22 @@ function applyLanguage(lang) {
   if (db && db.settings) db.settings.language = lang;
 }
 /* ---------- মডাল ---------- */
+let modalInitialValues = null, modalUnsavedWarned = false, modalSaving = false, modalOnClose = null;
+function modalValuesSnapshot() {
+  const ov = $('#overlay'); if (!ov) return '';
+  return [...ov.querySelectorAll('[name]')].map(el => el.name + '=' + (el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value)).join('|');
+}
+function requestCloseModal() {
+  /* v2.8.6 (S): Escape/backdrop/Cancel with unsaved edits warns once
+     instead of silently discarding the form. */
+  if (modalInitialValues !== null && modalValuesSnapshot() !== modalInitialValues && !modalUnsavedWarned) {
+    modalUnsavedWarned = true; toast(t('common.unsavedWarn'), true); return;
+  }
+  closeModal();
+}
 function closeModal() {
+  modalInitialValues = null; modalUnsavedWarned = false; modalSaving = false;
+  const oc = modalOnClose; modalOnClose = null; if (oc) { try { oc(); } catch (e) { /* cleanup best-effort */ } }
   $('#overlay').classList.add('hidden'); $('#overlay').innerHTML = ''; document.body.classList.remove('has-modal');
   profileOpenId = null;
   /* বাইরের বদল মোডাল খোলা থাকায় আটকে ছিল — এখন reload করা যায়। */
@@ -973,7 +990,8 @@ function closeModal() {
   /* v2.7.5 — modal খোলা থাকায় পিছিয়ে যাওয়া background render। */
   if (pendingBackgroundRender) { pendingBackgroundRender = false; render(); }
 }
-function modal({ title, body, saveLabel, onSave, wide, noFooter, onOpen, extraFooter = '', sheet, confirm }) {
+function modal({ title, body, saveLabel, onSave, wide, noFooter, onOpen, onClose, extraFooter = '', sheet, confirm }) {
+  modalOnClose = onClose || null;
   const ov = $('#overlay'); ov.oninput = null;
   ov.innerHTML = `<div class="modal ${wide ? 'wide' : ''} ${sheet ? 'sheet' : ''} ${confirm ? 'confirm' : ''}" role="dialog"><header><h2>${esc(title)}</h2><button class="x no-print" data-m="close" aria-label="${esc(t('common.close'))}">×</button></header><div class="body">${body}</div>${noFooter ? '' : `<footer class="no-print">${extraFooter ? extraFooter + '<span class="sp"></span>' : ''}<button class="btn" data-m="close">${esc(t('common.cancel'))}</button><button class="btn pri" data-m="save">${esc(saveLabel || t('common.save'))}</button></footer>`}</div>`;
   ov.classList.remove('hidden'); document.body.classList.add('has-modal');
@@ -985,6 +1003,12 @@ function modal({ title, body, saveLabel, onSave, wide, noFooter, onOpen, extraFo
   ov._downOnBackdrop = false;
   ov.onmousedown = e => { ov._downOnBackdrop = (e.target === ov); };
   const save = async () => {
+    if (modalSaving) return; /* v2.8.6 (R/S): double-click/double-tap guard on every form */
+    modalSaving = true;
+    const saveBtn = ov.querySelector('[data-m="save"]'); if (saveBtn) saveBtn.disabled = true;
+    try { await saveInner(); } finally { modalSaving = false; const b = ov.querySelector('[data-m="save"]'); if (b) b.disabled = false; }
+  };
+  const saveInner = async () => {
     /* v2.7.5 — unchecked radio বাদ: আগে দুটো radio-র value-ই
        বসত, শেষেরটা (credit/relative) সবসময় জিতত — Debit
        সেভ Credit হয়ে যেত। এখন শুধু checked radio-র value যায়। */
@@ -993,22 +1017,33 @@ function modal({ title, body, saveLabel, onSave, wide, noFooter, onOpen, extraFo
     closeModal();
   };
   ov.onclick = async e => {
-    if ((e.target === ov && ov._downOnBackdrop) || e.target.dataset.m === 'close') return closeModal();
+    if ((e.target === ov && ov._downOnBackdrop) || e.target.dataset.m === 'close') return requestCloseModal();
     if (e.target.dataset.m === 'save') return save();
     const a = e.target.closest('[data-act]'); if (a && actions[a.dataset.act]) actions[a.dataset.act](a.dataset, a);
   };
   if (onOpen) onOpen(ov);
+  modalInitialValues = modalValuesSnapshot(); modalUnsavedWarned = false;
   refreshProofBadges();
 }
 function confirmBox(msg, okLabel) {
+  /* v2.8.6 (Q/S): confirm stacks ABOVE the current modal instead of
+     replacing it — cancelling returns to the exact form underneath,
+     values intact. */
   return new Promise(res => {
-    let done = false;
-    modal({ title: t('common.confirm'), confirm: true, body: `<p style="margin:4px 0;line-height:1.7">${msg}</p>`, saveLabel: okLabel || t('common.yesConfirm'), onSave: () => { done = true; res(true); } });
-    const ov = $('#overlay'); const prev = ov.onclick;
-    ov.onclick = e => { prev(e); if (!done && ((e.target === ov && ov._downOnBackdrop) || e.target.dataset.m === 'close')) { done = true; res(false); } };
+    const wrap = document.createElement('div');
+    wrap.className = 'overlay confirm-overlay';
+    wrap.innerHTML = `<div class="modal confirm" role="dialog"><header><h2>${esc(t('common.confirm'))}</h2><button class="x no-print" data-c="no" aria-label="${esc(t('common.close'))}">×</button></header><div class="body"><p style="margin:4px 0;line-height:1.7">${msg}</p></div><footer class="no-print"><button class="btn" data-c="no">${esc(t('common.cancel'))}</button><button class="btn pri" data-c="yes">${esc(okLabel || t('common.yesConfirm'))}</button></footer></div>`;
+    document.body.appendChild(wrap);
+    let downOnBackdrop = false;
+    wrap.onmousedown = e => { downOnBackdrop = (e.target === wrap); };
+    wrap.onclick = e => {
+      if (e.target.dataset.c === 'yes') { wrap.remove(); res(true); }
+      else if (e.target.dataset.c === 'no' || (e.target === wrap && downOnBackdrop)) { wrap.remove(); res(false); }
+    };
+    const yes = wrap.querySelector('[data-c="yes"]'); if (yes) yes.focus();
   });
 }
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#overlay').classList.contains('hidden')) closeModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { const co = document.querySelector('.confirm-overlay'); if (co) { const no = co.querySelector('[data-c="no"]'); if (no) no.click(); } else if (!$('#overlay').classList.contains('hidden')) requestCloseModal(); } });
 
 /* ---------- নেভিগেশন (feature icons: src/assets/icons/svg/) ---------- */
 const NAV = [
@@ -2284,7 +2319,7 @@ function updaterResultHtml() {
       return esc(t('upd.upToDate')) + (updaterState.latest ? ' (v' + esc(updaterState.latest) + ')' : '');
     }
     case 'available': return '<b>' + esc(t('upd.available')) + ' — v' + esc(updaterState.latest || '') + '</b>' +
-      (updaterState.notes ? '<br><small class="muted">' + esc(t('upd.releaseNotes')) + ': ' + esc(updaterState.notes.slice(0, 200)) + '</small>' : '') +
+      (updaterState.notes ? '<br><small class="muted" style="white-space:pre-wrap">' + esc(t('upd.releaseNotes')) + ': ' + esc(updaterState.notes) + '</small>' : '') +
       /* v2.5.2 — নতুন সংস্করণ আছে কিন্তু এই ডিভাইসের ইনস্টলার ফাইল
          নেই (যেমন রিলিজে .apk নেই): ডাউনলোড বোতাম দেখায় না, তাই
          কারণটা এখানেই জানিয়ে দেওয়া হয় — নইলে "আপডেট আছে" দেখে
@@ -2311,6 +2346,8 @@ let autoUpdateTimer = null, autoUpdateDone = false;
 function scheduleAutoUpdateCheck() {
   if (autoUpdateDone) return;
   autoUpdateDone = true;
+  /* v2.8.6 (W): also re-check periodically while the app stays open. */
+  setInterval(() => { checkUpdate().then(() => { if (updaterState.status === 'available') toast(t('upd.availableToast').replace('{v}', updaterState.latest || '')); }).catch(() => {}); }, 6 * 60 * 60 * 1000);
   try {
     autoUpdateTimer = setTimeout(async () => {
       if (!DriveUpdater) return;
@@ -2323,7 +2360,8 @@ function scheduleAutoUpdateCheck() {
 }
 async function checkUpdate() {
   if (!DriveUpdater) return;
-  updaterState = { status: 'checking', latest: null, notes: '', asset: null, downloadedPath: null, error: '', downloading: false, dlReceived: 0, dlTotal: 0, releasesPageUrl: '', tagName: '', checkedAt: '' };
+  const prevDownloadedPath = updaterState.downloadedPath || null; /* v2.8.6 (W) re-check keeps Run Installer */
+  updaterState = { status: 'checking', latest: null, notes: '', asset: null, downloadedPath: prevDownloadedPath, error: '', downloading: false, dlReceived: 0, dlTotal: 0, releasesPageUrl: '', tagName: '', checkedAt: '' };
   if (view === 'settings') render();
   const r = await DriveUpdater.checkForUpdate({
     fetchImpl: testUpdaterFetch || fetch,
@@ -2339,16 +2377,16 @@ async function checkUpdate() {
     : (DriveUpdater ? DriveUpdater.RELEASES_PAGE_URL : '');
   const tagName = (r && r.ok && r.tagName) ? String(r.tagName) : '';
   if (!r.ok) {
-    updaterState = { status: 'failed', latest: null, notes: '', asset: null, downloadedPath: null, error: String(r.error || ''), message: String(r.message || ''), downloading: false, dlReceived: 0, dlTotal: 0, releasesPageUrl, tagName, checkedAt };
+    updaterState = { status: 'failed', latest: null, notes: '', asset: null, downloadedPath: prevDownloadedPath, error: String(r.error || ''), message: String(r.message || ''), downloading: false, dlReceived: 0, dlTotal: 0, releasesPageUrl, tagName, checkedAt };
   } else if (r.available) {
-    updaterState = { status: 'available', latest: r.latest, notes: r.notes || '', asset: DriveUpdater.pickUpdateAsset(r, updaterPlatform()), downloadedPath: null, error: '', downloading: false, dlReceived: 0, dlTotal: 0, releasesPageUrl, tagName, checkedAt };
+    updaterState = { status: 'available', latest: r.latest, notes: r.notes || '', asset: DriveUpdater.pickUpdateAsset(r, updaterPlatform()), downloadedPath: prevDownloadedPath, error: '', downloading: false, dlReceived: 0, dlTotal: 0, releasesPageUrl, tagName, checkedAt };
   } else {
-    updaterState = { status: 'uptodate', latest: r.latest, notes: r.notes || '', asset: null, downloadedPath: null, error: '', downloading: false, dlReceived: 0, dlTotal: 0, releasesPageUrl, tagName, checkedAt };
+    updaterState = { status: 'uptodate', latest: r.latest, notes: r.notes || '', asset: null, downloadedPath: prevDownloadedPath, error: '', downloading: false, dlReceived: 0, dlTotal: 0, releasesPageUrl, tagName, checkedAt };
   }
   if (view === 'settings') render();
 }
 async function downloadUpdate() {
-  if (!DriveUpdater || updaterState.status !== 'available') return;
+  if (!DriveUpdater || updaterState.status !== 'available' || updaterState.downloading) return; /* v2.8.6 (W) double-click guard */
   const asset = updaterState.asset;
   if (!asset) { toast(t('upd.noAsset'), true); return; }
   toast(t('upd.downloading'));
@@ -2493,8 +2531,9 @@ function viewDashboard(v, top) {
   const fundState = fne.need > 0.005 ? 'needed' : fne.extra > 0.005 ? 'extra' : 'balanced';
   const st = { Running: 0, Completed: 0, Pending: 0, Due: 0, 'Carry Forward': 0 };
   db.tx.forEach(tx => { const k = K(tx); if (k.status === 'Due') st.Due++; else if (tx.status in st) st[tx.status]++; else st.Running++; });
-  const dues = sums.filter(x => x.s.remaining < -C.EPS).sort((a, b) => a.s.remaining - b.s.remaining);
-  const recent = [...db.tx].sort((a, b) => (b.date || '').localeCompare(a.date || '')).slice(0, 6);
+  const dueCampaigns = campaignAlerts.filter(x => x.kind === 'due'); /* v2.8.6 (Q): gross campaign Due — count and amount, one basis */
+  const dues = dueCampaigns;
+  const recent = [...db.tx].sort((a, b) => (b.date || '').localeCompare(a.date || '') || (+b.campaignNumber || 0) - (+a.campaignNumber || 0) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')) || String(b.id).localeCompare(String(a.id))).slice(0, 6); /* v2.8.6 (Q) same-date tie-breaker */
   const empty = !db.customers.length && !db.tx.length;
   /* v2.3.0 Phase 2 (Q4) — সকালের সারাংশ: আগের "Attention needed"
      কিউ-এরই বর্ধিত রূপ (Due / কম ব্যালেন্স / খরচ হয়নি / দ্রুত শেষ
@@ -2508,8 +2547,8 @@ function viewDashboard(v, top) {
      সামগ্রিক প্রোগ্রেস বার, ভেতরে আরও মেট্রিক্স)। */
   const morningCard = `<div class="card"><h3>${esc(t('dash.morningTitle'))}</h3>
     <p class="muted" style="margin-top:0">${esc(t('dash.morningSub'))} · ${fdate(C.todayISO())}</p>
-    ${morn.length ? `<div class="list">${morn.map(it => `<div class="it"><span>${esc(it.c.name)} <small class="muted">${esc(mornReason(it))}</small></span><span>${mornAmt(it)} ${it.c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${it.c.id}" data-kind="${Report.waKindForItem(it)}">${waIc()} WhatsApp</button>` : ''}</span></div>`).join('')}</div>` : '<div class="muted">' + esc(t('dash.noAlerts')) + '</div>'}
-    ${dues.length ? `<div class="muted" style="margin-top:10px">${esc(t('dash.collectFrom'))}: <b>${dues.map(x => esc(x.c.name) + ' ' + usd(-x.s.remaining)).join(', ')}</b> · ${esc(t('dash.totalDue'))} ${usd(dueUsd)}</div>` : ''}
+    ${morn.length ? `<div class="list">${morn.slice(0, 12).map(it => `<div class="it"><span>${esc(it.c ? it.c.name : '')}${it.campaignLabel ? ' · ' + esc(it.campaignLabel) : ''} <small class="muted">${esc(mornReason(it))}</small></span><span>${mornAmt(it)} ${it.c && it.c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${it.c.id}" ${it.tx ? `data-tx="${it.tx.id}"` : ''} data-kind="${it.kind === 'due' ? 'due' : it.kind === 'low' ? 'lowbalance' : ''}">${waIc()} WhatsApp</button>` : ''}</span></div>`).join('')}${morn.length > 12 ? `<div class="it"><span class="muted">${esc(t('dash.moreAlerts'))} ${morn.length - 12}</span><button class="btn sm" data-go="tx">${esc(t('dash.viewAllTx'))}</button></div>` : ''}</div>` : '<div class="muted">' + esc(t('dash.noAlerts')) + '</div>'}
+    ${dues.length ? `<div class="muted" style="margin-top:10px">${esc(t('dash.collectFrom'))}: <b>${dues.map(x => esc(x.customer ? x.customer.name : '') + ' ' + esc(x.campaignNumber || '') + ' ' + usd(-x.remaining)).join(', ')}</b> · ${esc(t('dash.totalDue'))} ${usd(dueUsd)}</div>` : ''}
     <div class="row" style="margin-top:12px">${(typeof navigator !== 'undefined' && navigator.share) ? `<button class="linklike" data-act="shareMorning">${esc(t('dash.shareSummary'))}</button>` : `<button class="linklike" data-act="copyMorning">${esc(t('dash.copySummary'))}</button>`}</div></div>`;
   const profitCard = ps.count ? `<div class="card profit-bar"><div class="kpi-head"><h3 style="margin:0">${esc(t('settle.additionalProfitTitle'))}</h3><span class="profit-bar-total ${profitVisible ? '' : 'masked-val'}">${profitVisible ? usd(ps.total) : '•••'}</span><button class="eye-btn icon-only" data-act="toggleProfit" title="${esc(t(profitVisible ? 'settle.hideProfit' : 'settle.showProfit'))}" aria-label="${esc(t(profitVisible ? 'settle.hideProfit' : 'settle.showProfit'))}">${profitVisible ? ic('eyeOff') : ic('eye')}</button><button class="btn sm" data-act="toggleProfitDetails">${esc(t(profitExpanded ? 'settle.hideDetails' : 'settle.showDetails'))} ${ic(profitExpanded ? 'chevD' : 'chevR')}</button></div>
     ${profitExpanded ? `<div class="list" style="margin-top:10px"><div class="it"><span>${esc(t('settle.additionalProfit'))}</span><b class="${profitVisible ? '' : 'masked-val'}">${profitVisible ? usd(ps.total) : '•••'}</b></div><div class="it"><span>${esc(t('settle.appliedToFund'))}</span><b class="${profitVisible ? '' : 'masked-val'}">${profitVisible ? usd(pc.applied) : '•••'}</b></div><div class="it"><span>${esc(t('settle.outstandingCredit'))}</span><b class="${profitVisible ? '' : 'masked-val'}">${profitVisible ? usd(pc.outstanding) : '•••'}</b></div></div>
@@ -2528,13 +2567,13 @@ function viewDashboard(v, top) {
   ${pageActions(`<button class="btn pri" data-act="goTx">+ ${esc(t('tx.new'))}</button>`)}
   ${unmatchedPending.length ? `<div class="alert bad" style="margin-bottom:14px"><b>${esc(t('p2.unmatched'))}:</b> ${unmatchedPending.length} ${esc(t('p2.unmatchedPending'))} · ${usd(unmatchedPending.reduce((a,x)=>a+Math.abs(+x.amountUsd||0),0))} <button class="btn sm" data-act="unmatchedReview">${esc(t('common.view'))}</button></div>` : ''}
   ${identityConflicts.length ? `<div class="alert bad" style="margin-bottom:14px"><b>${esc(t('p2.identityConflict'))}:</b> ${identityConflicts.map(x=>esc(x.type)).join(', ')}</div>` : ''}
-  ${campaignAlerts.length ? `<div class="card" style="margin-bottom:14px"><h3>${esc(t('p2.campaign'))} — ${esc(t('status.Due'))} / ${esc(t('dash.lowBalance'))}</h3><div class="list">${campaignAlerts.slice(0,12).map(x=>`<div class="it"><span><b>${esc(x.customer ? x.customer.name : '')}</b> · ${esc(x.campaignName && x.campaignName !== x.campaignNumber ? x.campaignName + ' (' + x.campaignNumber + ')' : x.campaignNumber)} <small class="muted">${esc(truncWords(x.tx.page || '', 4))}</small></span><span><b class="${x.kind==='due'?'neg':''}">${usd(x.remaining)}</b> ${x.customer && x.customer.phone ? `<button class="btn wa sm" data-act="wa" data-id="${x.customer.id}" data-tx="${x.tx.id}" data-kind="${x.kind==='due'?'due':'lowbalance'}">${waIc()} WhatsApp</button>` : ''}</span></div>`).join('')}</div></div>` : ''}
+  <!-- v2.8.6 (Q): Due/Low alerts live ONLY in Morning Summary (campaign grain) — no duplicate card. -->
   <div class="grid kpis">
     <div class="card kpi indigo"><small>${esc(t('dash.totalCollected'))}</small><b>${bdt(all.paid)}</b><div class="sub">${esc(txCountText(db.tx.length))}</div></div>
     <div class="card kpi"><small>${esc(t('dash.totalReceived'))}</small><b>${usd(all.dollars)}</b><div class="sub">${esc(t('dash.totalReceivedSub'))}</div></div>
     <!-- v2.5.6 — মোট Used + বাকি (sub): দেখানোর Used (usedShown) — Completed অর্ডারে পুরো প্রাপ্ত ডলার, তাই বাকি Transactions-এর Left-এর সঙ্গে মেলে। -->
     <div class="card kpi"><small>${esc(t('dash.totalUsed'))}</small><b>${usd(all.usedShown)}</b><div class="sub">${esc(t('dash.totalUsedSub'))} ${usd(all.dollars - all.usedShown)}</div></div>
-    <div class="card kpi ${dueUsd > C.EPS ? 'bad' : 'ok'}"><small>${esc(t('dash.totalDue'))}</small><b>${usd(dueUsd)}</b><div class="sub">${esc(dueCountText(dues.length))}</div></div>
+    <div class="card kpi ${dueUsd > C.EPS ? 'bad' : 'ok'}"><small>${esc(t('dash.totalDue'))}</small><b>${usd(dueUsd)}</b><div class="sub">${dues.length} ${esc(t('dash.dueCampaigns'))}</div></div>
     <div class="card kpi ok margin-kpi"><div class="kpi-head"><small class="lbl-full">${esc(t('dash.margin'))}</small><small class="lbl-short">${esc(t('dash.marginShort'))}</small><button class="eye-btn icon-only" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}" aria-label="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? ic('eyeOff') : ic('eye')}</button></div><b class="${marginVisible ? '' : 'masked-val'}">${marginVisible ? bdt(all.margin) : '•••'}</b><div class="sub">${esc(t('dash.marginSub'))} ${marginVisible ? bdt(all.estProfit) : '•••'}</div></div>
   </div>
   ${ps.count ? `<div class="grid two eq" style="margin-bottom:14px">${morningCard}${profitCard}</div>` : `<div style="margin-bottom:14px">${morningCard}</div>`}
@@ -2543,14 +2582,14 @@ function viewDashboard(v, top) {
     <div class="card dash-rate"><h3>${esc(t('dash.rateTitle'))}</h3>
       <div class="row" style="margin-top:4px"><div>${esc(t('dash.custRate'))} <b>${bdt(C.customerRate(s))}</b></div></div>
       <div class="row" style="margin-top:10px"><label class="muted" style="font-size:13px">${esc(t('dash.rateEditLabel'))} <input type="number" step="any" id="dashRate" value="${s.baseRate}" style="width:110px;min-height:36px;padding:6px 9px"></label><button class="btn sm" data-act="saveDashRate">${esc(t('common.save'))}</button></div>
-      <div class="hint">${t('dash.rateHint')} <button class="linklike" data-go="settings">${esc(t('dash.rateSettingsLink'))}</button></div></div>
+      <div class="hint">${t('dash.rateHint')} ${esc(t('dash.rateWarn'))} <button class="linklike" data-go="settings">${esc(t('dash.rateSettingsLink'))}</button></div></div>
     <div class="card dash-fund"><h3>${esc(t('dash.fundTitle'))}</h3>
       <div class="list"><div class="it"><span>${esc(t('dash.fundLoaded'))}</span><b>${usd(f.loaded)}</b></div><div class="it"><span>${esc(t('dash.fundUsed'))}</span><b>${usd(f.used)}</b></div><div class="it"><span>${esc(t('dash.fundRemaining'))}</span><b>${usd(f.remaining)}</b></div>
       <div class="it"><span>${esc(t(fundState === 'extra' ? 'dash.fundExtra' : fundState === 'needed' ? 'dash.fundNeed' : 'dash.fundBalanced'))}</span><b class="${fundState === 'extra' ? 'pos' : fundState === 'needed' ? 'neg' : ''}">${usd(fundState === 'balanced' ? 0 : Math.abs(fundDiff))}</b></div></div>
       ${f.low ? `<button class="btn sm" data-go="fund" style="margin-top:10px">${esc(t('dash.fundLow'))}</button>` : ''}</div>
   </div>
   <div class="card"><h3>${esc(t('dash.recentTx'))}</h3>${recent.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th class="name-col">${esc(t('common.name'))}</th><th class="date-col">${esc(t('common.date'))}</th><th>${esc(t('p2.campaign'))}</th><th class="page-col">${esc(t('common.page'))}</th><th class="r paid-col">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>${recent.map(tx => { const k = K(tx); return `<tr><td class="name-col" title="${esc(custName(tx.customerId))}"><b>${esc(custName(tx.customerId))}</b></td><td class="date-col">${fdate(tx.date)}</td><td class="camp-col" title="${esc(campLabelCode(tx))}"><b>${esc(campCode(tx))}</b></td><td class="trans-col" title="${esc(t('tx.transTitle'))}">${txOrdinal(tx)}</td><td class="page-col" title="${esc(tx.page || '')}">${esc(truncWords(tx.page, 4))}</td><td class="r paid-col">${bdt(k.paid)}</td><td class="r">${usd(k.dollars)}</td><td class="r left-col ${negCls(k.remaining)}">${usd(k.remaining)}</td><td class="status-col">${settleBadge(tx, k)}</td><td class="act"><button class="btn sm" data-act="profile" data-id="${tx.customerId}">${ic('user')} ${esc(t('common.viewProfile'))}</button></td></tr>`; }).join('')}</tbody></table></div>
-  <div class="phone-list">${recent.map(tx => { const k = K(tx); return `<div class="pr-row"><div class="pr-top"><div class="pr-name">${esc(custName(tx.customerId))} · ${esc(campLabel(tx))}</div><div class="pr-date">${fdate(tx.date)}</div></div><div class="pr-row2">${esc(truncWords(tx.page || '', 4))}</div><div class="pr-mid"><div class="pr-money"><b class="amt">${usd(k.remaining)}</b><small class="muted">${esc(t('tx.left'))}</small></div>${settleBadge(tx, k)}</div><div class="pr-actions"><button class="btn sm" data-act="profile" data-id="${tx.customerId}">${ic('user')} ${esc(t('common.viewProfile'))}</button>${tx.status !== 'Completed' && tx.status !== 'Carry Forward' ? `<button class="btn sm" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button>` : ''}</div></div>`; }).join('')}</div>
+  <div class="phone-list">${recent.map(tx => { const k = K(tx); return `<div class="pr-row"><div class="pr-top"><div class="pr-name">${esc(custName(tx.customerId))} · ${esc(campLabel(tx))}</div><div class="pr-date">${fdate(tx.date)}</div></div><div class="pr-row2">${esc(truncWords(tx.page || '', 4))}</div><div class="pr-mid"><div class="pr-money"><b class="amt">${usd(k.remaining)}</b><small class="muted">${esc(t('tx.left'))}</small></div>${settleBadge(tx, k)}</div><div class="pr-actions"><button class="btn sm" data-act="profile" data-id="${tx.customerId}">${ic('user')} ${esc(t('common.viewProfile'))}</button>${tx.status !== 'Completed' && tx.status !== 'Carry Forward' && tx.lifecycleStatus !== 'Archived' ? `<button class="btn sm" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button>` : ''}</div></div>`; }).join('')}</div>
   <div style="margin-top:12px"><button class="linklike" data-go="tx">${esc(t('dash.viewAllTx'))}</button></div>` : '<div class="muted">' + esc(t('dash.noTx')) + '</div>'}</div>`;
 }
 
@@ -2561,18 +2600,18 @@ function custRows() {
      Due → Pending → Active → Completed (নিচে); একই গ্রুপে
      Customer ID অনুযায়ী। */
   return applySort('cust', C.sortCustRows(db.customers.map(c => ({ c, s: C.customerActiveSummary(db, c) })).filter(x =>
-    (!q || [x.c.name, x.c.page, x.c.phone, x.c.code, custCode(x.c), ...(db.tx.filter(tx=>tx.customerId===x.c.id).flatMap(tx=>[tx.campaignName,tx.campaignNumber,campCode(tx),tx.page,tx.country]))].some(val => String(val || '').toLowerCase().includes(q))) &&
+    (!q || [x.c.name, x.c.page, x.c.phone, x.c.code, custCode(x.c), x.c.note, ...(C.waNumbersFor ? C.waNumbersFor(x.c).flatMap(n=>[n.raw,n.number,'+'+n.number]) : []), ...(db.tx.filter(tx=>tx.customerId===x.c.id).flatMap(tx=>[tx.campaignName,tx.campaignNumber,campCode(tx),tx.page,tx.country]))].some(val => String(val || '').toLowerCase().includes(q) || (q.replace(/[^0-9]/g,'').length>=6 && String(val||'').replace(/[^0-9]/g,'').includes(q.replace(/[^0-9]/g,''))))) &&
     (!ui.cust.status || x.s.status === ui.cust.status))),
     (x, key) => key === 'name' ? x.c.name : key === 'id' ? custCode(x.c) : key === 'count' ? x.s.count : key === 'paid' ? x.s.paid : key === 'received' ? x.s.received : key === 'used' ? x.s.usedShown : key === 'left' ? x.s.remaining : key === 'status' ? x.s.status : '');
 }
 function custTable() {
   const rows = custRows();
-  if (!rows.length) return `<div class="empty">${db.customers.length ? esc(t('cust.emptySearch')) : esc(t('cust.emptyNone'))}${ui.cust.q ? `<div style="margin-top:12px"><button class="btn" data-act="clearCustSearch">${esc(t('cust.clearSearch'))}</button></div>` : ''}</div>`;
+  if (!rows.length) return `<div class="empty">${db.customers.length ? esc(t('cust.emptySearch')) : esc(t('cust.emptyNone'))}${(ui.cust.q || ui.cust.status) ? `<div style="margin-top:12px"><button class="btn" data-act="clearCustSearch">${esc(t('common.clearFilter'))}</button></div>` : ''}</div>`;
   /* v2.8.1: Name first (sticky left), Page truncated, Paid wide,
      actions sticky right; sortable Name / Left / Status. */
   return `<table><thead><tr>${sortTh('cust', 'name', t('common.name'), 'name-col')}${sortTh('cust', 'id', t('cust.id'))}<th class="page-col">${esc(t('common.page'))}</th><th>${esc(t('common.phone'))}</th>${sortTh('cust', 'count', t('cust.txCount'), 'r')}${sortTh('cust', 'paid', t('cust.paid'), 'r paid-col')}${sortTh('cust', 'received', t('cust.received'), 'r')}${sortTh('cust', 'used', t('cust.used'), 'r used-col')}${sortTh('cust', 'left', t('cust.remaining'), 'r')}${sortTh('cust', 'status', t('common.status'))}<th></th></tr></thead><tbody>
   ${rows.map(({ c, s }) => { const pages = [...new Set(db.tx.filter(tx=>tx.customerId===c.id).map(tx=>tx.page).filter(Boolean))].join(', ') || c.page || ''; return `<tr><td class="name-col" title="${esc(c.name)}"><b>${esc(c.name)}</b></td><td>${esc(custCode(c))}</td><td class="page-col" title="${esc(pages)}">${esc(truncWords(pages, 4))}</td><td>${esc(c.phone)}</td><td class="r">${s.count}</td><td class="r paid-col">${bdt(s.paid)}</td><td class="r">${usd(s.received)}</td><td class="r used-col">${usedCellHtml(s.usedShown, s.received, s.status === 'Completed')}</td><td class="r ${negCls(s.remaining)}">${usd(s.remaining)}</td><td>${badge(s.status)}</td>
-  <td class="act">${db.tx.some(tx=>tx.customerId===c.id && tx.status!=='Completed' && tx.status!=='Carry Forward') ? `<button class="btn sm" data-act="pickSpend" data-id="${c.id}" data-mode="add">${esc(t('tx.addSpend'))}</button><button class="btn sm act-total" data-act="pickSpend" data-id="${c.id}" data-mode="total">${esc(t('tx.setTotalSpend'))}</button>` : ''}${c.phone ? `<span class="act-icons"><button class="btn wa sm icon-only" data-act="wa" data-id="${c.id}" title="${esc(t('msg.waTitle'))}" aria-label="WhatsApp">${waIc()}</button></span>` : ''}<button class="btn sm act-view" data-act="profile" data-id="${c.id}">${ic('eye')} ${esc(t('common.view'))}</button></td></tr>`; }).join('')}</tbody></table>`;
+  <td class="act">${latestNotedTx(c.id) ? `<button class="btn sm icon-only" data-act="viewNote" data-id="${latestNotedTx(c.id).id}" title="${esc(t('tx.viewNote'))}" aria-label="${esc(t('tx.viewNote'))}">${ic('note')}</button>` : ''}<button class="btn sm icon-only" data-act="viewCustProofs" data-id="${c.id}" style="display:none" title="${esc(t('profile.proofs'))}">${ic('clip')} <span data-proof-for-cust="${c.id}"></span></button>${db.tx.some(tx=>tx.customerId===c.id && tx.status!=='Completed' && tx.status!=='Carry Forward' && tx.lifecycleStatus!=='Archived') ? `<button class="btn sm" data-act="pickSpend" data-id="${c.id}" data-mode="add">${esc(t('tx.addSpend'))}</button><button class="btn sm act-total" data-act="pickSpend" data-id="${c.id}" data-mode="total">${esc(t('tx.setTotalSpend'))}</button>` : ''}${c.phone ? `<span class="act-icons"><button class="btn wa sm icon-only" data-act="wa" data-id="${c.id}" title="${esc(t('msg.waTitle'))}" aria-label="WhatsApp">${waIc()}</button></span>` : ''}<button class="btn sm act-view" data-act="profile" data-id="${c.id}">${ic('eye')} ${esc(t('common.view'))}</button></td></tr>`; }).join('')}</tbody></table>`;
 }
 /* ফোনের কাস্টমার কার্ড (প্ল্যান §2.2): নাম + স্ট্যাটাস, পেইজ/ফোন,
    বড় বাকি $, প্রোগ্রেস বার + %, অ্যাকশন সর্বোচ্চ ৩টি/সারি।
@@ -2587,7 +2626,7 @@ function latestNotedTx(custId) {
 }
 function custCards() {
   const rows = custRows();
-  if (!rows.length) return `<div class="empty">${db.customers.length ? esc(t('cust.emptySearch')) : esc(t('cust.emptyNone'))}${ui.cust.q ? `<div style="margin-top:12px"><button class="btn" data-act="clearCustSearch">${esc(t('cust.clearSearch'))}</button></div>` : ''}</div>`;
+  if (!rows.length) return `<div class="empty">${db.customers.length ? esc(t('cust.emptySearch')) : esc(t('cust.emptyNone'))}${(ui.cust.q || ui.cust.status) ? `<div style="margin-top:12px"><button class="btn" data-act="clearCustSearch">${esc(t('common.clearFilter'))}</button></div>` : ''}</div>`;
   return rows.map(({ c, s }) => {
     const q = usedPct(s.usedShown, s.received, s.status === 'Completed');
     /* v2.5.8, item 28 — fully-Completed কাস্টমারের বার নীল 100%:
@@ -2624,10 +2663,12 @@ function viewCustomers(v, top) {
   $('#fc').textContent = custCountText(custRows().length);
 }
 function custForm(c) {
+  let custFormSaved = false;
   /* নতুন কাস্টমারের আইডি ফর্ম খোলার সময়ই ঠিক হয় — যাতে সংরক্ষণের
      আগেও ছবি attach করা যায় (ছবি cust id দিয়ে বাঁধা থাকে)। */
   const formCustId = c ? c.id : C.uid();
   modal({
+    onClose: () => { if (!c && !db.customers.some(x=>x.id===formCustId)) custPhotoDeleteBestEffort(formCustId); }, /* v2.8.6 (Q) no orphan photo on cancel */
     title: c ? t('cust.edit') : t('cust.new'),
     extraFooter: c ? `<button class="btn sm danger icon-only" data-act="delCustForm" data-id="${c.id}" title="${esc(t('cust.deleteCust'))}" aria-label="${esc(t('cust.deleteCust'))}">🗑</button>` : '',
     body: `<div class="form"><label class="full">${esc(t('cust.nameLabel'))}<input name="name" value="${esc(c && c.name)}"></label>
@@ -2658,6 +2699,10 @@ function custForm(c) {
     },
     onSave: async d => {
       d.name = d.name.trim(); if (!d.name) { toast(t('cust.needName'), true); return false; }
+      const phoneIn = String(d.phone || '').trim();
+      if (phoneIn && C.waNumberValid && !C.waNumberValid(phoneIn)) { toast(t('cust.phoneInvalid'), true); return false; }
+      if (phoneIn && C.waNumber) { const dupPhone = db.customers.find(x => x.phone && C.waNumber(x.phone) === C.waNumber(phoneIn) && (!c || x.id !== c.id)); if (dupPhone && !(await confirmBox(esc(t('cust.phoneDup')) + '<br>' + esc(dupPhone.name)))) return false; }
+      custFormSaved = true;
       const dup = db.customers.find(x => x.name.toLowerCase() === d.name.toLowerCase() && (!c || x.id !== c.id));
       if (dup && !(await confirmBox(`"${esc(d.name)}" ${esc(t('cust.dupConfirm'))}`))) return false;
       if (c) { const oldName = c.name; Object.assign(c, { name: d.name, page: d.page.trim(), defaultPage: d.page.trim(), pageUrl: d.pageUrl.trim(), defaultPageUrl: d.pageUrl.trim(), phone: d.phone.trim(), note: String(d.note || '').trim() }); if (Model) Model.appendAudit(db,{action:'customer.edit',entityType:'customer',entityId:c.id,customerId:c.id,oldValue:{name:oldName},newValue:{name:d.name},actor:actor(),idempotencyKey:'customer-edit:'+c.id+':'+Date.now()}); await commit(t('cust.updated'), [{ type: 'customers', id: c.id }, ...((db.auditEvents||[]).slice(-1).map(e=>({type:'auditEvents',id:e.id})))]); audit('customer.edit', oldName === d.name ? d.name : oldName + ' → ' + d.name); }
@@ -2693,18 +2738,18 @@ function profile(id) {
       if (items.length) box.innerHTML = `<img src="${items[0].dataUrl}" alt="" style="max-width:120px;max-height:120px;border-radius:10px">`;
     },
     body: `<div id="custPhotoBox" style="margin-bottom:12px"></div>
-    <div class="row" style="justify-content:space-between;margin-bottom:12px"><div><div class="muted">${esc(custCode(c))} · ${esc(c.page || t('profile.noPage'))} · ${esc(c.phone || t('profile.noPhone'))}${c.pageUrl ? ` · <a href="${esc(c.pageUrl)}" target="_blank" rel="noopener">${esc(t('profile.pageLink'))}</a>` : ''}</div></div><div class="row no-print profile-wa">
+    <div class="row" style="justify-content:space-between;margin-bottom:12px"><div><div class="muted">${esc(custCode(c))} · ${esc(c.page || [...new Set(txs.map(tx=>tx.page).filter(Boolean))].join(', ') || t('profile.noPage'))} · ${esc(c.phone || t('profile.noPhone'))}${c.pageUrl ? ` · <a href="${esc(c.pageUrl)}" target="_blank" rel="noopener">${esc(t('profile.pageLink'))}</a>` : ''}</div></div><div class="row no-print profile-wa">
       ${c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="update">${waIc()} ${esc(t('profile.updateMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="due">${waIc()} ${esc(t('profile.dueMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="paused">${waIc()} ${esc(t('profile.pausedMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="started">${waIc()} ${esc(t('profile.startedMsg'))}</button>` : ''}
       <button class="btn sm print-btn" data-act="invoice" data-id="${id}">${esc(t('profile.print'))}</button><div class="more-wrap phone-only"><button class="btn sm more-btn" data-act="moreMenu" aria-label="${esc(t('common.more'))}">⋯</button><div class="more-menu"><button class="btn sm" data-act="invoice" data-id="${id}">${esc(t('profile.print'))}</button></div></div></div></div>
-    <div class="row" style="margin-bottom:12px"><button class="btn sm" data-act="viewCustProofs" data-id="${id}" style="display:none">${ic('clip')} <span data-proof-for-cust="${id}"></span> ${esc(t('profile.proofs'))}</button><button class="btn sm" data-act="editCust" data-id="${id}">${ic('edit')} ${esc(t('common.edit'))}</button>${txs.some(tx=>tx.status!=='Completed'&&tx.status!=='Carry Forward') ? `<button class="btn sm" data-act="pickSpend" data-id="${id}" data-mode="add">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="pickSpend" data-id="${id}" data-mode="total">${esc(t('tx.setTotalSpend'))}</button>` : ''}</div>
+    <div class="row" style="margin-bottom:12px"><button class="btn sm" data-act="viewCustProofs" data-id="${id}" style="display:none">${ic('clip')} <span data-proof-for-cust="${id}"></span> ${esc(t('profile.proofs'))}</button><button class="btn sm" data-act="editCust" data-id="${id}">${ic('edit')} ${esc(t('common.edit'))}</button><button class="btn sm pri" data-act="newTxForCust" data-id="${id}">+ ${esc(t('profile.newCampaign'))}</button>${txs.some(tx=>tx.status!=='Completed'&&tx.status!=='Carry Forward'&&tx.lifecycleStatus!=='Archived') ? `<button class="btn sm" data-act="pickSpend" data-id="${id}" data-mode="add">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="pickSpend" data-id="${id}" data-mode="total">${esc(t('tx.setTotalSpend'))}</button>` : ''}</div>
     ${c.note ? `<div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 6px">${esc(t('p2.customerNote'))}</h3><div style="white-space:pre-line">${esc(c.note)}</div></div>` : ''}
     <div class="grid profile-kpis">
       <div class="card kpi"><small>${esc(t('profile.totalPaid'))}</small><b class="amt">${bdt(s.paid)}</b></div><div class="card kpi"><small>${esc(t('profile.received'))}</small><b class="amt">${usd(s.received)}</b></div>
-      <div class="card kpi"><small>${esc(t('profile.used'))} · ${esc(t('profile.usedScopeAll'))}</small><b class="amt">${usd(s.usedShown)}</b><div class="sub">${usedPctHtml(s.usedShown, s.received, '', s.status === 'Completed')} <span class="muted">(${esc(t('profile.usedScopeAll'))})</span></div></div><div class="card kpi ${s.remaining < -C.EPS ? 'bad' : 'ok'}"><small>${esc(t('profile.remaining'))} (${esc(t('status.' + s.status))})</small><b class="amt">${usd(s.remaining)}</b>${s.dueBdt ? `<div class="sub">${esc(t('profile.dueBdt'))} ${bdt(s.dueBdt)}</div>` : ''}</div></div>
+      <div class="card kpi"><small>${esc(t('profile.used'))} · ${esc(t('profile.usedScopeAll'))}</small><b class="amt">${usd(s.usedShown)}</b><div class="sub">${usedPctHtml(s.usedShown, s.received, '', s.status === 'Completed')} <span class="muted">(${esc(t('profile.usedScopeAll'))})</span></div></div><div class="card kpi ${s.remaining < -C.EPS ? 'bad' : 'ok'}"><small>${esc(t('profile.remaining'))} · ${esc(t('profile.usedScopeAll'))} (${esc(t('status.' + s.status))})</small><b class="amt">${usd(s.remaining)}</b>${s.dueBdt ? `<div class="sub">${esc(t('profile.dueBdt'))} ${bdt(s.dueBdt)}</div>` : ''}</div></div>
     <p class="hint" style="margin:-6px 0 10px">${esc(t('profile.scopeNote'))}</p>
     ${(() => { const f = C.customerThreeFigures(db,c); return `<div class="grid profile-kpis"><div class="card kpi"><small>${esc(t('p2.overallRemaining'))}</small><b class="amt">${usd(f.remaining)}</b></div><div class="card kpi ${f.overallDue>0?'bad':'ok'}"><small>${esc(t('p2.overallDue'))}</small><b class="amt">${usd(f.overallDue)}</b></div><div class="card kpi"><small>${esc(t('p2.heldCarry'))}</small><b class="amt">${usd(f.heldCarryForward)}</b></div></div>`; })()}
     ${(() => { const entries = C.heldEntries(c); if (!entries.length) return ''; return `<div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 6px">${esc(t('cf.heldTitle'))}</h3><div class="list"><div class="it"><span>${esc(t('cf.heldTotal'))}</span><b>${usd(C.heldCredit(c))}</b></div>${entries.map(e => `<div class="it"><span>${esc(t('cf.heldFrom').replace('{name}', (e.sourceName || '') + (e.sourcePage ? ' · ' + e.sourcePage : '')))} <small class="muted">${fdate(e.date)}</small></span><b>${usd(e.amount)}</b></div>`).join('')}</div></div>`; })()}
-    ${txs.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.date'))}</th><th>${esc(t('p2.campaign'))}</th><th>${esc(t('common.page'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.rateCol'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>${txs.map(tx => { const k = K(tx); return `<tr><td>${fdate(tx.date)}</td><td class="camp-col" title="${esc(campLabelCode(tx))}"><b>${esc(campCode(tx))}</b><br><small class="muted">${esc(Model?Model.lifecycleOf(tx):tx.status)}${tx.metaBindingStatus==='active'?' · '+esc(t('p2.bound')):''}</small></td><td class="page-col" title="${esc(tx.page||'')}">${esc(truncWords(tx.page||'', 4))}</td><td class="r">${bdt(k.paid)}</td><td class="r rate-col">${N(k.rate)}</td><td class="r">${usd(k.dollars)}</td><td class="r">${usd(k.usedShown)}</td><td class="r left-col ${negCls(k.remaining)}">${usd(k.remaining)}</td><td class="status-col">${settleBadge(tx, k)}</td><td class="act"><button class="btn sm act-view" data-act="viewTx" data-id="${tx.id}" title="${esc(t('tx.viewTitle'))}">${ic('eye')}</button> <button class="btn sm" data-act="receipt" data-id="${tx.id}" title="${esc(t('profile.receipt'))}">${ic('receipt')}</button> <button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">${ic('clip')}</button> <button class="btn sm" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}">${ic('note')}</button></td></tr>`; }).join('')}</tbody></table></div>
+    ${txs.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr><th>${esc(t('common.date'))}</th><th>${esc(t('p2.campaign'))}</th><th>${esc(t('common.page'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.rateCol'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th><th>${esc(t('common.status'))}</th><th></th></tr></thead><tbody>${txs.map(tx => { const k = K(tx); return `<tr><td>${fdate(tx.date)}</td><td class="camp-col" title="${esc(campLabelCode(tx))}"><b>${esc(campCode(tx))}</b><br><small class="muted">${esc(t('status.'+(Model?Model.lifecycleOf(tx):tx.status)))}${tx.metaBindingStatus==='active'?' · '+esc(t('p2.bound')):''}</small></td><td class="page-col" title="${esc(tx.page||'')}">${esc(truncWords(tx.page||'', 4))}</td><td class="r">${bdt(k.paid)}</td><td class="r rate-col">${N(k.rate)}</td><td class="r">${usd(k.dollars)}</td><td class="r">${usd(k.usedShown)}</td><td class="r left-col ${negCls(k.remaining)}">${usd(k.remaining)}</td><td class="status-col">${settleBadge(tx, k)}</td><td class="act"><button class="btn sm act-view" data-act="viewTx" data-id="${tx.id}" title="${esc(t('tx.viewTitle'))}">${ic('eye')}</button> <button class="btn sm" data-act="receipt" data-id="${tx.id}" title="${esc(t('profile.receipt'))}">${ic('receipt')}</button> <button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">${ic('clip')}</button> <button class="btn sm" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}">${ic('note')}</button></td></tr>`; }).join('')}</tbody></table></div>
     <div class="phone-list">${txs.map(tx => { const k = K(tx); return `<div class="pr-row"><div class="pr-top"><div class="pr-name">${esc(campLabel(tx))}<br>${bdt(k.paid)} → ${usd(k.dollars)}</div><div class="pr-date">${fdate(tx.date)}</div></div><div class="pr-mid"><div class="pr-money"><b class="amt ${negCls(k.remaining)}">${usd(k.remaining)}</b><small class="muted">${esc(t('tx.left'))}</small></div>${settleBadge(tx, k)}</div><div class="pr-actions"><button class="btn sm" data-act="viewTx" data-id="${tx.id}">${ic('eye')} ${esc(t('common.view'))}</button><button class="btn sm icon-only" data-act="receipt" data-id="${tx.id}" title="${esc(t('profile.receipt'))}" aria-label="${esc(t('profile.receipt'))}">${ic('receipt')}</button><button class="btn sm" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">${ic('clip')}</button><button class="btn sm icon-only" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}" aria-label="${esc(t('tx.viewNote'))}">${ic('note')}</button></div></div>`; }).join('')}</div>` : '<div class="empty">' + esc(t('profile.noTx')) + '</div>'}`
   });
 }
@@ -2715,8 +2760,9 @@ function txRows() {
   const f = ui.tx, q = f.q.trim().toLowerCase();
   const filtered = [...db.tx].filter(tx => {
     const k = K(tx);
-    return (!q || [custName(tx.customerId), tx.page, tx.note, tx.campaignName, tx.campaignNumber, campCode(tx), tx.country, tx.metaCampaignId, tx.metaCampaignName].some(x => String(x || '').toLowerCase().includes(q))) &&
-      (!f.cust || tx.customerId === f.cust) && (f.status === 'Archived' ? (Model && Model.lifecycleOf(tx) === 'Archived') : (!(Model && Model.lifecycleOf(tx) === 'Archived') && (!f.status || k.status === f.status || (Model && Model.lifecycleOf(tx) === f.status)))) &&
+    const cust = custById(tx.customerId);
+    return (!q || [custName(tx.customerId), cust && custCode(cust), cust && cust.phone, cust && cust.note, tx.page, tx.note, tx.campaignName, tx.campaignNumber, campCode(tx), tx.country, tx.metaCampaignId, tx.metaCampaignName, tx.status, k.status, Model && Model.lifecycleOf(tx), tx.date, fdate(tx.date)].some(x => String(x || '').toLowerCase().includes(q))) &&
+      (!f.cust || tx.customerId === f.cust) && (f.status === 'Archived' ? (Model && Model.lifecycleOf(tx) === 'Archived') : (!(Model && Model.lifecycleOf(tx) === 'Archived') && (!f.status || k.status === f.status || (f.status === 'Active' && k.status === 'Due') || (Model && Model.lifecycleOf(tx) === f.status)))) &&
       (!f.from || tx.date >= f.from) && (!f.to || tx.date <= f.to);
   });
   /* v2.5.7 (items 19+20) — ডিফল্ট সাজানো: Due → Pending → Running → Completed (নিচে); একই স্ট্যাটাসে নতুন তারিখ আগে।
@@ -2727,6 +2773,7 @@ function txRows() {
     key === 'name' ? custName(tx.customerId) :
     key === 'campaign' ? campCode(tx) :
     key === 'paid' ? K(tx).paid :
+    key === 'margin' ? K(tx).marginCost :
     key === 'rate' ? K(tx).rate :
     key === 'received' ? K(tx).dollars :
     key === 'used' ? K(tx).usedShown :
@@ -2765,7 +2812,9 @@ function usedCellHtml(used, received, complete) {
    AMOUNTS appear nowhere here — only in the Dashboard Additional
    Profit section. */
 function settleBadge(tx, k) {
+  if (tx && tx.lifecycleStatus === 'Archived') return badge('Archived');
   if (k.status === 'Due') return badge('Due');
+  if (tx && tx.lifecycleStatus === 'Paused' && tx.status !== 'Pending') return badge('Paused');
   return badge(k.status);
 }
 function spentPctOf(k) { return k.complete ? 100 : (k.dollars > 0 ? Math.max(0, k.usedShown / k.dollars * 100) : 0); }
@@ -2777,14 +2826,14 @@ function txUsedPctHtml(k) { return usedPctHtml(k.usedShown, k.dollars, undefined
    ক্যাম্পেইনে অ্যালার্ম থাকে না (অটো-বাতিল), তাই বাটনও নেই —
    spend বাটনের মতোই নিয়ম (item 17)। */
 function alarmBtnHtml(tx) {
-  if (!tx || tx.status === 'Completed' || tx.status === 'Carry Forward') return '';
+  if (!tx || tx.status === 'Completed' || tx.status === 'Carry Forward' || tx.lifecycleStatus === 'Archived') return '';
   const a = (Alarm && Alarm.normalizeAlarm) ? Alarm.normalizeAlarm(tx.alarm) : null;
   const on = !!(a && a.enabled);
   return `<button class="btn sm icon-only act-alarm alarm-btn${on ? ' on' : ''}" data-act="alarm" data-id="${tx.id}" title="${esc(t('alarm.title'))}${on ? ' · ' + esc(Alarm.formatFireTime(a.fireAt)) : ''}" aria-label="${esc(t('alarm.title'))}">${ic('alarm')}</button>`;
 }
 function txTable() {
   const rows = txRows();
-  if (!rows.length) return `<div class="empty">${db.tx.length ? esc(t('tx.emptySearch')) : esc(t('tx.emptyNone'))}${ui.tx.q ? `<div style="margin-top:12px"><button class="btn" data-act="clearTxSearch">${esc(t('tx.clearSearch'))}</button></div>` : ''}</div>`;
+  if (!rows.length) return `<div class="empty">${db.tx.length ? esc(t('tx.emptySearch')) : esc(t('tx.emptyNone'))}${(ui.tx.q || ui.tx.status || ui.tx.cust || ui.tx.from || ui.tx.to) ? `<div style="margin-top:12px"><button class="btn" data-act="clearTxSearch">${esc(t('common.clearFilter'))}</button></div>` : ''}</div>`;
   /* v2.5.5 — totals use the DISPLAYED Used (usedShown): a Completed order counts its full received dollars, so Left stays $0 for it. */
   const tot = rows.reduce((a, tx) => { const k = K(tx); a.p += k.paid; a.m += k.marginCost; a.d += k.dollars; a.u += k.usedShown; return a; }, { p: 0, m: 0, d: 0, u: 0 });
   /* v2.1.5: প্রতি সারিতে খরচের প্রোগ্রেস বার + ব্যবহৃত $-এর পাশে %
@@ -2811,10 +2860,10 @@ function txTable() {
      actions (sticky right). Margin column removed from the table —
      it stays in View (viewTxDetail) and the totals strip. */
   const showMargin = !!ui.showMarginColumn;
-  return `<table><thead><tr>${sortTh('tx', 'name', t('common.name'), 'name-col')}${sortTh('tx', 'date', t('common.date'), 'date-col')}${sortTh('tx', 'campaign', t('p2.campaign'))}${sortTh('tx', 'trans', t('tx.transCol'), 'trans-col')}<th class="page-col">${esc(t('common.page'))}</th>${sortTh('tx', 'paid', t('cust.paid'), 'r paid-col')}${showMargin ? `<th class="r margin-col">${esc(t('tx.marginCol'))}</th>` : ''}${sortTh('tx', 'rate', t('tx.rateCol'), 'r rate-col')}${sortTh('tx', 'received', t('tx.dollarsCol'), 'r')}${sortTh('tx', 'used', t('tx.usedCol'), 'r used-col')}${sortTh('tx', 'left', t('tx.leftCol'), 'r left-col')}${sortTh('tx', 'status', t('common.status'), 'status-col')}<th></th></tr></thead><tbody>
-  ${rows.map(tx => { const k = K(tx); return `<tr class="${k.complete ? 'tx-completed' : ''}"><td class="name-col" title="${esc(custName(tx.customerId))}"><b>${esc(custName(tx.customerId))}</b></td><td class="date-col">${fdate(tx.date)}</td><td class="camp-col" title="${esc(campLabelCode(tx))}"><b>${esc(campCode(tx))}</b><br><small class="muted">${esc(tx.status === 'Pending' ? t('status.Pending') : (Model ? Model.lifecycleOf(tx) : tx.status))}${tx.metaBindingStatus === 'active' ? ' · ' + esc(t('p2.bound')) : ''}</small></td><td class="trans-col" title="${esc(t('tx.transTitle'))}">${txOrdinal(tx)}</td><td class="page-col" title="${esc(tx.page || '')}">${esc(truncWords(tx.page, 4))}</td><td class="r paid-col">${bdt(k.paid)}</td>${showMargin ? `<td class="r margin-col">${bdt(k.marginCost)}</td>` : ''}<td class="r rate-col">${N(k.rate)}</td><td class="r">${usd(k.dollars)}</td><td class="r used-col">${usedCellHtml(k.usedShown, k.dollars, k.complete)}</td><td class="r left-col ${negCls(k.remaining)}">${usd(k.remaining)}</td><td class="status-col">${settleBadge(tx, k)}</td>
-  <td class="act"><button class="btn sm act-view" data-act="viewTx" data-id="${tx.id}" title="${esc(t('tx.viewTitle'))}">${ic('eye')} ${esc(t('common.view'))}</button>${tx.status !== 'Completed' && tx.status !== 'Carry Forward' ? `<button class="btn sm" data-act="addUse" data-id="${tx.id}" title="${esc(t('tx.addSpendTitle'))}">${esc(t('tx.addSpend'))}</button><button class="btn sm act-total" data-act="setTotalSpend" data-id="${tx.id}" title="${esc(t('tx.setTotalSpendTitle'))}">${esc(t('tx.setTotalSpend'))}</button>` : ''}<span class="act-icons"><button class="btn sm icon-only" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" title="${esc(t('proof.view'))}" style="display:none">${ic('clip')}</button><button class="btn sm icon-only act-profile" data-act="profile" data-id="${tx.customerId}" title="${esc(t('common.viewProfile'))}" aria-label="${esc(t('common.viewProfile'))}">${ic('user')}</button>${alarmBtnHtml(tx)}</span></td></tr>`; }).join('')}
-  <tr style="font-weight:800;background:rgba(79,70,229,.06)"><td colspan="5">${esc(t('tx.totalRow'))} (${rows.length})</td><td class="r paid-col">${bdt(tot.p)}</td>${showMargin ? `<td class="r margin-col">${bdt(tot.m)}</td>` : ''}<td class="rate-col"></td><td class="r">${usd(tot.d)}</td><td class="r used-col">${usedCellHtml(tot.u, tot.d, false)}</td><td class="r">${usd(tot.d - tot.u)}</td><td colspan="2"></td></tr></tbody></table>`;
+  return `<table><thead><tr>${sortTh('tx', 'name', t('common.name'), 'name-col')}${sortTh('tx', 'date', t('common.date'), 'date-col')}${sortTh('tx', 'campaign', t('p2.campaign'))}${sortTh('tx', 'trans', t('tx.transCol'), 'trans-col')}<th class="page-col">${esc(t('common.page'))}</th>${sortTh('tx', 'paid', t('cust.paid'), 'r paid-col')}${showMargin ? sortTh('tx', 'margin', t('tx.marginCol'), 'r margin-col') : ''}${sortTh('tx', 'rate', t('tx.rateCol'), 'r rate-col')}${sortTh('tx', 'received', t('tx.dollarsCol'), 'r')}${sortTh('tx', 'used', t('tx.usedCol'), 'r used-col')}${sortTh('tx', 'left', t('tx.leftCol'), 'r left-col')}${sortTh('tx', 'status', t('common.status'), 'status-col')}<th></th></tr></thead><tbody>
+  ${rows.map(tx => { const k = K(tx); return `<tr class="${k.complete ? 'tx-completed' : ''}"><td class="name-col" title="${esc(custName(tx.customerId))}"><b>${esc(custName(tx.customerId))}</b></td><td class="date-col">${fdate(tx.date)}</td><td class="camp-col" title="${esc(campLabelCode(tx))}"><b>${esc(campCode(tx))}</b><br><small class="muted">${esc(tx.status === 'Pending' ? t('status.Pending') : t('status.' + (Model ? Model.lifecycleOf(tx) : tx.status)))}${tx.metaBindingStatus === 'active' ? ' · ' + esc(t('p2.bound')) : ''}</small></td><td class="trans-col" title="${esc(t('tx.transTitle'))}">${txOrdinal(tx)}</td><td class="page-col" title="${esc(tx.page || '')}">${esc(truncWords(tx.page, 4))}</td><td class="r paid-col">${bdt(k.paid)}</td>${showMargin ? `<td class="r margin-col">${bdt(k.marginCost)}</td>` : ''}<td class="r rate-col">${N(k.rate)}</td><td class="r">${usd(k.dollars)}</td><td class="r used-col">${usedCellHtml(k.usedShown, k.dollars, k.complete)}</td><td class="r left-col ${negCls(k.remaining)}">${usd(k.remaining)}</td><td class="status-col">${settleBadge(tx, k)}</td>
+  <td class="act"><button class="btn sm act-view" data-act="viewTx" data-id="${tx.id}" title="${esc(t('tx.viewTitle'))}">${ic('eye')} ${esc(t('common.view'))}</button>${tx.status !== 'Completed' && tx.status !== 'Carry Forward' && tx.lifecycleStatus !== 'Archived' ? `<button class="btn sm" data-act="addUse" data-id="${tx.id}" title="${esc(t('tx.addSpendTitle'))}">${esc(t('tx.addSpend'))}</button><button class="btn sm act-total" data-act="setTotalSpend" data-id="${tx.id}" title="${esc(t('tx.setTotalSpendTitle'))}">${esc(t('tx.setTotalSpend'))}</button>` : ''}<span class="act-icons"><button class="btn sm icon-only" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" title="${esc(t('proof.view'))}" style="display:none">${ic('clip')}</button><button class="btn sm icon-only act-profile" data-act="profile" data-id="${tx.customerId}" title="${esc(t('common.viewProfile'))}" aria-label="${esc(t('common.viewProfile'))}">${ic('user')}</button>${alarmBtnHtml(tx)}</span></td></tr>`; }).join('')}
+  <tr class="total-row" style="font-weight:800;background:rgba(79,70,229,.06)"><td colspan="5">${esc(t('tx.totalRow'))} (${rows.length})</td><td class="r paid-col">${bdt(tot.p)}</td>${showMargin ? `<td class="r margin-col">${bdt(tot.m)}</td>` : ''}<td class="rate-col"></td><td class="r">${usd(tot.d)}</td><td class="r used-col">${usedCellHtml(tot.u, tot.d, false)}</td><td class="r">${usd(tot.d - tot.u)}</td><td colspan="2"></td></tr></tbody></table>`;
 }
 /* ফোনের লেনদেন কার্ড (প্ল্যান §2.3): নাম + তারিখ, টাকার লাইন
    (প্রদত্ত → প্রাপ্ত · ব্যবহৃত · বড় বাকি), প্রোগ্রেস বার + % +
@@ -2831,17 +2880,17 @@ function txStripHtml(rows) {
 }
 function txCards() {
   const rows = txRows();
-  if (!rows.length) return `<div class="empty">${db.tx.length ? esc(t('tx.emptySearch')) : esc(t('tx.emptyNone'))}${ui.tx.q ? `<div style="margin-top:12px"><button class="btn" data-act="clearTxSearch">${esc(t('tx.clearSearch'))}</button></div>` : ''}</div>`;
+  if (!rows.length) return `<div class="empty">${db.tx.length ? esc(t('tx.emptySearch')) : esc(t('tx.emptyNone'))}${(ui.tx.q || ui.tx.status || ui.tx.cust || ui.tx.from || ui.tx.to) ? `<div style="margin-top:12px"><button class="btn" data-act="clearTxSearch">${esc(t('common.clearFilter'))}</button></div>` : ''}</div>`;
   return rows.map(tx => {
     const k = K(tx);
     const pct = spentPctOf(k);
     return `<article class="pcard${k.complete ? ' tx-completed' : ''}">
     <div class="pc-row1"><b class="pc-name">${esc(custName(tx.customerId))} · ${esc(campName(tx))}</b><span class="muted pc-date">${fdate(tx.date)}</span></div>
-    <div class="pc-row2">${esc(tx.campaignName && tx.campaignName !== campCode(tx) ? campCode(tx) + ' · ' : '')}${esc(truncWords(tx.page || '', 4))}${tx.country?' · '+esc(tx.country):''} · ${esc(tx.status==='Pending'?t('status.Pending'):(Model?Model.lifecycleOf(tx):tx.status))}${tx.metaBindingStatus==='active'?' · '+esc(t('p2.bound')):''}</div>
-    <div class="pc-money"><div class="pc-amounts"><span>${bdt(k.paid)} → ${usd(k.dollars)}</span><span class="muted">${esc(t('tx.usedCol'))} ${usd(k.usedShown)}</span></div><div class="pc-remaining"><small class="muted">${esc(t('tx.leftCol'))}</small><br><b class="amt ${negCls(k.remaining)}">${usd(k.remaining)}</b></div></div>
+    <div class="pc-row2">${esc(tx.campaignName && tx.campaignName !== campCode(tx) ? campCode(tx) + ' · ' : '')}${esc(truncWords(tx.page || '', 4))}${tx.country?' · '+esc(tx.country):''} · ${esc(tx.status==='Pending'?t('status.Pending'):t('status.'+(Model?Model.lifecycleOf(tx):tx.status)))}${tx.metaBindingStatus==='active'?' · '+esc(t('p2.bound')):''}</div>
+    <div class="pc-money"><div class="pc-amounts"><span>${bdt(k.paid)} → ${usd(k.dollars)}</span><span class="muted">${esc(t('tx.usedCol'))} ${usd(k.usedShown)}${ui.showMarginColumn ? ' · ' + esc(t('tx.marginCol')) + ' ' + bdt(k.marginCost) : ''}</span></div><div class="pc-remaining"><small class="muted">${esc(t('tx.leftCol'))}</small><br><b class="amt ${negCls(k.remaining)}">${usd(k.remaining)}</b></div></div>
     <div class="pbar-wrap"><div class="pbar ${spentBarClsOf(k)}${pct > 100 ? ' over' : ''}"><i style="width:${Math.min(100,pct).toFixed(0)}%"></i></div><small>${k.complete ? `<span class="used-pct b">${pct.toFixed(0)}%</span>` : pct.toFixed(0) + '%'} · ${settleBadge(tx, k)}</small></div>
     <!-- v2.5.7 (items 17+25) — ONE action row: View first; spend buttons only for active orders (Completed-এ আর খরচ নেই); Edit/Delete শুধু View-এর ভেতরে। -->
-    <div class="pc-actions"><button class="btn act-view" data-act="viewTx" data-id="${tx.id}">${ic('eye')} ${esc(t('common.view'))}</button>${tx.status !== 'Completed' && tx.status !== 'Carry Forward' ? `<button class="btn act-total" data-act="setTotalSpend" data-id="${tx.id}">${esc(t('tx.setTotalSpend'))}</button><button class="btn" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button>` : ''}<button class="btn sm icon-only" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}" aria-label="${esc(t('tx.viewNote'))}">${ic('note')}</button><button class="btn sm icon-only act-profile" data-act="profile" data-id="${tx.customerId}" title="${esc(t('common.viewProfile'))}" aria-label="${esc(t('common.viewProfile'))}">${ic('user')}</button>${alarmBtnHtml(tx)}<button class="btn" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">${ic('clip')}</button></div>
+    <div class="pc-actions"><button class="btn act-view" data-act="viewTx" data-id="${tx.id}">${ic('eye')} ${esc(t('common.view'))}</button>${tx.status !== 'Completed' && tx.status !== 'Carry Forward' && tx.lifecycleStatus !== 'Archived' ? `<button class="btn act-total" data-act="setTotalSpend" data-id="${tx.id}">${esc(t('tx.setTotalSpend'))}</button><button class="btn" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button>` : ''}<button class="btn sm icon-only" data-act="viewNote" data-id="${tx.id}" title="${esc(t('tx.viewNote'))}" aria-label="${esc(t('tx.viewNote'))}">${ic('note')}</button><button class="btn sm icon-only act-profile" data-act="profile" data-id="${tx.customerId}" title="${esc(t('common.viewProfile'))}" aria-label="${esc(t('common.viewProfile'))}">${ic('user')}</button>${alarmBtnHtml(tx)}<button class="btn" data-act="viewProofs" data-id="${tx.id}" data-proof-for="${tx.id}" style="display:none">${ic('clip')}</button></div>
   </article>`;
   }).join('');
 }
@@ -2867,20 +2916,23 @@ function viewTx(v, top) {
   $('#tq').oninput = e => { f.q = e.target.value; upd(); };
   $('#tc').onchange = e => { f.cust = e.target.value; upd(); };
   $('#ts').onchange = e => { f.status = e.target.value; upd(); };
-  $('#tf').onchange = e => { f.from = e.target.value; upd(); };
-  $('#tt').onchange = e => { f.to = e.target.value; upd(); };
+  $('#tf').onchange = e => { if (f.to && e.target.value && e.target.value > f.to) { toast(t('tx.invalidDate'), true); e.target.value = f.from; return; } f.from = e.target.value; upd(); };
+  $('#tt').onchange = e => { if (f.from && e.target.value && e.target.value < f.from) { toast(t('tx.invalidDate'), true); e.target.value = f.to; return; } f.to = e.target.value; upd(); };
 }
-function txForm(tx) {
+function txForm(tx, presetCustomerId) {
   if (!db.customers.length) { toast(t('tx.needCustomer'), true); return; }
   const s = db.settings;
-  const v = tx || { date: C.todayISO(), customerId: db.customers[0].id, page: db.customers[0].page, paid: '', rate: s.baseRate, marginPct: s.marginPct, used: 0, status: 'Running', note: '' };
+  const presetCust = (!tx && presetCustomerId && custById(presetCustomerId)) || db.customers[0];
+  const v = tx || { date: C.todayISO(), customerId: presetCust.id, page: presetCust.page, paid: '', rate: s.baseRate, marginPct: s.marginPct, used: 0, status: 'Running', note: '' };
   /* v2.5.5 — Settled স্টেট/লক তুলে দেওয়া হয়েছে: স্ট্যাটাস শুধু
      Running / Completed / Pending / Due। Completed দিলেই বাকি টাকা
      Additional Profit-এ যায় (live) — আলাদা কোনো ধাপ নেই। */
   /* নতুন লেনদেনের আইডি ফর্ম খোলার সময়ই ঠিক হয় — যাতে সংরক্ষণের
      আগেও প্রুফ attach করা যায় (প্রুফ tx id দিয়ে বাঁধা থাকে)। */
   const formTxId = tx ? tx.id : C.uid();
+  const moneyLocked = !!(tx && Model && Model.hasLots(db, tx.id));
   modal({
+    onClose: () => { if (!tx && !db.tx.some(x=>x.id===formTxId)) { /* v2.8.6 (S) proof orphan cleanup on cancel */ proofList(formTxId).then(items=>items.forEach(p=>proofDelete(formTxId,p.id).catch(()=>{}))).catch(()=>{}); } },
     title: tx ? t('tx.edit') : t('tx.new'), wide: true,
     extraFooter: tx ? `<button class="btn sm danger icon-only" data-act="delTxForm" data-id="${tx.id}" title="${esc(t('tx.deleteTx'))}" aria-label="${esc(t('tx.deleteTx'))}">🗑</button>` : '',
     body: `<div class="form"><label>${esc(t('tx.dateLabel'))}<input type="date" name="date" value="${v.date}"></label>
@@ -2897,13 +2949,14 @@ function txForm(tx) {
       <label>${esc(t('p2.metaAccountId'))}<input name="metaAdAccountId" value="${esc(v.metaAdAccountId || '')}" inputmode="numeric"></label>
       <label>${esc(t('p2.metaAccountName'))}<input name="metaAdAccountName" value="${esc(v.metaAdAccountName || '')}"></label>
       <label class="full"><span class="row"><input type="checkbox" name="bindingConfirm"> ${esc(t('p2.bindingConfirm'))}</span></label></div></details>
-      <label>${esc(t('tx.paidLabel'))}<input type="number" step="any" name="paid" value="${v.paid}"></label>
-      <label>${esc(t('tx.rateLabel'))}<input type="number" step="any" name="rate" value="${v.rate}"></label>
-      <label>${esc(t('tx.marginLabel'))}<input type="number" step="any" name="marginPct" value="${v.marginPct}"></label>
-      <label>${esc(t('tx.usedLabel'))}<input type="number" step="any" name="used" value="${v.used}"></label>
+      <label>${esc(t('tx.paidLabel'))}<input type="number" step="any" name="paid" value="${v.paid}" ${moneyLocked ? 'disabled' : ''}></label>
+      <label>${esc(t('tx.rateLabel'))}<input type="number" step="any" name="rate" value="${v.rate}" ${moneyLocked ? 'disabled' : ''}></label>
+      <label>${esc(t('tx.marginLabel'))}<input type="number" step="any" name="marginPct" value="${v.marginPct}" ${moneyLocked ? 'disabled' : ''}></label>
+      <label>${esc(t('tx.usedLabel'))}<input type="number" step="any" name="used" value="${v.used}" ${moneyLocked ? 'disabled' : ''}></label>
       <label>${esc(t('tx.statusLabel'))}<select name="status">${['Running', 'Completed', 'Pending', 'Due', 'Carry Forward'].map(x => `<option value="${x}" ${x === v.status ? 'selected' : ''}>${esc(t('status.' + x))}</option>`).join('')}</select></label>
       <label class="full">${esc(t('tx.noteLabel'))}<input name="note" value="${esc(v.note)}"></label>
       <div class="full"><div class="row"><button type="button" class="btn sm" data-act="attachProof" data-id="${formTxId}">${esc(t('proof.attach'))}</button><span class="muted" id="proofCountLbl"></span></div><input type="file" id="proofInput" accept="image/*" capture="environment" style="display:none"><div class="hint">${esc(t('proof.localOnly'))}</div></div>
+      ${moneyLocked ? `<div class="full hint">${esc(t('tx.moneyLocked'))}</div>` : ''}
       <div class="full preview" id="pv"></div></div>`,
     onOpen: ov => {
       const g = n => ov.querySelector(`[name=${n}]`);
@@ -2918,7 +2971,7 @@ function txForm(tx) {
           const srcSel = ov.querySelector('[name=carrySource]');
           const split = c ? C.carryForwardSplit(db, c, srcSel ? srcSel.value : undefined) : null;
           if (split && split.ok) {
-            ov.querySelector('#pv').innerHTML = `<div class="margin-tint"><small>${esc(t('tx.previewMargin'))}</small><b>৳0</b></div><div><small>${esc(t('tx.previewNet'))}</small><b>${bdt(split.paid)}</b></div><div><small>${esc(t('tx.previewDollars'))}</small><b>${usd(split.dollars)}</b></div><div><small>${esc(t('tx.previewPerDollar'))}</small><b>—</b></div>`;
+            ov.querySelector('#pv').innerHTML = `<div class="margin-tint"><small>${esc(t('cf.previewBasis'))} ${bdt(split.paid)}</small><b>৳0</b></div><div><small>${esc(t('tx.previewNet'))}</small><b>${bdt(split.paid)}</b></div><div><small>${esc(t('tx.previewDollars'))}</small><b>${usd(split.dollars)}</b></div><div><small>${esc(t('tx.previewPerDollar'))}</small><b>—</b></div>`;
           } else {
             ov.querySelector('#pv').innerHTML = `<div><small>${esc(t('cf.depositCarry'))}</small><b>—</b></div>`;
           }
@@ -2965,7 +3018,8 @@ function txForm(tx) {
       };
       renderDeposit();
       ov.oninput = pv; pv();
-      g('customerId').onchange = e => { const c = custById(e.target.value); if (c) g('page').value = c.page || ''; renderDeposit(); };
+      let prevCustId = g('customerId').value;
+      g('customerId').onchange = e => { const c = custById(e.target.value); const prev = custById(prevCustId); if (c && (!g('page').value.trim() || (prev && g('page').value.trim() === String(prev.page || '').trim()))) g('page').value = c.page || ''; prevCustId = e.target.value; renderDeposit(); }; /* v2.8.6 (S): manually typed Page is never wiped */
       const lbl = ov.querySelector('#proofCountLbl');
       const updLbl = async () => { if (lbl) { const n = await proofCount(formTxId); lbl.textContent = n > 0 ? '📎' + n : ''; } };
       updLbl();
@@ -2980,6 +3034,11 @@ function txForm(tx) {
     },
     onSave: async d => {
       if (!d.date) { toast(t('tx.invalidDate'), true); return false; }
+      /* v2.8.6 (S): full snapshot — any failure after mutation rolls
+         back in place, never a half-saved record. */
+      const dbSnapshot = JSON.stringify(db);
+      const rollback = msg => { const restored = JSON.parse(dbSnapshot); for (const k of Object.keys(db)) delete db[k]; Object.assign(db, restored); if (tx) tx = db.tx.find(x => x.id === formTxId) || tx; toast(msg, true); return false; };
+      if (d.date > C.todayISO() && !(await confirmBox(esc(t('tx.futureDateWarn'))))) return false;
       const metaIdIn = String(d.metaCampaignId || '').trim();
       const metaChanged = tx ? (metaIdIn !== String(tx.metaCampaignId || '').trim() || String(d.metaAdAccountId||'').trim() !== String(tx.metaAdAccountId||'').trim()) : !!metaIdIn;
       if (metaIdIn && (!tx || (Model && Model.isPendingCampaign(tx)))) { toast(t('p2.pendingSync') + ' — ' + t('p2.metaBinding'), true); return false; }
@@ -2997,6 +3056,7 @@ function txForm(tx) {
         if (!(+d.rate > 0)) { toast(t('tx.invalidRate'), true); return false; }
       }
       const rec = { date: d.date, customerId: d.customerId, campaignName: String(d.campaignName||'').trim(), country: String(d.country||'').trim(), page: d.page.trim(), paid: +d.paid, rate: +d.rate, marginPct: +d.marginPct || 0, marginExplicit: true, used: +d.used || 0, status: d.status, note: d.note.trim() };
+      if (!isCarryNew && rec.used > 0 && rec.used > K(rec).dollars + C.EPS && !(await confirmBox(esc(t('tx.usedOverWarn'))))) return false;
       if (tx) {
         const oldUsed = +tx.used || 0, oldPaid = +tx.paid || 0, oldStatus = tx.status;
         /* v2.7.1 — Carry Forward is a HOLDING status: the campaign
@@ -3015,7 +3075,7 @@ function txForm(tx) {
         let modelChangedList = []; if (wasCarryFwd) { const vr = Model ? Model.voidCarryForward(db, tx, {actor:actor(), reason:'Status changed in campaign form'}) : null; if (!Model) C.voidCarryForward(db, tx); if (vr) modelChangedList = Model.mergeChanged(modelChangedList, vr.changed); }
         Object.assign(tx, rec);
         let cfCarried = false;
-        if (toCarryFwd) { const ar = Model ? Model.applyCarryForward(db, tx, {actor:actor()}) : C.applyCarryForward(db, tx); cfCarried = ar.ok; if (Model && ar.changed) modelChangedList = Model.mergeChanged(modelChangedList, ar.changed); if (!ar.ok) { toast(t('cf.noLeftover'), true); return false; } }
+        if (toCarryFwd) { const ar = Model ? Model.applyCarryForward(db, tx, {actor:actor()}) : C.applyCarryForward(db, tx); cfCarried = ar.ok; if (Model && ar.changed) modelChangedList = Model.mergeChanged(modelChangedList, ar.changed); if (!ar.ok) return rollback(t('cf.noLeftover')); }
         /* v2.6.0 (alarm) — Completed হলে অ্যালার্ম অটো-বাতিল (OS
            শিডিউলও বাতিল); ব্যবহারকারীকে জানানো হয়। v2.7.0 —
            Carry Forward-ও শেষ স্ট্যাটাস: অ্যালার্ম একইভাবে বাতিল। */
@@ -3032,20 +3092,25 @@ function txForm(tx) {
         }
         if (Model && d.lifecycleStatus && d.lifecycleStatus !== Model.lifecycleOf(tx) && rec.status !== 'Carry Forward') {
           const lr = Model.setLifecycle(db, tx, d.lifecycleStatus, { actor: actor(), confirmed: true, reason: 'Campaign form' });
-          if (!lr.ok) { toast(lr.error, true); return false; }
+          if (!lr.ok) return rollback(spendErrorText(lr.error));
           modelChangedList = Model.mergeChanged(modelChangedList, lr.changed);
           if (d.lifecycleStatus === 'Archived' && Alarm && Alarm.cancel) Alarm.cancel(tx.id).catch(()=>{});
         }
         if (Model && metaChanged) {
           if (metaIdIn) {
             const br = Model.bindMetaCampaign(db, tx, { metaCampaignId: metaIdIn, metaCampaignName: String(d.metaCampaignName||'').trim(), metaAdAccountId: String(d.metaAdAccountId||'').trim(), metaAdAccountName: String(d.metaAdAccountName||'').trim(), country: rec.country, pageName: rec.page }, { confirmed: true, metaCampaignId: metaIdIn, campaignId: tx.id }, { actor: actor() });
-            if (!br.ok) { toast(br.error, true); return false; }
+            if (!br.ok) return rollback(spendErrorText(br.error));
             modelChangedList = Model.mergeChanged(modelChangedList, br.changed);
           } else if (tx.metaBindingStatus === 'active') {
             const ur = Model.unbindMetaCampaign(db, tx, { actor: actor(), reason: 'Unbound in campaign form' });
-            if (!ur.ok) { toast(ur.error, true); return false; }
+            if (!ur.ok) return rollback(spendErrorText(ur.error));
             modelChangedList = Model.mergeChanged(modelChangedList, ur.changed);
           }
+        }
+        if (rec.status === 'Carry Forward' && d.lifecycleStatus && Model && d.lifecycleStatus !== Model.lifecycleOf(tx)) toast(t('tx.lifecycleCarryWarn'), true);
+        if (!metaChanged && tx) { /* v2.8.6 (S): Meta name-only edits are saved too */
+          tx.metaCampaignName = String(d.metaCampaignName || '').trim();
+          tx.metaAdAccountName = String(d.metaAdAccountName || '').trim();
         }
         if (Model) { const au = Model.appendAudit(db,{action:'campaign.edit',entityType:'campaign',entityId:tx.id,customerId:tx.customerId,campaignId:tx.id,oldValue:{status:oldStatus,used:oldUsed,paid:oldPaid},newValue:{status:tx.status,campaignName:tx.campaignName,country:tx.country,page:tx.page},actor:actor(),idempotencyKey:'campaign-edit:'+tx.id+':'+Date.now()}); modelChangedList = Model.mergeChanged(modelChangedList, au.changed); }
         const custChanged = wasCarryFwd || cfCarried;
@@ -3074,6 +3139,8 @@ function txForm(tx) {
         if (!sourceTxId) { toast(t('cf.invalidAmount'), true); return false; }
         const split = Model ? Model.carryForwardSplit(db, c, sourceTxId) : C.carryForwardSplit(db, c, sourceTxId);
         if (!split.ok) { toast(t('cf.invalidAmount'), true); return false; }
+        if ((+d.used || 0) > split.dollars + C.EPS && !(await confirmBox(esc(t('tx.usedOverWarn'))))) return false;
+        if (d.status === 'Carry Forward' && !(split.dollars - (+d.used || 0) > C.EPS)) { toast(t('cf.noLeftover'), true); return false; }
         const sourceTx = db.tx.find(x=>x.id===sourceTxId);
         const crossBusiness = !!(sourceTx && sourceTx.page && d.page.trim() && sourceTx.page.trim() !== d.page.trim());
         if (crossBusiness && !(await confirmBox(esc(t('p2.crossBusinessConfirm')) + '<br>' + esc(sourceTx.page) + ' → ' + esc(d.page.trim()) + ' · ' + usd(split.dollars)))) return false;
@@ -3081,12 +3148,17 @@ function txForm(tx) {
         if (Model) Model.preparePendingCampaign(nt);
         db.tx.push(nt);
         const use = Model ? Model.consumeCarryForward(db, c, sourceTxId, nt, { actor: actor(), crossBusiness, crossBusinessConfirmed: crossBusiness, reason: crossBusiness ? 'Cross-business carry confirmed in campaign form' : 'Carry-forward campaign created', date: d.date }) : null;
-        if (!use || !use.ok) { db.tx = db.tx.filter(x=>x.id!==nt.id); toast((use && use.error) || t('cf.invalidAmount'), true); return false; }
+        if (!use || !use.ok) return rollback(t('cf.invalidAmount'));
         let changedList = Model.mergeChanged([{ type: 'tx', id: nt.id }, { type: 'customers', id: nt.customerId }], use.changed || []);
         if ((+d.used || 0) > 0) {
           const er = Model.recordExpense(db, { tx: nt, amountUsd: +d.used, date: d.date, kind: 'manual', actor: actor(), reason: 'Initial used amount on carry-forward campaign', skipEligibility: true, idempotencyKey: 'initial-expense:' + nt.id });
-          if (!er.ok) { toast(er.error, true); return false; }
+          if (!er.ok) return rollback(spendErrorText(er.error));
           changedList = Model.mergeChanged(changedList, er.changed);
+        }
+        if (nt.status === 'Carry Forward') { /* v2.8.6 (S): carry-funded again -> new leftover held */
+          const ar2 = Model.applyCarryForward(db, nt, { actor: actor() });
+          if (!ar2.ok) return rollback(t('cf.noLeftover'));
+          changedList = Model.mergeChanged(changedList, ar2.changed || []);
         }
         const au = Model.appendAudit(db,{action:'campaign.add',entityType:'campaign',entityId:nt.id,customerId:nt.customerId,campaignId:nt.id,newValue:{campaignName:nt.campaignName,page:nt.page,carryForwardUsd:use.applied},actor:actor(),idempotencyKey:'campaign-add:'+nt.id});
         changedList = Model.mergeChanged(changedList, au.changed);
@@ -3095,28 +3167,40 @@ function txForm(tx) {
         audit('tx.add', custName(nt.customerId) + ': ' + t('cf.carryFrom').replace('{name}', use.sources.map(s => s.sourceName).join(', ')) + ' ' + usd(use.applied));
       }
       else {
+        if (rec.status === 'Carry Forward' && !(C.carryForwardLeftover(rec, db.settings) > 0)) { toast(t('cf.noLeftover'), true); return false; }
         const nt = { id: formTxId, createdAt: new Date().toISOString(), ...rec, used: 0, lifecycleStatus: d.lifecycleStatus || 'Running' };
         if (Model) Model.preparePendingCampaign(nt);
         db.tx.push(nt);
         let changedList = [{ type: 'tx', id: nt.id }];
         if (Model) {
           const lot = Model.recordDepositLot(db, { tx: nt, kind: 'initial', paidBdt: rec.paid, marginPct: rec.marginPct, marginExplicit: true, rate: rec.rate, date: rec.date, actor: actor(), idempotencyKey: 'initial-lot:' + nt.id, reason: 'Initial campaign deposit' });
-          if (!lot.ok) { db.tx = db.tx.filter(x=>x.id!==nt.id); toast(lot.error, true); return false; }
+          if (!lot.ok) return rollback(spendErrorText(lot.error));
           changedList = Model.mergeChanged(changedList, lot.changed);
           if ((+d.used || 0) > 0) {
             const er = Model.recordExpense(db, { tx: nt, amountUsd: +d.used, date: rec.date, kind: 'manual', actor: actor(), reason: 'Initial used amount on new campaign', skipEligibility: true, idempotencyKey: 'initial-expense:' + nt.id });
-            if (!er.ok) { toast(er.error, true); return false; }
+            if (!er.ok) return rollback(spendErrorText(er.error));
             changedList = Model.mergeChanged(changedList, er.changed);
+          }
+          if (nt.status === 'Carry Forward') { /* v2.8.6 (S): new campaign directly Carry Forward -> held credit created */
+            const ar3 = Model.applyCarryForward(db, nt, { actor: actor() });
+            if (!ar3.ok) return rollback(t('cf.noLeftover'));
+            changedList = Model.mergeChanged(changedList, ar3.changed || []);
           }
           const au = Model.appendAudit(db,{action:'campaign.add',entityType:'campaign',entityId:nt.id,customerId:nt.customerId,campaignId:nt.id,newValue:{campaignName:nt.campaignName,page:nt.page,paidBdt:nt.paid},actor:actor(),idempotencyKey:'campaign-add:'+nt.id});
           changedList = Model.mergeChanged(changedList, au.changed);
-        } else nt.used = rec.used;
+        } else { nt.used = rec.used; if (nt.status === 'Carry Forward') C.applyCarryForward(db, nt); }
         await commit(t('tx.added'), changedList);
         tryReservePendingNumbers().catch(()=>{});
         audit('tx.add', custName(nt.customerId) + ': ৳' + N(nt.paid) + ' → $' + K(nt).dollars.toFixed(2));
       }
     }
   });
+}
+function spendErrorText(code) {
+  const c = String(code || '');
+  if (c.includes('completed') || c.includes('archived') || c.includes('not-running')) return t('spendErr.blocked');
+  if (c.includes('reason')) return t('spendErr.reason');
+  return t('spendErr.generic');
 }
 function addUse(id) {
   const tx = db.tx.find(x => x.id === id); if (!tx) return; const k = K(tx);
@@ -3126,13 +3210,14 @@ function addUse(id) {
   const chips = [5, 10].map(a => `<button type="button" class="chip" data-amt="${a}">$${a}</button>`).join('') + (lastAmt > 0 ? `<button type="button" class="chip" data-amt="${lastAmt}">${esc(t('tx.lastChip'))} $${lastAmt}</button>` : '');
   modal({
     title: t('tx.addSpendTitle'), saveLabel: t('tx.addSpendBtn'), sheet: true,
-    body: `<p class="muted" style="margin-top:0"><b>${esc(custName(tx.customerId))}</b> · ${esc(campLabelCode(tx))} · ${esc(truncWords(tx.page||'', 4))} — ${esc(t('tx.spentSoFar'))} ${usd(k.usedShown)}, ${esc(t('tx.left'))} ${usd(k.remaining)}</p><div class="chips">${chips}</div><div class="form"><label class="full">${esc(t('tx.addSpendLabel'))}<input type="number" step="any" name="amt" placeholder="3.50" inputmode="decimal"></label><label class="full">${esc(t('p2.reason'))}<input name="reason"></label><label class="full"><span class="row"><input type="checkbox" name="confirmSpend"> ${esc(t('p2.confirmSpend'))}</span></label></div>`,
+    body: `<p class="muted" style="margin-top:0"><b>${esc(custName(tx.customerId))}</b> · ${esc(campLabelCode(tx))} · ${esc(truncWords(tx.page||'', 4))} — ${esc(t('tx.spentSoFar'))} ${usd(k.usedShown)}, ${esc(t('tx.left'))} ${usd(k.remaining)}</p><div class="chips">${chips}</div><div class="form"><label class="full">${esc(t('tx.addSpendLabel'))}<input type="number" step="any" name="amt" placeholder="3.50" inputmode="decimal"></label><label class="full">${esc(t('tx.spendDate'))}<input type="date" name="spendDate" value="${C.todayISO()}"></label><label class="full">${esc(t('p2.reason'))}${(tx.lifecycleStatus==='Paused'||tx.status==='Pending') ? ' *' : ''}<input name="reason" placeholder="${(tx.lifecycleStatus==='Paused'||tx.status==='Pending') ? esc(t('spendErr.reason')) : ''}"></label><div class="full hint" id="spendPreview">${esc(t('tx.newLeft'))}: ${usd(k.remaining)}</div><label class="full"><span class="row"><input type="checkbox" name="confirmSpend"> ${esc(t('p2.confirmSpend'))}</span></label></div>`,
     onOpen: ov => {
       ov.querySelectorAll('.chip').forEach(ch => ch.onclick = () => { ov.querySelector('[name=amt]').value = ch.dataset.amt; ov.querySelector('[name=amt]').focus(); });
       const inp = ov.querySelector('[name=amt]');
+      inp.addEventListener('input', () => { const p = ov.querySelector('#spendPreview'); if (p) p.textContent = t('tx.newLeft') + ': ' + usd(k.remaining - (+inp.value || 0)); });
       inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ov.querySelector('[data-m=save]').click(); } });
     },
-    onSave: async d => { const a = +d.amt; if (!(a > 0)) { toast(t('tx.invalidSpend'), true); return false; } if (!d.confirmSpend) { toast(t('p2.confirmSpend'), true); return false; } const elig = Model ? Model.expenseEligibility(tx,'manual') : {ok:true}; if (!elig.ok) { toast(elig.reason, true); return false; } if (elig.requiresReason && !String(d.reason||'').trim()) { toast(t('p2.reasonRequired'), true); return false; } const oldUsed = +tx.used || 0; let changedList=[{type:'tx',id:tx.id}]; if (Model) { const r=Model.recordExpense(db,{tx,amountUsd:a,date:C.todayISO(),kind:'manual',actor:actor(),reason:String(d.reason||'').trim()||'Manual Add Spend',createOpeningIfNeeded:true,idempotencyKey:'manual-add:'+tx.id+':'+Date.now()+':'+a}); if(!r.ok){toast(r.error,true);return false;} changedList=Model.mergeChanged(changedList,r.changed); } else tx.used = oldUsed + a; db.settings.lastSpendAmt = a; await commit(t('tx.addedSpend'), changedList); audit('tx.spend', custName(tx.customerId) + ' ' + campCode(tx) + ': Used $' + oldUsed.toFixed(2) + ' → $' + tx.used.toFixed(2)); }
+    onSave: async d => { const a = +d.amt; if (!(a > 0)) { toast(t('tx.invalidSpend'), true); return false; } if (!d.confirmSpend) { toast(t('p2.confirmSpend'), true); return false; } const elig = Model ? Model.expenseEligibility(tx,'manual') : {ok:true}; if (!elig.ok) { toast(spendErrorText(elig.reason), true); return false; } if (elig.requiresReason && !String(d.reason||'').trim()) { toast(t('spendErr.reason'), true); return false; } const oldUsed = +tx.used || 0; let changedList=[{type:'tx',id:tx.id}]; if (Model) { const r=Model.recordExpense(db,{tx,amountUsd:a,date:d.spendDate||C.todayISO(),kind:'manual',actor:actor(),reason:String(d.reason||'').trim()||'Manual Add Spend',createOpeningIfNeeded:true,idempotencyKey:'manual-add:'+tx.id+':'+Date.now()+':'+a}); if(!r.ok){toast(spendErrorText(r.error),true);return false;} changedList=Model.mergeChanged(changedList,r.changed); } else tx.used = oldUsed + a; db.settings.lastSpendAmt = a; await commit(t('tx.addedSpend'), changedList); audit('tx.spend', custName(tx.customerId) + ' ' + campCode(tx) + ': Used $' + oldUsed.toFixed(2) + ' → $' + tx.used.toFixed(2)); }
   });
 }
 /* v2.4.0: মোট খরচ — এ পর্যন্ত মোট কত খরচ হয়েছে তা সরাসরি লিখলেই
@@ -3149,20 +3234,22 @@ function setTotalSpend(id) {
   const tx = db.tx.find(x => x.id === id); if (!tx) return; const k = K(tx);
   modal({
     title: t('tx.setTotalSpendTitle'), saveLabel: t('tx.setTotalSpendBtn'), sheet: true,
-    body: `<p class="muted" style="margin-top:0"><b>${esc(custName(tx.customerId))}</b> · ${esc(campLabelCode(tx))} · ${esc(truncWords(tx.page||'', 4))} — ${esc(t('tx.dollarsCol'))} ${usd(k.dollars)}, ${esc(t('tx.usedCol'))} ${usd(k.usedShown)}, ${esc(t('tx.left'))} ${usd(k.remaining)}</p><div class="form"><label class="full">${esc(t('tx.setTotalSpendLabel'))}<input type="number" step="any" name="used" value="${k.used.toFixed(2)}" inputmode="decimal"></label><label class="full">${esc(t('p2.reason'))}<input name="reason"></label><label class="full"><span class="row"><input type="checkbox" name="confirmSpend"> ${esc(t('p2.confirmSpend'))}</span></label></div><p class="hint">${esc(t('tx.setTotalSpendHint'))}</p>`,
+    body: `<p class="muted" style="margin-top:0"><b>${esc(custName(tx.customerId))}</b> · ${esc(campLabelCode(tx))} · ${esc(truncWords(tx.page||'', 4))} — ${esc(t('tx.dollarsCol'))} ${usd(k.dollars)}, ${esc(t('tx.usedCol'))} ${usd(k.usedShown)}, ${esc(t('tx.left'))} ${usd(k.remaining)}</p><div class="form"><label class="full">${esc(t('tx.setTotalSpendLabel'))}<input type="number" step="any" name="used" value="${k.used.toFixed(2)}" inputmode="decimal"></label><label class="full">${esc(t('tx.spendDate'))}<input type="date" name="spendDate" value="${C.todayISO()}"></label><label class="full">${esc(t('p2.reason'))}${(tx.lifecycleStatus==='Paused'||tx.status==='Pending') ? ' *' : ''}<input name="reason" placeholder="${(tx.lifecycleStatus==='Paused'||tx.status==='Pending') ? esc(t('spendErr.reason')) : ''}"></label><div class="full hint" id="spendPreview">${esc(t('tx.newLeft'))}: ${usd(k.remaining)}</div><label class="full"><span class="row"><input type="checkbox" name="confirmSpend"> ${esc(t('p2.confirmSpend'))}</span></label></div><p class="hint">${esc(t('tx.setTotalSpendHint'))}</p>`,
     onOpen: ov => {
       const inp = ov.querySelector('[name=used]');
+      inp.addEventListener('input', () => { const p = ov.querySelector('#spendPreview'); if (p) p.textContent = t('tx.newLeft') + ': ' + usd(k.dollars - (+inp.value || 0)); });
       inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ov.querySelector('[data-m=save]').click(); } });
     },
     onSave: async d => {
       const used = +d.used;
       if (!isFinite(used) || used < 0) { toast(t('tx.invalidTotalSpend'), true); return false; }
       if (!d.confirmSpend) { toast(t('p2.confirmSpend'), true); return false; }
+      if (Math.abs(used - k.used) < 0.005) { toast(t('common.noChange')); return false; } /* v2.8.6 (R) no fake success */
       const elig = Model ? Model.expenseEligibility(tx,'manual') : {ok:true};
-      if (!elig.ok) { toast(elig.reason, true); return false; }
-      if (elig.requiresReason && !String(d.reason||'').trim()) { toast(t('p2.reasonRequired'), true); return false; }
+      if (!elig.ok) { toast(spendErrorText(elig.reason), true); return false; }
+      if (elig.requiresReason && !String(d.reason||'').trim()) { toast(t('spendErr.reason'), true); return false; }
       let changedList=[{type:'tx',id:tx.id}];
-      if (Model) { const r=Model.recordExpense(db,{tx,totalUsd:Math.max(0,used),date:C.todayISO(),kind:'set-total',actor:actor(),reason:String(d.reason||'').trim()||'Manual Set Total Spend',createOpeningIfNeeded:true,idempotencyKey:'manual-total:'+tx.id+':'+Date.now()+':'+used}); if(!r.ok){toast(r.error,true);return false;} changedList=Model.mergeChanged(changedList,r.changed); }
+      if (Model) { const r=Model.recordExpense(db,{tx,totalUsd:Math.max(0,used),date:d.spendDate||C.todayISO(),kind:'set-total',actor:actor(),reason:String(d.reason||'').trim()||'Manual Set Total Spend',createOpeningIfNeeded:true,idempotencyKey:'manual-total:'+tx.id+':'+Date.now()+':'+used}); if(!r.ok){toast(spendErrorText(r.error),true);return false;} changedList=Model.mergeChanged(changedList,r.changed); }
       else tx.used = Math.max(0, used);
       await commit(t('tx.totalSpendUpdated'), changedList);
       audit('tx.totalSpend', custName(tx.customerId) + ': $' + k.used.toFixed(2) + ' → $' + used.toFixed(2));
@@ -3231,7 +3318,7 @@ function viewTxDetail(id) {
       <div class="it"><span>${esc(t('p2.campaign'))}</span><b>${esc(campLabelCode(tx))}</b></div>
       <div class="it"><span>${esc(t('common.date'))}</span><b>${fdate(tx.date)}</b></div>
       <div class="it"><span>${esc(t('common.page'))}</span><b>${esc(tx.page || '')}${tx.country?' · '+esc(tx.country):''}</b></div>
-      <div class="it"><span>${esc(t('p2.lifecycle'))} / ${esc(t('p2.settlement'))}</span><b>${esc(tx.status==='Pending'?t('status.Pending'):(Model?Model.lifecycleOf(tx):tx.status))} / ${settleBadge(tx, k)}</b></div>
+      <div class="it"><span>${esc(t('p2.lifecycle'))} / ${esc(t('p2.settlement'))}</span><b>${esc(tx.status==='Pending'?t('status.Pending'):t('status.'+(Model?Model.lifecycleOf(tx):tx.status)))} / ${settleBadge(tx, k)}</b></div>
       <div class="it"><span>${esc(t('p2.metaBinding'))}</span><b>${tx.metaBindingStatus==='active'?esc(t('p2.bound'))+' · '+esc(tx.metaCampaignId||'')+' · '+esc(tx.metaAdAccountId||''):esc(t('p2.unbound'))}</b></div>
       <div class="it"><span>${esc(t('cust.paid'))}</span><b>${bdt(k.paid)}</b></div>
       <div class="it margin-tint"><span>${esc(t('tx.marginCol'))}</span><b>${bdt(k.marginCost)} (${N(k.marginPct)}%)</b></div>
@@ -3244,9 +3331,9 @@ function viewTxDetail(id) {
       ${tx.note ? `<div class="it"><span>${esc(t('tx.noteLabel'))}</span><b>${esc(tx.note)}</b></div>` : ''}
     </div>
     ${Model&&Model.campaignLots(db,tx.id).length?`<details style="margin-top:14px"><summary><b>${esc(t('p2.depositLots'))}</b> <small class="muted">${esc(t('audit.openHint'))}</small></summary><div class="list">${Model.lotBalances(db,tx.id).lots.map(r=>`<div class="it"><span>#${r.lot.lotSequence} · ${esc(r.lot.kind)} · ${fdate(r.lot.date)} <small class="muted">${bdt(r.lot.paidBdt)} · ${N(r.lot.marginPct||0)}% · ৳${N(r.lot.rate)}</small></span><b>${usd(r.remaining)} / ${usd(r.lot.dollars)}</b></div>`).join('')}</div></details>`:''}
-    ${Model&&Model.campaignEvents(db,tx.id).length?`<details style="margin-top:14px"><summary><b>${esc(t('p2.expenseHistory'))}</b> <small class="muted">${esc(t('audit.openHint'))}</small></summary><div class="list">${Model.campaignEvents(db,tx.id).slice(-20).reverse().map(e=>`<div class="it"><span>${fdate(e.date)} · ${esc(e.kind)} <small class="muted">${esc(e.reason||'')}</small></span><b>${usd(e.amountUsd)} → ${usd(e.totalAfterUsd)}</b></div>`).join('')}</div></details>`:''}
-    ${(db.auditEvents||[]).filter(e=>e.campaignId===tx.id).length?`<details style="margin-top:14px"><summary><b>${esc(t('p2.auditSynced'))}</b> <small class="muted">${esc(t('audit.openHint'))}</small></summary><div class="list">${(db.auditEvents||[]).filter(e=>e.campaignId===tx.id).slice(-20).reverse().map(e=>`<div class="it"><span>${esc(auditActLabel(e.action))} <small class="muted">${esc(e.reason||'')}</small></span><small>${esc(String(e.at||'').slice(0,16).replace('T',' '))}</small></div>`).join('')}</div></details>`:''}
-    <div class="row no-print tx-detail-actions">${tx.status !== 'Completed' && tx.status !== 'Carry Forward' ? `<button class="btn pri sm" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button><button class="btn sm act-total" data-act="setTotalSpend" data-id="${tx.id}">${esc(t('tx.setTotalSpend'))}</button><button class="btn sm act-profile" data-act="topUp" data-id="${tx.id}">${esc(t('p2.topUp'))}</button>` : ''}${Model&&Model.lifecycleOf(tx)==='Running'&&tx.status!=='Pending'?`<button class="btn sm act-pause" data-act="lifecycle" data-id="${tx.id}" data-life="Paused">${esc(t('p2.pause'))}</button>`:''}${Model&&tx.lifecycleStatus==='Paused'&&tx.status!=='Pending'?`<button class="btn sm act-profile" data-act="lifecycle" data-id="${tx.id}" data-life="Running">${esc(t('p2.resume'))}</button>`:''}${(tx.status==='Completed'||tx.status==='Carry Forward')&&Model&&Model.lifecycleOf(tx)!=='Archived'?`<button class="btn sm act-archive" data-act="lifecycle" data-id="${tx.id}" data-life="Archived">${esc(t('p2.archive'))}</button>`:''}${Model&&Model.lifecycleOf(tx)==='Archived'?`<button class="btn sm act-profile" data-act="lifecycle" data-id="${tx.id}" data-life="Completed">${esc(t('p2.unarchive'))}</button>`:''}<button class="btn sm" data-act="viewNote" data-id="${tx.id}">${ic('note')} ${esc(t('tx.viewNote'))}</button><button class="btn sm act-total" data-act="receipt" data-id="${tx.id}">${ic('receipt')} ${esc(t('profile.receipt'))}</button><button class="btn sm act-view" data-act="editTx" data-id="${tx.id}">${ic('edit')} ${esc(t('common.edit'))}</button><button class="btn sm danger icon-only" data-act="delTx" data-id="${tx.id}" title="${esc(t('common.delete'))}" aria-label="${esc(t('common.delete'))}">${ic('trash')}</button></div>`
+    ${Model&&Model.campaignEvents(db,tx.id).length?`<details style="margin-top:14px"><summary><b>${esc(t('p2.expenseHistory'))}</b> <small class="muted">${esc(t('audit.openHint'))}</small></summary><div class="list">${Model.campaignEvents(db,tx.id).slice(-20).reverse().map(e=>`<div class="it"><span>${fdate(e.date)} · ${esc(e.kind)} <small class="muted">${esc(e.reason||'')}</small></span><b>${usd(e.amountUsd)} → ${usd(e.totalAfterUsd)}</b></div>`).join('')}${Model.campaignEvents(db,tx.id).length>20?`<div class="it muted">${esc(t('common.moreHistory'))} (${Model.campaignEvents(db,tx.id).length})</div>`:''}</div></details>`:''}
+    ${(db.auditEvents||[]).filter(e=>e.campaignId===tx.id).length?`<details style="margin-top:14px"><summary><b>${esc(t('p2.auditSynced'))}</b> <small class="muted">${esc(t('audit.openHint'))}</small></summary><div class="list">${(db.auditEvents||[]).filter(e=>e.campaignId===tx.id).slice(-20).reverse().map(e=>`<div class="it"><span>${esc(auditActLabel(e.action))} <small class="muted">${esc(e.reason||'')}</small></span><small>${esc(String(e.at||'').slice(0,16).replace('T',' '))}</small></div>`).join('')}${(db.auditEvents||[]).filter(e=>e.campaignId===tx.id).length>20?`<div class="it muted">${esc(t('common.moreHistory'))}</div>`:''}</div></details>`:''}
+    <div class="row no-print tx-detail-actions">${tx.status !== 'Completed' && tx.status !== 'Carry Forward' && tx.lifecycleStatus !== 'Archived' ? `<button class="btn pri sm" data-act="addUse" data-id="${tx.id}">${esc(t('tx.addSpend'))}</button><button class="btn sm act-total" data-act="setTotalSpend" data-id="${tx.id}">${esc(t('tx.setTotalSpend'))}</button><button class="btn sm act-profile" data-act="topUp" data-id="${tx.id}">${esc(t('p2.topUp'))}</button>` : ''}${Model&&Model.lifecycleOf(tx)==='Running'&&tx.status!=='Pending'?`<button class="btn sm act-pause" data-act="lifecycle" data-id="${tx.id}" data-life="Paused">${esc(t('p2.pause'))}</button>`:''}${Model&&tx.lifecycleStatus==='Paused'&&tx.status!=='Pending'?`<button class="btn sm act-profile" data-act="lifecycle" data-id="${tx.id}" data-life="Running">${esc(t('p2.resume'))}</button>`:''}${(tx.status==='Completed'||tx.status==='Carry Forward')&&Model&&Model.lifecycleOf(tx)!=='Archived'?`<button class="btn sm act-archive" data-act="lifecycle" data-id="${tx.id}" data-life="Archived">${esc(t('p2.archive'))}</button>`:''}${Model&&Model.lifecycleOf(tx)==='Archived'?`<button class="btn sm act-profile" data-act="lifecycle" data-id="${tx.id}" data-life="Completed">${esc(t('p2.unarchive'))}</button>`:''}<button class="btn sm" data-act="viewNote" data-id="${tx.id}">${ic('note')} ${esc(t('tx.viewNote'))}</button><button class="btn sm act-total" data-act="receipt" data-id="${tx.id}">${ic('receipt')} ${esc(t('profile.receipt'))}</button><button class="btn sm act-view" data-act="editTx" data-id="${tx.id}">${ic('edit')} ${esc(t('common.edit'))}</button><button class="btn sm danger icon-only" data-act="delTx" data-id="${tx.id}" title="${esc(t('common.delete'))}" aria-label="${esc(t('common.delete'))}">${ic('trash')}</button></div>`
   });
 }
 /* v2.5.7 (item 25) — ফান্ড এন্ট্রির বিস্তারিত ভিউ: Edit/Delete এখানেই। */
@@ -3343,7 +3430,8 @@ function viewFund(v, top) {
      need > 0 = মোট হিসাব অনুযায়ী আরও ডলার ঢোকাতে হবে; extra > 0 =
      কাস্টমারদের প্রয়োজনের চেয়ে বাড়তি ডলার আছে। */
   const needCard = ne.need > 0 ? `<div class="card kpi bad"><small>${esc(t('fund.needBalance'))}</small><b>${usd(ne.need)}</b><div class="sub">${esc(t('fund.needHint'))}</div></div>` : '';
-  const extraCard = ne.extra > 0 ? `<div class="card kpi ok"><small>${esc(t('fund.extraBalance'))}</small><b>${usd(ne.extra)}</b><div class="sub">${esc(t('fund.extraHint'))}</div></div>` : '';
+  const extraCard = ne.extra > 0 ? `<div class="card kpi ok"><small>${esc(t('fund.extraBalance'))}</small><b>${usd(ne.extra)}</b><div class="sub">${esc(t('fund.extraHint'))}</div></div>` : (ne.need > 0 ? '' : `<div class="card kpi ok"><small>${esc(t('fund.balanced'))}</small><b>${usd(0)}</b><div class="sub">${esc(t('fund.balancedHint'))}</div></div>`);
+  const unmatchedFundN = (db.unmatchedExpenses || []).filter(x => x.status === 'pending').length;
   const creditSub = f.credit > 0 ? `<div class="sub">${esc(t('fund.creditTotal'))} −${usd(f.credit)}</div>` : '';
   /* v2.7.4 — Credit ফান্ড ট্যাবের ভেতরেই: নিচে নতুন ট্যাব নেই (ফোনে
      ৫টাই থাকে)। একই টগল ফোন + PC দুই জায়গাতেই চলে। */
@@ -3361,6 +3449,7 @@ function viewFund(v, top) {
     <div class="card kpi"><small>${esc(t('fund.totalUsed'))}</small><b>${usd(f.used)}</b></div>
     <div class="card kpi ${f.low ? 'bad' : 'ok'}"><small>${esc(t('fund.remaining'))}</small><b>${usd(f.remaining)}</b>${creditSub}</div>
     <div class="card kpi"><small>${esc(t('fund.status'))}</small><div class="alert ${f.low ? 'bad' : 'ok'}" style="margin-top:6px">${f.low ? esc(t('fund.low')) : esc(t('fund.ok'))}</div><div class="sub">${esc(t('fund.limitLabel'))} ${usd(db.settings.lowFundUsd)}</div></div>${needCard}${extraCard}</div>
+  ${unmatchedFundN ? `<div class="alert bad" style="margin-bottom:12px">${esc(t('fund.unmatchedWarn'))} (${unmatchedFundN}) <button class="btn sm" data-act="unmatchedReview">${esc(t('common.view'))}</button></div>` : ''}
   ${subToggle}
   ${fundSubTab === 'credit' ? creditHtml : loadsHtml}`;
 }
@@ -3392,15 +3481,15 @@ function fundTxnForm(r, opts) {
     body: `<div class="form">
     ${locked ? '' : `<div class="full"><label>${esc(t('fund.txnType'))}</label><div class="seg" role="radiogroup"><label class="seg-opt"><input type="radio" name="txnKind" value="debit" ${startKind === 'debit' ? 'checked' : ''}><span class="seg-face"><span class="seg-ic seg-plus">＋</span><span class="seg-txt">${esc(t('fund.txnDebit'))}</span></span></label><label class="seg-opt"><input type="radio" name="txnKind" value="credit" ${startKind === 'credit' ? 'checked' : ''}><span class="seg-face"><span class="seg-ic seg-minus">−</span><span class="seg-txt">${esc(t('fund.txnCredit'))}</span></span></label></div></div>`}
     <label data-txn="debit">${esc(t('common.date'))}<input type="date" name="date" value="${v.date}"></label>
-    <label data-txn="debit">${esc(t('fund.source'))}<input name="source" list="srcs" value="${esc(v.source || '')}"><datalist id="srcs"><option>Bkash<option>Nagad<option>Bank<option>Cash<option>Card<option>Binance</datalist></label>
-    <label data-txn="debit">${esc(t('tx.rateLabel'))}<input type="number" step="any" name="rate" value="${v.rate == null ? '' : v.rate}"></label>
-    <label data-txn="debit">${esc(t('fund.totalLoaded'))} ($)<input type="number" step="any" name="usd" value="${v.usd == null ? '' : v.usd}"></label>
+    <label data-txn="debit">${esc(t('fund.source'))}<input name="source" list="srcs" maxlength="60" value="${esc(v.source || '')}"><datalist id="srcs"><option>Bkash<option>Nagad<option>Bank<option>Cash<option>Card<option>Binance</datalist></label>
+    <label data-txn="debit">${esc(t('tx.rateLabel'))}<input type="number" step="any" min="0" inputmode="decimal" name="rate" value="${v.rate == null ? '' : v.rate}"></label>
+    <label data-txn="debit">${esc(t('fund.totalLoaded'))} ($)<input type="number" step="any" min="0" inputmode="decimal" name="usd" value="${v.usd == null ? '' : v.usd}"></label>
     <label data-txn="credit">${esc(t('common.date'))}<input type="date" name="cdate" value="${v.date}"></label>
     <label data-txn="credit">${esc(t('fund.creditAmount'))}<input type="number" step="any" name="amountUsd" value="${v.amountUsd == null ? '' : v.amountUsd}" inputmode="decimal"></label>
     <label data-txn="credit">${esc(t('fund.creditPurpose'))}<input name="purpose" list="creditPurposes" placeholder="${esc(t('fund.creditPurposePh'))}" value="${esc(v.purpose || '')}"><datalist id="creditPurposes"><option value="${esc(t('fund.creditPurposeFee'))}"><option value="${esc(t('fund.creditPurposeLoss'))}"><option value="${esc(t('fund.creditPurposeDecline'))}"></datalist></label>
     <label class="full" data-txn="credit">${esc(t('common.note'))}<input name="cnote" value="${esc(v.note || '')}"></label>
     <label class="full" data-txn="debit">${esc(t('common.note'))}<input name="note" value="${esc(v.note || '')}"></label>
-    <label class="full" data-txn="debit" style="flex-direction:row;align-items:flex-start;gap:8px"><input type="checkbox" name="addPurchase" checked style="width:20px;height:20px;min-height:0;padding:0;flex-shrink:0;margin-top:2px">${esc(t('fund.addToPurchaseLog'))}</label>
+    <label class="full" data-txn="debit" style="flex-direction:row;align-items:flex-start;gap:8px"><input type="checkbox" name="addPurchase" ${(!r || r.purchaseId) ? 'checked' : ''} style="width:20px;height:20px;min-height:0;padding:0;flex-shrink:0;margin-top:2px">${esc(t('fund.addToPurchaseLog'))}</label>
     <div class="full preview" data-txn="debit" style="grid-template-columns:1fr"><div><small>${esc(t('fund.costLabel'))}</small><b id="ft">৳0</b></div></div></div>`,
     onOpen: ov => {
       const u = () => { const ft = ov.querySelector('#ft'); if (ft) ft.textContent = bdt((+ov.querySelector('[name=rate]').value || 0) * (+ov.querySelector('[name=usd]').value || 0)); };
@@ -3440,8 +3529,8 @@ function fundTxnForm(r, opts) {
       /* $0 শুধু তখনই চলে যখন এডিট করা এন্ট্রিতে আগেই লাভ বসানো আছে
          (পুরনো v2.5.4 $0 লোড) — নতুন লোডে usd > 0 লাগবেই। */
       const zeroOk = r && (+r.profitApplied || 0) > 0 && added === 0;
-      if (!(+d.rate > 0) || !isFinite(added) || added < 0 || (added === 0 && !zeroOk)) { toast(t('fund.invalid'), true); return false; }
-      const rec = { date: d.date || C.todayISO(), source: d.source.trim(), rate: +d.rate, usd: +d.usd, note: d.note.trim() };
+      if (!(+d.rate > 0) || !isFinite(added) || added < 0 || (added === 0 && !zeroOk) || !String(d.source || '').trim() || String(d.source).trim().length > 60 || !d.date || d.date > C.todayISO() || String(d.note || '').length > 500) { toast(t('fund.invalidEntry'), true); return false; }
+      const rec = { date: d.date || C.todayISO(), source: d.source.trim().slice(0, 60), rate: +d.rate, usd: +d.usd, note: d.note.trim().slice(0, 500) };
       /* v2.3.2 (F-02): চেকবক্স চেক থাকলে একই তারিখ/$/রেট/মোট ৳ দিয়ে
          ডলার কেনার লগেও এন্ট্রি বানানো হয় — ফান্ডের অঙ্ক বদলায় না,
          শুধু কেনার লগে কপি যায়। fund.purchaseId দিয়ে লগের এন্ট্রির
@@ -3465,8 +3554,11 @@ function fundTxnForm(r, opts) {
       };
       if (r) {
         const oldUsd = +r.usd || 0, oldRate = +r.rate || 0;
-        Object.assign(r, rec); const pid = rec.usd > 0 ? upsertPurchase(r) : null;
-        await commit(t('fund.saved'), pid ? [{ type: 'fund', id: r.id }, { type: 'dollarPurchases', id: pid }] : [{ type: 'fund', id: r.id }]);
+        Object.assign(r, rec);
+        let removedPid = null;
+        if (!addPurchase && r.purchaseId) { removedPid = r.purchaseId; db.dollarPurchases = (db.dollarPurchases || []).filter(p => p.id !== removedPid); delete r.purchaseId; }
+        const pid = rec.usd > 0 ? upsertPurchase(r) : null;
+        await commit(t('fund.saved'), pid ? [{ type: 'fund', id: r.id }, { type: 'dollarPurchases', id: pid }] : removedPid ? [{ type: 'fund', id: r.id }, { type: 'dollarPurchases', id: removedPid, deletedFields: ['*'] }] : [{ type: 'fund', id: r.id }]);
         audit('fund.edit', (oldUsd !== rec.usd || oldRate !== rec.rate) ? (rec.source || '—') + ': $' + oldUsd + ' @ ' + oldRate + ' → $' + rec.usd + ' @ ' + rec.rate : (rec.source || '—'));
       }
       else {
@@ -3527,23 +3619,24 @@ function viewReports(v, top) {
   <div class="row rep-actions"><button class="btn pri sm" data-act="genDailyReport">${esc(t('rep.generateNow'))}</button><button class="btn sm" data-act="copyDailyReport">${esc(t('rep.copyAll'))}</button>${dailyReportAt ? `<span class="muted">${esc(t('rep.generatedAt'))}: ${esc(new Date(dailyReportAt).toLocaleString())}</span>` : ''}${lastBalanceCheckAt ? `<span class="muted">${esc(t('rep.lastChecked'))}: ${esc(new Date(lastBalanceCheckAt).toLocaleString())}</span>` : ''}</div>
   ${balRows.length ? `<div class="tablewrap" style="box-shadow:none"><table><thead><tr>${sortTh('repBal', 'name', t('common.name'), 'name-col')}${sortTh('repBal', 'received', t('cust.received'), 'r')}${sortTh('repBal', 'used', t('cust.used'), 'r')}${sortTh('repBal', 'left', t('cust.remaining'), 'r')}${showDaysLeft ? sortTh('repBal', 'daysLeft', t('rep.daysLeft'), 'r') : ''}${sortTh('repBal', 'status', t('common.status'))}<th></th></tr></thead><tbody>${balRows.map(r => `<tr class="${balRowCls(r)}"><td class="name-col" title="${esc(r.c.name)}"><b>${esc(r.c.name)}</b></td><td class="r">${usd(r.received)}</td><td class="r">${usd(r.used)}</td><td class="r ${negCls(r.remaining)}">${usd(r.remaining)}</td>${showDaysLeft ? `<td class="r">${r.daysLeft == null ? '—' : r.daysLeft}</td>` : ''}<td>${balFlag(r)}</td><td class="act">${r.c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${r.c.id}" data-kind="${Report.waKindForRow(r)}">${waIc()} WhatsApp</button>` : ''}<button class="btn sm" data-act="invoice" data-id="${r.c.id}" title="${esc(t('rep.receiptBtn'))}">${ic('receipt')} ${esc(t('rep.receiptBtn'))}</button></td></tr>`).join('')}</tbody></table></div>
   <div class="phone-cards">${balRows.map(r => `<article class="pcard ${balRowCls(r)}"><div class="pc-row1"><b class="pc-name">${esc(r.c.name)}</b>${balFlag(r)}</div><div class="pc-money"><div class="pc-amounts"><span>${esc(t('cust.received'))} ${usd(r.received)}</span><span class="muted">${esc(t('cust.used'))} ${usd(r.used)}${showDaysLeft ? ` · ${esc(t('rep.daysLeft'))} ${r.daysLeft == null ? '—' : r.daysLeft}` : ''}</span></div><div class="pc-remaining"><small class="muted">${esc(t('cust.remaining'))}</small><br><b class="amt ${negCls(r.remaining)}">${usd(r.remaining)}</b></div></div><div class="pc-actions"><button class="btn" data-act="invoice" data-id="${r.c.id}">${ic('receipt')} ${esc(t('rep.receiptBtn'))}</button>${r.c.phone ? `<button class="btn wa" data-act="wa" data-id="${r.c.id}" data-kind="${Report.waKindForRow(r)}">${waIc()} WhatsApp</button>` : ''}</div></article>`).join('')}</div>` : '<div class="empty">' + esc(t('rep.noClients')) + '</div>'}</div>
-  <div class="card rep-card"><h3>${esc(t('p2.campaign'))}</h3>${campRows.length?`<div class="tablewrap" style="box-shadow:none"><table><thead><tr>${sortTh('repCamp', 'name', t('common.name'), 'name-col')}${sortTh('repCamp', 'campaign', t('p2.campaign'))}<th class="page-col">${esc(t('common.page'))}</th>${sortTh('repCamp', 'received', t('cust.received'), 'r')}${sortTh('repCamp', 'used', t('cust.used'), 'r')}${sortTh('repCamp', 'left', t('cust.remaining'), 'r')}${sortTh('repCamp', 'status', t('common.status'))}<th></th></tr></thead><tbody>${campRows.map(r=>`<tr class="${r.kind==='due'?'bal-due':r.kind==='low'?'bal-low':''}"><td class="name-col" title="${esc(r.customerName||r.c.name)}"><b>${esc(r.customerName||r.c.name)}</b></td><td class="camp-col" title="${esc(r.campaignLabel||r.campaignName||r.campId||'')}"><b>${esc(r.campId||r.campaignLabel||'')}</b><br><small class="muted">${esc(r.lifecycleStatus||'')}</small></td><td class="page-col" title="${esc(r.page||'')}">${esc(truncWords(r.page||'', 4))}</td><td class="r">${usd(r.received)}</td><td class="r">${usd(r.used)}</td><td class="r ${negCls(r.remaining)}">${usd(r.remaining)}</td><td>${r.kind==='due'?badge('Due'):r.kind==='low'?`<span class="badge b-Pending">${esc(t('dash.lowBalance'))}</span>`:badge(r.settlementStatus||r.status||'Running')}</td><td class="act">${r.c&&r.c.phone?`<button class="btn wa sm" data-act="wa" data-id="${r.c.id}" data-tx="${r.campaignId||r.tx.id}" data-kind="${Report.waKindForCampaignRow?Report.waKindForCampaignRow(r):'update'}">${waIc()} WhatsApp</button>`:''}<button class="btn sm act-view" data-act="viewTx" data-id="${r.campaignId||r.tx.id}">${ic('eye')} ${esc(t('common.view'))}</button></td></tr>`).join('')}</tbody></table></div><div class="phone-cards">${campRows.map(r=>`<article class="pcard"><div class="pc-row1"><b class="pc-name">${esc(r.customerName||r.c.name)} · ${esc(r.campaignLabel||'')}</b>${r.kind==='due'?badge('Due'):''}</div><div class="pc-row2">${esc(truncWords(r.page||'', 4))}</div><div class="pc-money"><div class="pc-amounts"><span>${esc(t('cust.received'))} ${usd(r.received)}</span><span class="muted">${esc(t('cust.used'))} ${usd(r.used)}</span></div><div class="pc-remaining"><b class="amt ${negCls(r.remaining)}">${usd(r.remaining)}</b></div></div></article>`).join('')}</div>`:'<div class="empty">—</div>'}</div>
+  <div class="card rep-card"><h3>${esc(t('p2.campaign'))}</h3>${campRows.length?`<div class="tablewrap" style="box-shadow:none"><table><thead><tr>${sortTh('repCamp', 'name', t('common.name'), 'name-col')}${sortTh('repCamp', 'campaign', t('p2.campaign'))}<th class="page-col">${esc(t('common.page'))}</th>${sortTh('repCamp', 'received', t('cust.received'), 'r')}${sortTh('repCamp', 'used', t('cust.used'), 'r')}${sortTh('repCamp', 'left', t('cust.remaining'), 'r')}${sortTh('repCamp', 'status', t('common.status'))}<th></th></tr></thead><tbody>${campRows.map(r=>`<tr class="${r.kind==='due'?'bal-due':r.kind==='low'?'bal-low':''}"><td class="name-col" title="${esc(r.customerName||r.c.name)}"><b>${esc(r.customerName||r.c.name)}</b></td><td class="camp-col" title="${esc(r.campaignLabel||r.campaignName||r.campId||'')}"><b>${esc(r.campId||r.campaignLabel||'')}</b><br><small class="muted">${esc(r.lifecycleStatus||'')}</small></td><td class="page-col" title="${esc(r.page||'')}">${esc(truncWords(r.page||'', 4))}</td><td class="r">${usd(r.received)}</td><td class="r">${usd(r.used)}</td><td class="r ${negCls(r.remaining)}">${usd(r.remaining)}</td><td>${r.kind==='due'?badge('Due'):r.kind==='low'?`<span class="badge b-Pending">${esc(t('dash.lowBalance'))}</span>`:badge(r.settlementStatus||r.status||'Running')}</td><td class="act">${r.c&&r.c.phone?`<button class="btn wa sm" data-act="wa" data-id="${r.c.id}" data-tx="${r.campaignId||r.tx.id}" data-kind="${Report.waKindForCampaignRow?Report.waKindForCampaignRow(r):'update'}">${waIc()} WhatsApp</button>`:''}<button class="btn sm act-view" data-act="viewTx" data-id="${r.campaignId||r.tx.id}">${ic('eye')} ${esc(t('common.view'))}</button></td></tr>`).join('')}</tbody></table></div><div class="phone-cards">${campRows.map(r=>`<article class="pcard"><div class="pc-row1"><b class="pc-name">${esc(r.customerName||r.c.name)} · ${esc(r.campaignLabel||'')}</b>${r.kind==='due'?badge('Due'):r.kind==='low'?`<span class="badge b-Pending">${esc(t('dash.lowBalance'))}</span>`:''}</div><div class="pc-row2">${esc(truncWords(r.page||'', 4))}</div><div class="pc-money"><div class="pc-amounts"><span>${esc(t('cust.received'))} ${usd(r.received)}</span><span class="muted">${esc(t('cust.used'))} ${usd(r.used)}</span></div><div class="pc-remaining"><small class="muted">${esc(t('cust.remaining'))}</small><br><b class="amt ${negCls(r.remaining)}">${usd(r.remaining)}</b></div></div></article>`).join('')}</div>`:'<div class="empty">—</div>'}</div>
   <div class="card rep-donut rep-card"><h3>${esc(t('dash.statusTitle'))}</h3>${donut([{ l: t('dash.statusRunning'), v: st.Running, c: '#12a150' }, { l: t('dash.statusCompleted'), v: st.Completed, c: '#6d63ff' }, { l: t('dash.statusPending'), v: st.Pending, c: '#d98a00' }, { l: t('dash.statusDue'), v: st.Due, c: '#d92d20' }, { l: t('dash.statusCarryForward'), v: st['Carry Forward'], c: '#0f766e' }])}</div>
+  <p class="hint">${esc(t('rep.periodScope'))}</p>
   <div class="toolbar"><select id="rp"><option value="month">${esc(t('rep.presetMonth'))}</option><option value="last">${esc(t('rep.presetLast'))}</option><option value="30">${esc(t('rep.preset30'))}</option><option value="all">${esc(t('rep.presetAll'))}</option><option value="custom">${esc(t('rep.presetCustom'))}</option></select>
   <button class="eye-btn icon-only" data-act="toggleMargin" title="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}" aria-label="${esc(t(marginVisible ? 'dash.hideMargin' : 'dash.showMargin'))}">${marginVisible ? ic('eyeOff') : ic('eye')}</button>
   <span id="rc" class="row ${ui.rep.preset === 'custom' ? '' : 'hidden'}"><input type="date" id="rf" value="${ui.rep.from}"> — <input type="date" id="rt" value="${ui.rep.to}"></span></div>
   <div class="grid kpis rep-kpis"><div class="card kpi indigo"><small>${esc(t('rep.totalCollected'))}</small><b>${bdt(P.paid)}</b><div class="sub">${esc(txCountText(txs.length))}</div></div>
-  <div class="card kpi"><small>${esc(t('rep.dollarsGiven'))}</small><b>${usd(P.dollars)}</b><div class="sub">${esc(t('rep.estCost'))} ${bdt(Math.round(P.estCost * 100) / 100)}</div></div>
-  <div class="card kpi ${P.estProfit >= 0 ? 'ok' : 'bad'}"><small>${esc(t('rep.estProfit'))}</small><b class="${marginVisible ? '' : 'masked-val'}">${msk(bdt(P.estProfit))}</b><div class="sub">${esc(t('rep.avgRate'))} ${N(P.avgRate)}</div></div>
-  <div class="card kpi"><small>${esc(t('rep.fundLoadedPeriod'))}</small><b>${usd(funds.reduce((s, f) => s + f.usd, 0))}</b></div></div>
+  <div class="card kpi"><small>${esc(t('rep.dollarsGiven'))}</small><b>${usd(P.dollars)}</b><div class="sub">${esc(t('rep.estCost'))} ${msk(bdt(Math.round(P.estCost * 100) / 100))}</div></div>
+  <div class="card kpi ${P.estProfit >= 0 ? 'ok' : 'bad'}"><small>${esc(t('rep.estProfit'))}</small><b class="${marginVisible ? '' : 'masked-val'}">${msk(bdt(P.estProfit))}</b><div class="sub">${esc(t('rep.avgRate'))} ${msk(N(P.avgRate))}</div></div>
+  <div class="card kpi"><small>${esc(t('rep.fundLoadedPeriod'))}</small><b>${usd(funds.reduce((s, f) => s + (+f.usd || 0), 0))}</b></div></div>
   <details class="how-note"><summary>${esc(t('rep.howTitle'))}</summary><div class="note" style="margin-top:8px">${t('rep.profitNote')}</div></details>
   <div class="grid two"><div><div class="sect">${esc(t('rep.byCustomer'))}</div><div class="tablewrap">${byC.length ? `<table><thead><tr>${sortTh('repCust', 'name', t('common.name'), 'name-col')}${sortTh('repCust', 'count', t('rep.txCol'), 'r')}${sortTh('repCust', 'paid', t('rep.collectedCol'), 'r paid-col')}<th></th></tr></thead><tbody>${byC.map(x => `<tr><td class="name-col" title="${esc(x.c.name)}"><b>${esc(x.c.name)}</b></td><td class="r">${x.n}</td><td class="r paid-col">${bdt(x.paid)}</td><td class="act"><button class="btn sm" data-act="custHistory" data-id="${x.c.id}">${ic('history')} ${esc(t('rep.historyBtn'))}</button><button class="btn sm" data-act="invoice" data-id="${x.c.id}" title="${esc(t('rep.receiptBtn'))}">${ic('receipt')} ${esc(t('rep.receiptBtn'))}</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">' + esc(t('rep.empty')) + '</div>'}</div>
   <div class="phone-cards">${byC.length ? byC.map(x => `<article class="pcard"><div class="pc-row1"><b class="pc-name">${esc(x.c.name)}</b><span class="muted">${esc(txCountText(x.n))}</span></div><div class="pc-money"><div class="pc-amounts"><span>${esc(t('rep.collectedCol'))} ${bdt(x.paid)}</span><span class="muted">${esc(t('cust.received'))} ${usd(x.dollars)}</span></div><div class="pc-remaining"><small class="muted">${esc(t('tx.leftCol'))}</small><br><b class="amt">${usd(x.dollars - x.usedShown)}</b></div></div><div class="pc-actions"><button class="btn" data-act="custHistory" data-id="${x.c.id}">${ic('history')} ${esc(t('rep.historyBtn'))}</button><button class="btn" data-act="invoice" data-id="${x.c.id}">${ic('receipt')} ${esc(t('rep.receiptBtn'))}</button>${x.c.phone ? `<button class="btn wa" data-act="wa" data-id="${x.c.id}">${waIc()} WhatsApp</button>` : ''}</div></article>`).join('') : '<div class="empty">' + esc(t('rep.empty')) + '</div>'}</div></div>
-  <div><div class="sect">${esc(t('rep.byMonth'))}</div><div class="tablewrap">${mrows.length ? `<table><thead><tr>${sortTh('repMonth', 'month', t('rep.monthCol'), 'name-col')}${sortTh('repMonth', 'count', t('rep.txCol'), 'r')}${sortTh('repMonth', 'paid', t('rep.collectedCol'), 'r paid-col')}</tr></thead><tbody>${mrows.map(x => `<tr><td class="name-col">${x.k.slice(5)}/${x.k.slice(0, 4)}</td><td class="r">${x.n}</td><td class="r paid-col">${bdt(x.paid)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">' + esc(t('rep.noData')) + '</div>'}</div>
-  <div class="phone-list">${mrows.length ? mrows.map(x => `<div class="pr-row"><div class="pr-top"><div class="pr-name">${esc(txCountText(x.n))} · ${bdt(x.paid)}</div><div class="pr-date">${x.k.slice(5)}/${x.k.slice(0, 4)}</div></div><div class="pr-mid"><div class="pr-money"><b class="amt">${bdt(x.paid)}</b><small class="muted">${esc(t('rep.collectedCol'))}</small></div></div></div>`).join('') : '<div class="empty">' + esc(t('rep.noData')) + '</div>'}</div></div></div>`;
+  <div><div class="sect">${esc(t('rep.byMonth'))}</div><div class="tablewrap">${mrows.length ? `<table><thead><tr>${sortTh('repMonth', 'month', t('rep.monthCol'), 'name-col')}${sortTh('repMonth', 'count', t('rep.txCol'), 'r')}${sortTh('repMonth', 'paid', t('rep.collectedCol'), 'r paid-col')}</tr></thead><tbody>${mrows.map(x => `<tr><td class="name-col">${/^\d{4}-\d{2}$/.test(x.k) ? x.k.slice(5) + '/' + x.k.slice(0, 4) : esc(t('rep.noDate'))}</td><td class="r">${x.n}</td><td class="r paid-col">${bdt(x.paid)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">' + esc(t('rep.noData')) + '</div>'}</div>
+  <div class="phone-list">${mrows.length ? mrows.map(x => `<div class="pr-row"><div class="pr-top"><div class="pr-name">${esc(txCountText(x.n))}</div><div class="pr-date">${/^\d{4}-\d{2}$/.test(x.k) ? x.k.slice(5) + '/' + x.k.slice(0, 4) : esc(t('rep.noDate'))}</div></div><div class="pr-mid"><div class="pr-money"><b class="amt">${bdt(x.paid)}</b><small class="muted">${esc(t('rep.collectedCol'))}</small></div></div></div>`).join('') : '<div class="empty">' + esc(t('rep.noData')) + '</div>'}</div></div></div>`;
   $('#rp').value = ui.rep.preset;
   $('#rp').onchange = e => { ui.rep.preset = e.target.value; render(); };
-  const rf = $('#rf'), rt = $('#rt'); if (rf) { rf.onchange = e => { ui.rep.from = e.target.value; render(); }; rt.onchange = e => { ui.rep.to = e.target.value; render(); }; }
+  const rf = $('#rf'), rt = $('#rt'); if (rf) { rf.onchange = e => { if (ui.rep.to && e.target.value > ui.rep.to) { toast(t('tx.invalidDate'), true); render(); return; } ui.rep.from = e.target.value; render(); }; rt.onchange = e => { if (ui.rep.from && e.target.value < ui.rep.from) { toast(t('tx.invalidDate'), true); render(); return; } ui.rep.to = e.target.value; render(); }; }
   viewReports.rows = { byC, mrows };
   dailyReportAuto = false; /* অটো-ব্যানার শুধু ট্রিগারের পরের এক রেন্ডারে দেখায় */
 }
@@ -3571,7 +3664,7 @@ async function viewSettings(v, top) {
   const spendMode = s.spendMatchMode || 'legacy-page';
   const spendModeLabel = spendMode === 'meta-id-only' ? t('p2.spendMatchMeta') : spendMode === 'dual' ? t('p2.spendMatchDual') : t('p2.spendMatchLegacy');
   const cutoverReady = !!(cut && cut.ready);
-  const tplRows = [['tUp', 'set.tplUpdate', s.templates.update], ['tDue', 'set.tplDue', s.templates.due], ['tPa', 'set.tplPaused', s.templates.paused], ['tLow', 'set.tplLowBalance', s.templates.lowbalance], ['tSt', 'set.tplStarted', s.templates.started], ['tCo', 'set.tplCompleted', s.templates.completed], ['tCf', 'set.tplCarryForward', s.templates.carryforward]];
+  const tplRows = [['tUp', 'set.tplUpdate', s.templates.update], ['tDue', 'set.tplDue', s.templates.due], ['tPa', 'set.tplPaused', s.templates.paused], ['tPe', 'set.tplPending', s.templates.pending || C.DEFAULT_TEMPLATES.pending], ['tLow', 'set.tplLowBalance', s.templates.lowbalance], ['tSt', 'set.tplStarted', s.templates.started], ['tCo', 'set.tplCompleted', s.templates.completed], ['tCf', 'set.tplCarryForward', s.templates.carryforward]];
   /* v2.2.0 Phase B §2.6 — ইউজারের দেওয়া ক্রমে, প্রতিটি আলাদা বাক্সে:
      About (ওপরে) → ভাষা → লগইন → ডিভাইস সিঙ্ক → সাধারণ → ব্যাকআপ →
      ইমপোর্ট → WhatsApp টেমপ্লেট → Diagnostics (ভাঁজ করা) → Delete
@@ -3710,7 +3803,7 @@ async function viewSettings(v, top) {
     <div class="hint mb">${esc(t('set.tplHint'))}</div>
     <div class="row mb"><button class="btn sm" data-act="resetTpl">${esc(t('set.resetTpl'))}</button></div>
     ${tplRows.map(([id, key, val]) => `<details class="tpl-item"><summary>${esc(t(key))} — <span class="muted">${tplPreview(val)}</span></summary><textarea id="${id}">${esc(val)}</textarea></details>`).join('')}
-    <div class="row mt"><span class="sp"></span><button class="btn pri" data-act="saveSettings">${esc(t('common.save'))}</button></div>
+    <div class="row mt"><span class="sp"></span><button class="btn pri" data-act="saveTemplates">${esc(t('set.saveTemplates'))}</button></div>
     <p class="hint">${esc(t('set.tplVars'))} {campaign} {campId} {campaignReceived} {campaignUsed} {campaignRemaining} {campaignDue} {customerTotalBalance} {customerTotalDue} {heldCarryForward}</p></section>
   <section class="card set-meta"><h3>${esc(t('p2.campaign'))} / ${esc(t('p2.metaBinding'))}</h3><div class="list">
     <div class="it"><span>${esc(t('p2.spendMatchMode'))}</span><b>${esc(spendModeLabel)}</b></div>
@@ -3736,6 +3829,9 @@ async function viewSettings(v, top) {
     <p class="muted flush lh">${t('set.deleteAllBody').split('<br>')[0]}</p>
     <div class="row"><button class="btn danger" data-act="resetAll">${esc(t('set.deleteAllBtn'))}</button></div></section>
   </div>`;
+  v.oninput = e => { if (e.target.closest('input,textarea,select')) settingsDirty = true; };
+  const themeSel = v.querySelector('#sTheme');
+  if (themeSel) themeSel.onchange = () => { settingsDirty = true; document.documentElement.dataset.theme = themeSel.value === 'system' ? ((window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light') : themeSel.value; }; /* v2.8.6 (V) theme preview immediately */
   if (isElectron()) {
     try {
       const list = await window.api.listBackups();
@@ -3799,7 +3895,7 @@ function refreshInvoiceLogoPreview() {
   const v = pendingInvoiceLogo !== undefined ? pendingInvoiceLogo : (db && db.settings ? db.settings.invoiceLogo || '' : '');
   if (v === 'none') { box.innerHTML = '<span class="muted">' + esc(t('set.invLogoRemove')) + '</span>'; return; }
   const src = (typeof v === 'string' && v.indexOf('data:image/') === 0) ? v : 'assets/receipt-logo.png';
-  box.innerHTML = `<img class="invoice-logo-preview" src="${esc(src)}" alt="${esc(t('set.invLogoCurrent'))}">`;
+  box.innerHTML = `<img class="invoice-logo-preview" src="${esc(src)}" alt="${esc(t('set.invLogoCurrent'))}">` + (pendingInvoiceLogo !== undefined ? ` <span class="badge b-Pending">${esc(t('set.pendingUnsaved'))}</span>` : '');
 }
 
 /* v2.5.8, item 42 — স্বাক্ষর + সিল PNG: লোগোর মতোই pending-এ
@@ -3808,14 +3904,14 @@ let pendingInvoiceSignature, pendingInvoiceSeal;
 function refreshInvoiceSigPreview() {
   const box = $('#invSigPrev'); if (!box) return;
   const v = pendingInvoiceSignature !== undefined ? pendingInvoiceSignature : (db && db.settings ? db.settings.invoiceSignature || '' : '');
-  box.innerHTML = v ? `<img class="invoice-logo-preview" src="${esc(v)}" alt="${esc(t('set.invSigLabel'))}">` : '<span class="muted">—</span>';
+  box.innerHTML = (v ? `<img class="invoice-logo-preview" src="${esc(v)}" alt="${esc(t('set.invSigLabel'))}">` : '<span class="muted">—</span>') + (pendingInvoiceSignature !== undefined ? ` <span class="badge b-Pending">${esc(t('set.pendingUnsaved'))}</span>` : '');
 }
 function refreshInvoiceSealPreview() {
   const box = $('#invSealPrev'); if (!box) return;
   const v = pendingInvoiceSeal !== undefined ? pendingInvoiceSeal : (db && db.settings ? db.settings.invoiceSeal || '' : '');
   if (v === 'none') { box.innerHTML = '<span class="muted">' + esc(t('set.invSealNone')) + '</span>'; return; }
   const src = (typeof v === 'string' && v.indexOf('data:image/') === 0) ? v : 'assets/receipt-seal.png';
-  box.innerHTML = `<img class="invoice-logo-preview" src="${esc(src)}" alt="${esc(t('set.invSealLabel'))}">`;
+  box.innerHTML = `<img class="invoice-logo-preview" src="${esc(src)}" alt="${esc(t('set.invSealLabel'))}">` + (pendingInvoiceSeal !== undefined ? ` <span class="badge b-Pending">${esc(t('set.pendingUnsaved'))}</span>` : '');
 }
 
 /* ---------- ব্যাকআপ এনভেলপ (.itcb) — ফোন/ওয়েবে main.js ছাড়া ---------- */
@@ -3837,7 +3933,7 @@ async function parseEnvelopeWeb(text) {
   try { o = JSON.parse(text); } catch (e) { throw new Error(t('msg.fileNotBackup')); }
   if (!o || !APP_IDS_ACCEPTED.includes(o.app) || !o.data) throw new Error(t('msg.notOurBackup'));
   const sum = await sha256Hex(JSON.stringify(o.data));
-  if (sum !== o.checksum && !String(o.checksum || '').startsWith('fallback-')) throw new Error(t('msg.checksumFail'));
+  if (sum !== o.checksum) throw new Error(t('msg.checksumFail')); /* v2.8.6 (W): no fallback-prefix bypass — a fallback checksum must match exactly */
   return o;
 }
 function pickFile(accept) {
@@ -3856,12 +3952,15 @@ async function doRestore(res, label) {
   const d = res.data, nc = (d.customers || []).length, nt = (d.tx || []).length, nf = (d.fund || []).length;
   const boundN=(d.tx||[]).filter(x=>x.metaBindingStatus==='active').length, unmatchedN=(d.unmatchedExpenses||[]).filter(x=>x.status==='pending').length, modelV=(d.settings&&d.settings.modelVersion)||1;
   const when = res.createdAt ? new Date(res.createdAt).toLocaleString() : '';
-  if (!(await confirmBox(`${esc(label)} ${esc(t('msg.restoreConfirm'))}<br><b>${nc}</b> ${esc(t('msg.customersN'))}, <b>${nt}</b> ${esc(t('msg.txN'))}, <b>${nf}</b> ${esc(t('msg.fundN'))}${when ? `<br><small>${esc(t('msg.backupAt'))} ${esc(when)}</small>` : ''}<br><small>Model v${modelV} · ${esc(t('p2.bound'))}: ${boundN} · ${esc(t('p2.unmatched'))}: ${unmatchedN} · lots ${(d.deposits||[]).length} · audit ${(d.auditEvents||[]).length}</small><br><br>${esc(t(isElectron() ? 'msg.restoreReplace' : 'msg.restoreReplacePhone'))}`, t('msg.restoreBtn')))) return;
+  const curNc = (db.customers || []).length, curNt = (db.tx || []).length, curNf = (db.fund || []).length;
+  if (!(await confirmBox(`${esc(label)} ${esc(t('msg.restoreConfirm'))}<br><b>${nc}</b> ${esc(t('msg.customersN'))}, <b>${nt}</b> ${esc(t('msg.txN'))}, <b>${nf}</b> ${esc(t('msg.fundN'))}<br><small>${esc(t('msg.restoreCurrent'))}: <b>${curNc}</b> ${esc(t('msg.customersN'))}, <b>${curNt}</b> ${esc(t('msg.txN'))}, <b>${curNf}</b> ${esc(t('msg.fundN'))}</small>${when ? `<br><small>${esc(t('msg.backupAt'))} ${esc(when)}</small>` : ''}<br><small>Model v${modelV} · ${esc(t('p2.bound'))}: ${boundN} · ${esc(t('p2.unmatched'))}: ${unmatchedN} · lots ${(d.deposits||[]).length} · audit ${(d.auditEvents||[]).length}</small><br><br>${esc(t(isElectron() ? 'msg.restoreReplace' : 'msg.restoreReplacePhone'))}`, t('msg.restoreBtn')))) return;
   /* v2.4.6: রিস্টোরের আগে safety net — PC-তে আগের মতোই; ফোনে Google
      লিংক থাকলে Drive ব্যাকআপ, না থাকলে .itcb ডাউনলোড। */
-  if (isElectron()) await window.api.safetyBackup();
-  else if (driveToken()) await driveBackupNow({ silent: true });
-  else await doBackupWeb();
+  try {
+    if (isElectron()) { const sb = await window.api.safetyBackup(); if (sb && sb.ok === false) throw new Error(sb.error || 'safety backup failed'); }
+    else if (driveToken()) { const sb = await driveBackupNow({ silent: true }); if (sb === false || (sb && sb.ok === false)) throw new Error(sb.error || 'safety backup failed'); }
+    else await doBackupWeb();
+  } catch (e) { toast(t('msg.safetyBackupFail'), true); return; } /* v2.8.6 (W) */
   db = C.ensure(d);
   Store.ensureSyncMeta(db);
   /* v2.7.2 — a restored backup may still hold v2.7.0-broken carry
@@ -3903,7 +4002,8 @@ async function doRestoreWeb() {
   } catch (e) { toast(e.message, true); }
 }
 async function doBackupWeb() {
-  const stamp = new Date().toISOString().slice(0, 10);
+  const nowB = new Date(); const pB = n => String(n).padStart(2, '0');
+  const stamp = nowB.getFullYear() + '-' + pB(nowB.getMonth() + 1) + '-' + pB(nowB.getDate()) + '_' + pB(nowB.getHours()) + pB(nowB.getMinutes()) + pB(nowB.getSeconds());
   const filename = `Campaign-Management-Software-Backup_${stamp}.itcb`;
   Store.downloadBackup(await makeEnvelopeWeb(db), filename);
   toast(t('msg.backupSaved') + filename);
@@ -4244,6 +4344,7 @@ function showReceipt(txId) {
   modal({
     title: t('rc.title'), wide: true, noFooter: true,
     body: `<div class="receipt">${receiptBodyHtml(r, receiptNo, db.settings.ownerName || '')}
+      ${receiptDrafts[txId] ? `<p><span class="badge b-Pending">${esc(t('set.pendingUnsaved'))}</span></p>` : ''}
       <div class="row no-print doc-actions"><button class="btn pri" data-act="receiptShare" data-id="${tx.id}">${esc(t('rc.share'))}</button><button class="btn" data-act="receiptPdf" data-id="${tx.id}">${ic('download')} ${esc(t('rc.pdf'))}</button><button class="btn" data-act="editReceiptText" data-id="${tx.id}">${ic('edit')} ${esc(t('rc.editText'))}</button></div>
     </div>`
   });
@@ -4290,7 +4391,8 @@ function showInvoice(custId) {
   modal({
     title: t('inv.title') + ' — ' + c.name, wide: true, noFooter: true,
     body: `<div class="invoice">${invoiceBodyHtml(inv)}
-      <div class="row no-print doc-actions"><button class="btn pri" data-act="invoicePdf" data-id="${c.id}">${ic('download')} ${esc(t('rc.pdf'))}</button><button class="btn" data-act="editInvoiceText" data-id="${c.id}">${ic('edit')} ${esc(t('rc.editText'))}</button><button class="btn" data-m="close">${esc(t('common.close'))}</button></div>
+      ${invoiceDrafts[custId] ? `<p><span class="badge b-Pending">${esc(t('set.pendingUnsaved'))}</span></p>` : ''}
+      <div class="row no-print doc-actions"><button class="btn pri" data-act="invoicePdf" data-id="${c.id}">${ic('download')} ${esc(t('rc.pdf'))}</button>${c.phone ? `<button class="btn wa" data-act="invoiceShareWa" data-id="${c.id}">${waIc()} ${esc(t('inv.shareWa'))}</button>` : ''}<button class="btn" data-act="editInvoiceText" data-id="${c.id}">${ic('edit')} ${esc(t('rc.editText'))}</button><button class="btn" data-m="close">${esc(t('common.close'))}</button></div>
     </div>`
   });
 }
@@ -4338,7 +4440,7 @@ function updateAlarmPreview(ov) {
 }
 function openAlarmDialog(txId) {
   const tx = db.tx.find(x => x.id === txId); if (!tx || !Alarm) return;
-  if (tx.status === 'Completed') { toast(t('alarm.completedNoAlarm'), true); return; }
+  if (tx.status === 'Completed' || tx.status === 'Carry Forward' || tx.lifecycleStatus === 'Archived') { toast(t('alarm.blocked'), true); return; }
   const a = Alarm.normalizeAlarm(tx.alarm);
   const now = new Date();
   let dateVal, timeVal, relD = 0, relH = 0, relM = 0;
@@ -4494,7 +4596,7 @@ function checkDueAlarms() {
   const now = Date.now();
   const due = db.tx.filter(tx => {
     const a = Alarm.normalizeAlarm(tx.alarm);
-    return a && a.enabled && tx.status !== 'Completed' && a.fireAt <= now && !alarmBannerShownIds.has(tx.id);
+    return a && a.enabled && tx.status !== 'Completed' && tx.status !== 'Carry Forward' && tx.lifecycleStatus !== 'Archived' && a.fireAt <= now && !alarmBannerShownIds.has(tx.id);
   }).sort((x, y) => x.alarm.fireAt - y.alarm.fireAt);
   if (!due.length) return;
   const tx = due[0];
@@ -4672,6 +4774,7 @@ function openWa(customerId, kind, txId) {
   const numbers=C.waNumbersFor ? C.waNumbersFor(c) : [];
   if (!numbers.length) return toast(c.phone ? t('wa.invalidNumber') : t('cust.noPhone'),true);
   const type=C.waTypeFor ? C.waTypeFor(db,c,kind||'',tx||undefined) : (kind||'update');
+  if (kind && ['due','paused','started','completed','carryforward'].includes(kind) && type !== kind && !(kind==='paused' && type==='pending')) return toast(t('wa.blockedType'), true); /* v2.8.6 (R) */
   const msg=C.messageFor(db,c,kind||'',tx||undefined);
   const campLabel=tx ? campLabelCode(tx) : '—';
   modal({ title: t('wa.previewTitle') + ' — ' + c.name, wide: true,
@@ -4680,13 +4783,16 @@ function openWa(customerId, kind, txId) {
       <div class="it"><span>${esc(t('p2.campaign'))}</span><b>${esc(campLabel)}</b></div>
       <div class="it"><span>${esc(t('wa.type'))}</span><b>${esc(t('wa.type.'+type))}</b></div>
     </div>
-    <div class="form mt"><label class="full">${esc(t('wa.number'))}${numbers.map((n,i)=>`<span class="row mt-sm"><input type="radio" name="waPhone" value="${esc(n.raw)}" ${i===0?'checked':''}><span>${esc(n.raw)} <small class="muted">(+${esc(n.number)})</small></span></span>`).join('')}</label>
-    <label class="full"><textarea readonly rows="8" style="white-space:pre-wrap">${esc(msg)}</textarea></label></div>`,
+    <div class="form mt"><label class="full">${esc(t('wa.number'))}${numbers.map((n,i)=>`<span class="row mt-sm"><input type="radio" name="waPhone" value="${esc(n.raw)}" ${i===0?'checked':''}><span>${esc(n.raw)} <small class="muted">(+${esc(n.number)}) · ${esc(n.source==='note' ? (n.label || t('wa.noteNumber')) : t('wa.primaryNumber'))}</small></span></span>`).join('')}</label>
+    <label class="full"><span class="muted">${esc(t('wa.editHint'))}</span><textarea name="waMsg" rows="8" style="white-space:pre-wrap">${esc(msg)}</textarea></label>
+    <div class="full row"><button type="button" class="btn sm" data-act="copyWaMsg">${esc(t('wa.copy'))}</button></div></div>`,
     onSave: d => {
       const phone=d.waPhone||numbers[0].raw;
-      const url=C.waLink(db,c,kind||'',tx||undefined,phone);
-      if(!url) { toast(t('wa.invalidNumber'),true); return false; }
-      openWaUrl(url);
+      const edited=String(d.waMsg||'').trim();
+      const num=C.waNumber ? C.waNumber(phone) : '';
+      if(!num || (C.waNumberValid && !C.waNumberValid(phone)) || !edited) { toast(t('wa.invalidNumber'),true); return false; }
+      openWaUrl('https://wa.me/'+num+'?text='+encodeURIComponent(edited));
+      audit('whatsapp.sent', c.name + ' · ' + type + (tx ? ' · ' + campCode(tx) : '') + ' · ' + phone); /* v2.8.6 (R) sent-history */
       return true;
     } });
 }
@@ -4748,6 +4854,16 @@ const actions = {
   editInvoiceText: d => editInvoiceText(d.id),
   applyInvoiceText: d => { invoiceDrafts[d.id] = { invoiceTitle: ($('#edTitle') || {}).value || '', invoiceSubtitle: ($('#edSubtitle') || {}).value || '', invoiceText: ($('#edText') || {}).value || '', invoiceExtraText: ($('#edExtra') || {}).value || '' }; showInvoice(d.id); },
   resetInvoiceText: d => { delete invoiceDrafts[d.id]; showInvoice(d.id); },
+  invoiceShareWa: d => {
+    const c = custById(d.id); if (!c) return;
+    const inv = Receipt.buildInvoice(db, c, C, invoiceDrafts[d.id]); if (!inv) return;
+    const numbers = C.waNumbersFor ? C.waNumbersFor(c) : [];
+    if (!numbers.length) return toast(t('wa.invalidNumber'), true);
+    const text = inv.invoiceNo + '\n' + c.name + '\n' + t('cust.paid') + ': ' + bdt(inv.totals.paid) + '\n' + t('cust.remaining') + ': ' + usd(inv.customerRemaining) + '\n' + t('p2.overallDue') + ': ' + usd(inv.overallDue);
+    modal({ title: t('wa.previewTitle') + ' — ' + c.name, saveLabel: t('wa.send'),
+      body: `<div class="form"><label class="full">${esc(t('wa.number'))}${numbers.map((n,i)=>`<span class="row mt-sm"><input type="radio" name="waPhone" value="${esc(n.raw)}" ${i===0?'checked':''}><span>${esc(n.raw)} <small class="muted">(+${esc(n.number)}) · ${esc(n.source==='note' ? (n.label || t('wa.noteNumber')) : t('wa.primaryNumber'))}</small></span></span>`).join('')}</label><label class="full"><textarea name="waMsg" rows="6">${esc(text)}</textarea></label></div>`,
+      onSave: dd => { const phone = dd.waPhone || numbers[0].raw; if (!C.waNumberValid(phone)) { toast(t('wa.invalidNumber'), true); return false; } openWaUrl('https://wa.me/' + C.waNumber(phone) + '?text=' + encodeURIComponent(String(dd.waMsg || '').trim())); audit('whatsapp.sent', c.name + ' · invoice ' + inv.invoiceNo + ' · ' + phone); return true; } });
+  },
   invoicePdf: async d => { await ensureDefaultLogoDataUrl(); await ensureDefaultSealDataUrl(); downloadPdfDoc(invoiceDocHtml(d.id)); },
   newCust: () => custForm(null),
   editCust: d => custForm(custById(d.id)),
@@ -4766,13 +4882,14 @@ const actions = {
   },
   wa: d => {
     const c = custById(d.id); if (!c) return;
-    if (!d.tx && d.kind!=='started') {
+    if (!d.tx) { /* v2.8.6 (R): Started also picks the campaign — never silently latest */
       const campaigns=db.tx.filter(tx=>tx.customerId===d.id);
       if (campaigns.length>1) return campaignPicker(d.id,'wa',d.kind||'');
       if (campaigns.length===1) return openWa(d.id,d.kind||'',campaigns[0].id);
     }
     openWa(d.id,d.kind||'',d.tx||'');
   },
+  copyWaMsg: async () => { const ta=document.querySelector('#overlay [name="waMsg"]'); if(!ta) return; try { await navigator.clipboard.writeText(ta.value); toast(t('common.copied')); } catch(e) { ta.select(); toast(t('wa.copy'), true); } },
   pickSpend: d => campaignPicker(d.id,'spend','',d.mode||'add'),
   topUp: d => topUpForm(d.id),
   lifecycle: d => lifecycleAction(d.id,d.life),
@@ -4853,7 +4970,7 @@ const actions = {
       catch (e2) { toast(t('rep.copyFailed'), true); }
     }
   },
-  newTx: () => txForm(null), editTx: d => txForm(db.tx.find(tx => tx.id === d.id)), addUse: d => addUse(d.id), setTotalSpend: d => setTotalSpend(d.id), viewNote: d => viewNote(d.id),
+  newTx: () => txForm(null), newTxForCust: d => txForm(null, d.id), editTx: d => txForm(db.tx.find(tx => tx.id === d.id)), addUse: d => addUse(d.id), setTotalSpend: d => setTotalSpend(d.id), viewNote: d => viewNote(d.id),
   toggleFilters: () => { ui.tx.filtersOpen = !ui.tx.filtersOpen; const f = $('#txFilters'); if (f) f.classList.toggle('collapsed', !ui.tx.filtersOpen); },
   toggleCustFilters: () => { ui.cust.filtersOpen = !ui.cust.filtersOpen; const f = $('#custFilters'); if (f) f.classList.toggle('collapsed', !ui.cust.filtersOpen); },
   /* v2.5.2 — সার্চ আইকন (ফোন): 🔍 চাপলে পুরো-চওড়া ফিল্ড খোলে,
@@ -4879,8 +4996,8 @@ const actions = {
     const btn = document.querySelector('[data-act="toggleTxSearch"]');
     if (btn) { btn.textContent = '✕'; btn.setAttribute('aria-label', t('common.close')); }
   },
-  clearCustSearch: () => { ui.cust.q = ''; render(); },
-  clearTxSearch: () => { ui.tx.q = ''; render(); },
+  clearCustSearch: () => { ui.cust.q = ''; ui.cust.status = ''; render(); },
+  clearTxSearch: () => { ui.tx.q = ''; ui.tx.status = ''; ui.tx.cust = ''; ui.tx.from = ''; ui.tx.to = ''; render(); },
   moreMenu: (d, el) => {
     const m = el.closest('.more-wrap').querySelector('.more-menu');
     const was = m.classList.contains('open');
@@ -4913,11 +5030,11 @@ const actions = {
       refreshProofBadges();
     } else toast(t('proof.invalid'), true);
   },
-  delTxForm: async d => { const tx = db.tx.find(x => x.id === d.id); if (await confirmBox(esc(t('tx.delConfirm')))) { if (Alarm) Alarm.cancel(d.id).catch(() => {}); const wasCf = tx && tx.status === 'Carry Forward'; if (wasCf) C.voidCarryForward(db, tx); db.tx = db.tx.filter(tx => tx.id !== d.id); Sync.markDeleted(db, 'tx', d.id); closeModal(); commit(t('tx.deleted'), wasCf ? [{ type: 'customers', id: tx.customerId }] : undefined); if (tx) audit('tx.delete', custName(tx.customerId) + ' — ' + fdate(tx.date) + ' · ৳' + N(tx.paid)); } },
+  delTxForm: async d => { const tx = db.tx.find(x => x.id === d.id); if (tx && Model && (Model.hasLots(db,tx.id) || Model.campaignEvents(db,tx.id).length || (db.expenseAllocations||[]).some(x=>x.campaignId===tx.id) || (db.auditEvents||[]).some(x=>x.campaignId===tx.id) || tx.campaignNumber>0 || tx.metaBindingStatus==='active')) return toast(t('p2.blockedHistory'), true); if (await confirmBox(esc(t('tx.delConfirm')))) { if (Alarm) Alarm.cancel(d.id).catch(() => {}); const wasCf = tx && tx.status === 'Carry Forward'; if (wasCf) C.voidCarryForward(db, tx); db.tx = db.tx.filter(tx => tx.id !== d.id); Sync.markDeleted(db, 'tx', d.id); closeModal(); commit(t('tx.deleted'), wasCf ? [{ type: 'customers', id: tx.customerId }] : undefined); if (tx) audit('tx.delete', custName(tx.customerId) + ' — ' + fdate(tx.date) + ' · ৳' + N(tx.paid)); } },
   delCustForm: async d => {
     const c = custById(d.id); if (!c) return;
     const n = db.tx.filter(tx => tx.customerId === d.id).length;
-    if (n) return toast(`${c.name} (${n}) — ${t('cust.delBlocked')}`, true);
+    if (n || C.heldCredit(c)>0 || (db.deposits||[]).some(x=>x.customerId===d.id) || (db.auditEvents||[]).some(x=>x.customerId===d.id)) return toast(t('p2.blockedHistory'), true);
     if (await confirmBox(`"${esc(c.name)}" ${esc(t('cust.delConfirm'))}`)) {
       db.customers = db.customers.filter(x => x.id !== d.id);
       Sync.markDeleted(db, 'customers', d.id);
@@ -4927,7 +5044,7 @@ const actions = {
     }
   },
   delFundForm: async d => { const f = db.fund.find(x => x.id === d.id); if (await confirmBox(esc(t('fund.delConfirm')))) { db.fund = db.fund.filter(f => f.id !== d.id); Sync.markDeleted(db, 'fund', d.id); closeModal(); commit(t('fund.deleted')); if (f) audit('fund.delete', (f.source || '—') + ': $' + f.usd + ' @ ' + f.rate); } },
-  delTx: async d => { const tx = db.tx.find(x => x.id === d.id); if (tx && Model && (Model.hasLots(db,tx.id) || Model.campaignEvents(db,tx.id).length || tx.campaignNumber>0 || tx.metaBindingStatus==='active')) return toast(t('p2.blockedHistory'), true); if (await confirmBox(esc(t('tx.delConfirm')))) { if (Alarm) Alarm.cancel(d.id).catch(() => {}); const wasCf = tx && tx.status === 'Carry Forward'; if (wasCf) C.voidCarryForward(db, tx); closeModal(); db.tx = db.tx.filter(tx => tx.id !== d.id); Sync.markDeleted(db, 'tx', d.id); commit(t('tx.deleted'), wasCf ? [{ type: 'customers', id: tx.customerId }] : undefined); if (tx) audit('tx.delete', custName(tx.customerId) + ' — ' + fdate(tx.date) + ' · ৳' + N(tx.paid)); } },
+  delTx: async d => { const tx = db.tx.find(x => x.id === d.id); if (tx && Model && (Model.hasLots(db,tx.id) || Model.campaignEvents(db,tx.id).length || (db.expenseAllocations||[]).some(x=>x.campaignId===tx.id) || (db.auditEvents||[]).some(x=>x.campaignId===tx.id) || tx.campaignNumber>0 || tx.metaBindingStatus==='active')) return toast(t('p2.blockedHistory'), true); if (await confirmBox(esc(t('tx.delConfirm')))) { if (Alarm) Alarm.cancel(d.id).catch(() => {}); const wasCf = tx && tx.status === 'Carry Forward'; if (wasCf) C.voidCarryForward(db, tx); closeModal(); db.tx = db.tx.filter(tx => tx.id !== d.id); Sync.markDeleted(db, 'tx', d.id); commit(t('tx.deleted'), wasCf ? [{ type: 'customers', id: tx.customerId }] : undefined); if (tx) audit('tx.delete', custName(tx.customerId) + ' — ' + fdate(tx.date) + ' · ৳' + N(tx.paid)); } },
   /* v2.5.5 — NO settleTx / unsettleTx actions any more: there is no
      Settled state to settle into or reopen from. Marking a transaction
      'Completed' (status dropdown / txForm) makes its leftover
@@ -4949,11 +5066,14 @@ const actions = {
     /* v2.5.2 — রেট এডিটর ড্যাশবোর্ড থেকে এখানে এসেছে: ড্যাশবোর্ডের
        saveRate-এর মতোই যাচাই (base > 0, margin 0–99) — ভুল হলে
        কিছুই সংরক্ষণ হয় না। */
-    const b = +$('#sBaseRate').value, m = +$('#sMarginPct').value;
-    if (!(b > 0) || m < 0 || m >= 100) return toast(t('set.invalidRate'), true);
+    const b = +$('#sBaseRate').value, mRaw = $('#sMarginPct').value, m = +mRaw;
+    if (!(b > 0) || String(mRaw).trim() === '' || m < 0 || m >= 100) return toast(t('set.invalidLow'), true);
+    const lowRaw = $('#sLow').value, lowBRaw = $('#sLowB').value;
+    if (String(lowRaw).trim() === '' || String(lowBRaw).trim() === '' || +lowRaw < 0 || +lowBRaw < 0) return toast(t('set.invalidLow'), true);
     const old = { baseRate: s.baseRate, marginPct: s.marginPct, lowFundUsd: s.lowFundUsd, lowBalanceUsd: s.lowBalanceUsd, ownerName: s.ownerName, theme: s.theme, reportTime: Report.reportTime(db), syncIntervalHours: Report.syncIntervalHours(db), templates: JSON.stringify(s.templates || {}) };
     Object.assign(s, { baseRate: b, marginPct: m, lowFundUsd: +$('#sLow').value || 0, lowBalanceUsd: +$('#sLowB').value || 0, ownerName: $('#sOwner').value.trim(), theme: $('#sTheme').value, reportTime: Report.parseReportTime($('#sReportTime').value), syncIntervalHours: Report.parseSyncIntervalHours($('#sSyncInterval').value) });
-    s.templates = { update: $('#tUp').value, due: $('#tDue').value, paused: $('#tPa').value, lowbalance: $('#tLow').value, started: $('#tSt').value, completed: ($('#tCo')||{}).value || C.DEFAULT_TEMPLATES.completed, carryforward: ($('#tCf')||{}).value || C.DEFAULT_TEMPLATES.carryforward };
+    s.templates = { update: $('#tUp').value, due: $('#tDue').value, paused: $('#tPa').value, pending: ($('#tPe')||{}).value || C.DEFAULT_TEMPLATES.pending, lowbalance: $('#tLow').value, started: $('#tSt').value, completed: ($('#tCo')||{}).value || C.DEFAULT_TEMPLATES.completed, carryforward: ($('#tCf')||{}).value || C.DEFAULT_TEMPLATES.carryforward };
+    settingsDirty = false;
     commit(t('set.savedSettings'));
     scheduleDailyReport(); /* v2.3.0 Phase 2 (H1): রিপোর্টের সময় বদলালে টাইমার আবার বসে */
     scheduleIntervalCheck(); /* v2.3.1 (H1): ইন্টারভাল বদলালে চেকের টাইমার আবার বসে */
@@ -4968,6 +5088,12 @@ const actions = {
     if (old.theme !== s.theme) ch.push('theme ' + old.theme + ' → ' + s.theme);
     if (old.templates !== JSON.stringify(s.templates)) ch.push('WhatsApp templates');
     if (ch.length) audit('settings.change', ch.join('; '));
+  },
+  saveTemplates: () => {
+    const s = db.settings;
+    s.templates = { update: $('#tUp').value, due: $('#tDue').value, paused: $('#tPa').value, pending: ($('#tPe')||{}).value || C.DEFAULT_TEMPLATES.pending, lowbalance: $('#tLow').value, started: $('#tSt').value, completed: ($('#tCo')||{}).value || C.DEFAULT_TEMPLATES.completed, carryforward: ($('#tCf')||{}).value || C.DEFAULT_TEMPLATES.carryforward };
+    settingsDirty = false;
+    commit(t('set.savedSettings')); audit('settings.change', 'WhatsApp templates');
   },
   saveDeviceName: () => { const old = db.settings.deviceName || ''; db.settings.deviceName = $('#sDevice').value.trim(); commit(t('set.savedSettings')); if (old !== db.settings.deviceName) audit('settings.change', 'device: ' + (old || '—') + ' → ' + (db.settings.deviceName || '—')); maybeRegisterDevice(true); },
   /* v2.5.0 — ইনভয়েস সেটিংস: ডিফল্ট লেখা + লোগো (আপলোড / অ্যাপের
@@ -5021,11 +5147,14 @@ const actions = {
       await refreshDeviceList();
     } catch (e) { toast(t('devices.removeFailed'), true); }
   },
+  gatePassEye: (d, el) => { const inp = $('#gatePass'); if (!inp) return; const show = inp.type === 'password'; inp.type = show ? 'text' : 'password'; el.setAttribute('aria-label', t(show ? 'auth.hidePassword' : 'auth.showPassword')); },
   gateLang: async d => { applyLanguage(d.lang); await Store.save(db).catch(() => {}); renderGate(); renderLangSwitch(); },
-  setLang: async d => { applyLanguage(d.lang); await Store.save(db); render(); },
+  setLang: async d => { if (settingsDirty && !(await confirmBox(esc(t('set.unsaved')) + ' — ' + esc(t('common.unsavedWarn'))))) return; settingsDirty = false; applyLanguage(d.lang); await Store.save(db); render(); },
   syncNow: () => trySync(true),
   repairSync: async () => { if (await confirmBox(esc(t('sync.repairConfirm')), t('sync.repair'))) await repairSync(); },
   authRegister: async () => {
+    const p2wrap = $('#gatePass2Wrap');
+    if (p2wrap && p2wrap.classList.contains('hidden')) { p2wrap.classList.remove('hidden'); const p2 = $('#gatePass2'); if (p2) p2.focus(); return; } /* v2.8.6 (W) confirm field only for Register */
     if (!FirebaseSync || !FirebaseSync.isConfigured()) return toast(t('auth.notConfigured'), true);
     const { email, pass, pass2, line } = authFormValues();
     /* v2.4.0 — Register-এ পাসওয়ার্ড দুইবার মিলতে হবে; না মিললে
@@ -5167,6 +5296,8 @@ const actions = {
     }
   },
   authLogout: async () => {
+    const pendingSync = ((db.syncMeta || {}).outbox || []).length;
+    if (pendingSync && !(await confirmBox(esc(t('auth.logoutPending')) + ' (' + pendingSync + ')'))) return;
     try { if (FirebaseSync) await FirebaseSync.logout(); } catch (e) { /* ignore */ }
     authUser = null; syncAdapter = null; hadFirebaseUser = false;
     markGoogleLogin(false);
@@ -5368,8 +5499,10 @@ $('#bridgeCheckBtn').addEventListener('click', () => actions.checkBridge());
 /* v2.5.2 — FAB (#fab) #view-এর বাইরে থাকে, তাই আলাদা লিসনার লাগে
    (view-এর delegated handler এটা ধরে না)। */
 $('#fab').addEventListener('click', () => actions.fab());
-$('#langSwitch').addEventListener('click', e => {
+$('#langSwitch').addEventListener('click', async e => {
   const b = e.target.closest('[data-lang]'); if (!b) return;
+  if (settingsDirty && !(await confirmBox(esc(t('set.unsaved')) + ' — ' + esc(t('common.unsavedWarn'))))) return;
+  settingsDirty = false;
   applyLanguage(b.dataset.lang); Store.save(db).catch(() => {}); render();
 });
 /* গেটের বাটনগুলো #view-এর বাইরে থাকে বলে আলাদা delegation লাগে

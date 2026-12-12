@@ -64,7 +64,7 @@ let n = 0; const ok = (cond, msg) => { assert.ok(cond, msg); n++; };
   const carry = tx(d, c, { paid: 2000, used: 12, status: 'Carry Forward' }); // left 8
   assert.strictEqual(C.waTypeFor(d, c, '', run), 'update'); n++;
   ok(C.messageFor(d, c, '', run).includes('মোট প্রাপ্ত $20.00, ব্যবহৃত $5.00 এবং অবশিষ্ট ব্যালেন্স $15.00'), 'update numbers');
-  assert.strictEqual(C.waTypeFor(d, c, '', pend), 'paused'); n++;
+  assert.strictEqual(C.waTypeFor(d, c, '', pend), 'pending'); /* v2.8.6 R: Pending is not paused/closed */ n++;
   assert.strictEqual(C.waTypeFor(d, c, '', comp), 'completed'); n++;
   ok(C.messageFor(d, c, '', comp).includes('সম্পন্ন হয়েছে'), 'completed template');
   ok(C.messageFor(d, c, '', comp).includes('প্রাপ্ত $20.00, ব্যবহৃত $20.00'), 'completed usedShown');
@@ -76,8 +76,8 @@ let n = 0; const ok = (cond, msg) => { assert.ok(cond, msg); n++; };
   const started = C.messageFor(d, c, 'started');
   ok(started.includes("'New Page'"), 'started newest page: ' + started);
   ok(started.includes('12/12/2026'), 'started newest date');
-  /* explicit due honoured */
-  assert.strictEqual(C.waTypeFor(d, c, 'due', run), 'due'); n++;
+  /* v2.8.6 R: explicit due on a non-Due campaign is blocked (no $0.00 due message) */
+  assert.strictEqual(C.waTypeFor(d, c, 'due', run), 'update'); n++;
 }
 /* Invoice: line labels data + line-sum cent consistency */
 {

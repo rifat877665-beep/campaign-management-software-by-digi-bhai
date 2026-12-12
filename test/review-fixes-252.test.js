@@ -190,7 +190,7 @@ check('dashboard: no duplicate new-customer button; compact inline rate editor o
   assert.ok(appSrc.includes('id="sMarginPct"'), 'Settings General has the margin field');
   assert.ok(appSrc.includes("t('dash.baseRate')") && appSrc.includes("t('dash.baseMargin')"), 'rate fields reuse the dashboard labels');
   assert.ok(appSrc.includes('baseRate: b, marginPct: m'), 'saveSettings saves base rate + margin');
-  assert.ok(appSrc.includes("if (!(b > 0) || m < 0 || m >= 100) return toast(t('set.invalidRate'), true);"), 'saveSettings validates the rate like saveRate did');
+  assert.ok(appSrc.includes("String(mRaw).trim() === ''") && appSrc.includes("t('set.invalidLow')"), 'saveSettings validates rate/margin, empty margin is not 0 (v2.8.6 V)');
   assert.ok(!I18n.STRINGS.en['set.rateOnDashboard'].includes('Dashboard'), 'EN hint no longer says the rate is on the Dashboard');
   assert.ok(!I18n.STRINGS.bn['set.rateOnDashboard'].includes('ড্যাশবোর্ড'), 'BN hint no longer says the rate is on the Dashboard');
 });
@@ -220,7 +220,7 @@ check('WhatsApp on the phone opens via location.assign (no window.open on the ph
   assert.ok(share.includes('openWaUrl(url)'), 'receipt share uses the helper');
   assert.ok(!share.includes('window.open'), 'receipt share has no window.open left');
   // The four WhatsApp places all go through the one wa action.
-  for (const anchor of ['data-kind="${Report.waKindForItem(it)}"', 'data-act="wa" data-id="${c.id}"', 'data-kind="${Report.waKindForRow(r)}"']) {
+  for (const anchor of ['data-tx="${it.tx.id}"', 'data-act="wa" data-id="${c.id}"', 'data-kind="${Report.waKindForRow(r)}"']) {
     assert.ok(appSrc.includes(anchor), 'WhatsApp entry point still present: ' + anchor);
   }
 });

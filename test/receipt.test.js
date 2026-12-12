@@ -66,8 +66,8 @@ function freshDb() {
   const EXPECTED = "আসসালামু আলাইকুম {name}, আপনার '{page}' পেইজের ক্যাম্পেইনটি চালু হয়েছে — {date} {time}। আশা করি আপনার ক্যাম্পেইনটি খুব ভালো রেজাল্ট করবে। শুভকামনা রইলো! ধন্যবাদ।";
   assert.strictEqual(C.DEFAULT_TEMPLATES.started, EXPECTED, 'started template text is exact');
   assert.deepStrictEqual(Object.keys(C.DEFAULT_TEMPLATES).sort(),
-    ['carryforward', 'completed', 'due', 'lowbalance', 'paused', 'started', 'update'],
-    '7 templates in DEFAULT_TEMPLATES (v2.8.5: completed + carryforward added)');
+    ['carryforward', 'completed', 'due', 'lowbalance', 'paused', 'pending', 'started', 'update'],
+    '8 templates (v2.8.6 R: pending added)');
   const db2 = freshDb();
   const c2 = { id: C.uid(), code: 'CUST-001', name: 'Karim Mia', page: 'Karim Store', phone: '01822222222' };
   db2.customers.push(c2);
@@ -122,7 +122,7 @@ function freshDb() {
   );
   const inv = Receipt.buildInvoice(dbI, cI, C);
   assert.ok(inv, 'invoice builds from a real customer');
-  assert.ok(/^INV-CUST007-\d{8}$/.test(inv.invoiceNo), 'invoice number carries the customer code + date: ' + inv.invoiceNo);
+  assert.ok(/^INV-CUST007-\d{8}-\d{9}$/.test(inv.invoiceNo), 'invoice number carries the customer code + date: ' + inv.invoiceNo);
   assert.strictEqual(inv.dateISO, C.todayISO(), 'invoice date is today (local)');
   assert.strictEqual(inv.customerName, 'Israt Jahan');
   assert.strictEqual(inv.page, 'Israt Investment Property');
@@ -134,7 +134,7 @@ function freshDb() {
   assert.strictEqual(inv.totals.paid, 15000, 'total paid is the sum of the transactions');
   assert.strictEqual(inv.totals.dollars, Math.round(inv.items.reduce((a,it)=>a+Math.round(it.dollars*100),0))/100, 'v2.8.5 total dollars = sum of printed cent-rounded lines');
   assert.strictEqual(inv.totals.used, 15);
-  assert.strictEqual(inv.totals.remaining, C.customerSummary(dbI, cI).remaining, 'remaining equals the customer summary');
+  assert.ok(Math.abs(inv.totals.remaining - C.customerSummary(dbI, cI).remaining) < 0.01, 'remaining = printed-line cent sum, within a cent of summary (v2.8.6 V)');
   assert.strictEqual(inv.totals.status, 'Active');
   assert.strictEqual(inv.text, C.DEFAULT_INVOICE_TEXT, 'default invoice text when the setting is empty');
   assert.strictEqual(inv.logo, '', 'default logo setting is empty (app logo)');

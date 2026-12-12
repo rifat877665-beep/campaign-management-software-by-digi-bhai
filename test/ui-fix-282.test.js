@@ -68,7 +68,7 @@ check('282.4 eye toggles Margin column in Campaigns, persisted in ui state', () 
   assert.ok(appSrc.includes('showMarginColumn: false'), 'ui state holds margin column visibility');
   const tx = fnBody(appSrc, 'function txTable()');
   assert.ok(tx.includes('const showMargin = !!ui.showMarginColumn;'), 'table reads ui state');
-  assert.ok(tx.includes("showMargin ? `<th class=\"r margin-col\">"), 'show adds Margin header');
+  assert.ok(tx.includes("showMargin ? sortTh('tx', 'margin'"), 'show adds sortable Margin header (v2.8.6 T)');
   assert.ok(tx.includes("showMargin ? `<td class=\"r margin-col\">${bdt(k.marginCost)}</td>`"), 'show adds Margin cells');
   assert.ok(appSrc.includes('ui.showMarginColumn = !ui.showMarginColumn'), 'eye toggles the column on Campaigns');
   assert.ok(appSrc.includes("aria-pressed=\"${ui.showMarginColumn ? 'true' : 'false'}\""), 'icon state reflects visibility');

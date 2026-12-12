@@ -251,57 +251,13 @@
   }
 
   function morningItems(db, core, todayISO) {
-    var today = String(todayISO || '').slice(0, 10);
-    var items = [];
-    db.customers.forEach(function (c) {
-      var s = core.customerSummary(db, c);
-      if (!s.count) return;
-      var txs = db.tx.filter(function (x) { return x.customerId === c.id; });
-      if (isDue(s)) {
-        items.push({ c: c, s: s, kind: 'due', impact: -s.remaining, detail: s.remaining });
-        return;
-      }
-      if (isLowBalance(db, s)) {
-        items.push({ c: c, s: s, kind: 'low', impact: -s.remaining, detail: s.remaining });
-        return;
-      }
-      /* দ্রুত শেষ হচ্ছে: Running, অবশিষ্ট আছে, কিন্তু প্রাপ্তের
-         ≥৯০% খরচ হয়ে গেছে। */
-      var running = txs.filter(function (x) { return x.status === 'Running'; });
-      var pacingTx = null, pacingPct = 0;
-      running.forEach(function (x) {
-        var k = core.calcTx(x, db.settings);
-        if (k.dollars > 0) {
-          var p = k.used / k.dollars * 100;
-          if (p >= PACING_PCT && p > pacingPct) { pacingPct = p; pacingTx = x; }
-        }
-      });
-      if (pacingTx) {
-        items.push({ c: c, s: s, kind: 'pacing', impact: pacingPct, detail: pacingPct });
-        return;
-      }
-      /* খরচ হয়নি: Running লেনদেনে $০ খরচ, তারিখ অন্তত ৭ দিন পুরনো। */
-      var stalled = null;
-      running.forEach(function (x) {
-        var used = +x.used || 0;
-        var d = String(x.date || '').slice(0, 10);
-        if (used === 0 && /^\d{4}-\d{2}-\d{2}$/.test(d) && today) {
-          var ageDays = (new Date(today + 'T00:00:00Z').getTime() - new Date(d + 'T00:00:00Z').getTime()) / 86400000;
-          if (ageDays >= STALLED_DAYS && (!stalled || d < stalled.date)) stalled = x;
-        }
-      });
-      if (stalled) {
-        items.push({ c: c, s: s, kind: 'stalled', impact: 0, detail: stalled.date });
-      }
+    /* v2.8.6 (Q): campaign grain — a Due/low campaign is never hidden
+       by another campaign's surplus (customer-net did exactly that).
+       Legacy shape kept: it.c + it.s.remaining (this campaign's). */
+    return campaignMorningItems(db, core, todayISO).map(function (it) {
+      it.s = { remaining: it.remaining, count: 1 };
+      return it;
     });
-    items.sort(function (a, b) {
-      var r = KIND_RANK[a.kind] - KIND_RANK[b.kind];
-      if (r) return r;
-      if (a.kind === 'due' || a.kind === 'low') return b.impact - a.impact;
-      if (a.kind === 'pacing') return b.impact - a.impact;
-      return String(a.detail || '').localeCompare(String(b.detail || ''));
-    });
-    return items;
   }
 
   /* Phase 2 §8.4 morning summary at campaign grain: one item per
@@ -510,12 +466,12 @@
     var reason = { due: 'বকেয়া', low: 'কম ব্যালেন্স', pacing: 'দ্রুত শেষ হচ্ছে', stalled: 'খরচ হয়নি' };
     items.forEach(function (it) {
       var amt = it.kind === 'due' ? usd2(-it.s.remaining) : usd2(it.s.remaining);
-      lines.push('• ' + it.c.name + ' — ' + reason[it.kind] + ' ' + amt);
+      lines.push('• ' + it.c.name + (it.campaignLabel ? ' — ' + it.campaignLabel : '') + ' — ' + reason[it.kind] + ' ' + amt);
     });
     var dues = items.filter(function (it) { return it.kind === 'due'; });
     if (dues.length) {
       var total = dues.reduce(function (a, it) { return a + (-it.s.remaining); }, 0);
-      lines.push('আদায় করতে হবে: ' + dues.map(function (it) { return it.c.name + ' ' + usd2(-it.s.remaining); }).join(', ') + ' (মোট ' + usd2(total) + ')');
+      lines.push('আদায় করতে হবে: ' + dues.map(function (it) { return it.c.name + (it.campaignLabel ? ' ' + it.campaignLabel : '') + ' ' + usd2(-it.s.remaining); }).join(', ') + ' (মোট ' + usd2(total) + ')');
     }
     return lines.join('\n');
   }

@@ -18,6 +18,7 @@
   else root.Receipt = factory();
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
+  var invoiceSeq = 0; /* v2.8.6 (V) same-day invoice uniqueness */
 
   function fmtDate(iso) {
     var s = String(iso || '').slice(0, 10);
@@ -284,6 +285,10 @@
     });
     var today = new Date();
     var stamp = today.getFullYear() + String(today.getMonth() + 1).padStart(2, '0') + String(today.getDate()).padStart(2, '0');
+    /* v2.8.6 (V): unique within the same day — issue time + a
+       per-session sequence, so two invoices never share a number. */
+    invoiceSeq = (invoiceSeq + 1) % 1000;
+    stamp += '-' + String(today.getHours()).padStart(2, '0') + String(today.getMinutes()).padStart(2, '0') + String(today.getSeconds()).padStart(2, '0') + String(invoiceSeq).padStart(3, '0');
     var todayISO = (C.todayISO ? C.todayISO() : today.toISOString().slice(0, 10));
     return {
       invoiceNo: 'INV-' + String(customer.code || customer.id || '').replace(/[^A-Za-z0-9]/g, '') + '-' + stamp,
@@ -320,7 +325,7 @@
         received: Math.round(items.reduce(function (a, it) { return a + Math.round(it.dollars * 100); }, 0)) / 100,
         used: Math.round(items.reduce(function (a, it) { return a + Math.round(it.usedShown * 100); }, 0)) / 100,
         usedShown: Math.round(items.reduce(function (a, it) { return a + Math.round(it.usedShown * 100); }, 0)) / 100,
-        remaining: s.remaining,
+        remaining: Math.round(items.reduce(function (a, it) { return a + Math.round(it.remaining * 100); }, 0)) / 100,
         customerRemaining: three.remaining,
         overallDue: three.overallDue,
         customerOverallDue: three.overallDue,
