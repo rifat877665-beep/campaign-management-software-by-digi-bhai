@@ -65,7 +65,7 @@ function mkTx(db, c, o) {
   // সারি: অবশিষ্ট কম থেকে বেশি (সবচেয়ে জরুরি আগে)।
   assert.deepStrictEqual(rows.map(r => r.c.name), ['DueCust', 'NoTx', 'Low400', 'Low499', 'Edge500', 'OkCust']);
   // WhatsApp টেমপ্লেটের kind: Due → due, কম → lowbalance, বাকি → update।
-  // v2.8.5: customer rows never pre-decide — generic, type after campaign pick
+  // v2.8.6: customer rows never pre-decide — generic, type after campaign pick
   assert.strictEqual(Report.waKindForRow(byName.DueCust), '');
   assert.strictEqual(Report.waKindForRow(byName.Low499), '');
   assert.strictEqual(Report.waKindForRow(byName.OkCust), '');
@@ -77,7 +77,7 @@ function mkTx(db, c, o) {
 
   // 2. days-left — শুধু আসল তারিখ-সহ খরচ থাকলে।
   const ev = [{ date: '2026-11-01', amount: 10 }, { date: '2026-11-11', amount: 10 }];
-  assert.strictEqual(Report.daysLeftFromEvents(10, ev), 5, '$20 over 10 days = $2/day; $10 left = 5 days');
+  assert.strictEqual(Report.daysLeftFromEvents(10, ev), 5.5, '$20 over 11 inclusive days; $10 left = 5.5 days');
   assert.strictEqual(Report.daysLeftFromEvents(10, []), null, 'no dated spend history -> null, never an invented number');
   assert.strictEqual(Report.daysLeftFromEvents(10, [{ date: '2026-11-01', amount: 10 }]), null, 'one distinct date is not enough');
   assert.strictEqual(Report.daysLeftFromEvents(10, [{ date: '2026-11-01', amount: 10 }, { date: '2026-11-01', amount: 5 }]), null, 'same-day events only -> null');

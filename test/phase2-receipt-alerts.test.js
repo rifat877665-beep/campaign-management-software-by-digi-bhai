@@ -203,9 +203,9 @@ function mkCustomer(db, name, extra) {
   assert.strictEqual(byCamp.Done.low, false, 'Completed excluded from low');
   assert.strictEqual(byCamp.Arch.low, false, 'Archived excluded from low');
   assert.strictEqual(byCamp.Held.low, false, 'Carry Forward excluded from low');
-  assert.strictEqual(byCamp.Days.daysLeft, 5, 'days-left from this campaign spendLog only');
+  assert.strictEqual(byCamp.Days.daysLeft, 5.5, 'days-left inclusive, this campaign spendLog only');
   assert.strictEqual(byCamp.Low.daysLeft, null, 'no spendLog -> null, never invented');
-  assert.strictEqual(Report.daysLeftForCampaign(dbR, C, daysTx), 5);
+  assert.strictEqual(Report.daysLeftForCampaign(dbR, C, daysTx), 5.5);
   assert.strictEqual(Report.waKindForCampaignRow(byCamp.DueCamp), 'due');
   assert.strictEqual(Report.waKindForCampaignRow(byCamp.Low), 'lowbalance');
   assert.strictEqual(Report.waKindForCampaignRow(byCamp.Surplus), 'update');

@@ -88,8 +88,8 @@
     if (days.length < 2) return null;
     var total = days.reduce(function (s, d) { return s + byDay[d]; }, 0);
     var spanMs = new Date(days[days.length - 1] + 'T00:00:00Z').getTime() - new Date(days[0] + 'T00:00:00Z').getTime();
-    var spanDays = spanMs / 86400000;
-    if (!(spanDays >= 1) || !(total > 0)) return null;
+    var spanDays = spanMs / 86400000 + 1; /* inclusive days: $10+$10 over 2 days = $10/day */
+    if (!(spanDays >= 2) || !(total > 0)) return null;
     var avgDaily = total / spanDays;
     if (!(avgDaily > 0)) return null;
     return Math.round((remaining / avgDaily) * 10) / 10;
@@ -270,7 +270,15 @@
     var byId = customerById(db);
     var items = [];
     ((db && db.tx) || []).forEach(function (tx) {
-      if (!campaignAlertEligible(tx)) return;
+      /* v2.8.6: Completed/Archived overspend Due still reminds. */
+      if (!campaignAlertEligible(tx)) {
+        var kk = core.calcTx(tx, db.settings);
+        if (kk.remaining < -EPS) {
+          var rrow = campaignRow(db, core, tx, byId[tx.customerId] || null);
+          items.push({ c: rrow.c, customer: rrow.customer, tx: tx, campaignId: rrow.campaignId, campaignName: rrow.campaignName, campId: rrow.campId, campaignNumber: rrow.campaignNumber, campaignLabel: rrow.campaignLabel, page: rrow.page, remaining: rrow.remaining, dueAmount: rrow.dueAmount, received: rrow.received, usedShown: rrow.usedShown, daysLeft: rrow.daysLeft, kind: 'due', impact: -rrow.remaining, detail: rrow.remaining });
+        }
+        return;
+      }
       var row = campaignRow(db, core, tx, byId[tx.customerId] || null);
       var base = {
         c: row.c, customer: row.customer, tx: tx,

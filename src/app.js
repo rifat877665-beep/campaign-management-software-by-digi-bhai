@@ -394,11 +394,23 @@ function updateDiagLine() {
   const line = $('#diagLine');
   if (line) line.textContent = diagLineText();
 }
+let lastSettingsFingerprint = null;
+function settingsFingerprint(s) {
+  const c = { ...(s || {}) };
+  delete c._updatedAt; delete c.bridgeLastCommand; delete c.bridgeExecutedIds;
+  return JSON.stringify(c);
+}
 async function commit(msg, changed) {
   const saveEl = $('#saveState');
   try {
     if (changed) for (const ch of changed) Sync.markChanged(db, ch.type, ch.id, ch.deletedFields);
-    if (db.settings) db.settings._updatedAt = new Date().toISOString();
+    /* v2.8.6 (research C4): bump the settings timestamp ONLY when
+       settings content changed — a tx-only commit must not make stale
+       settings look newer than the other device's real change. */
+    if (db.settings) {
+      const fp = settingsFingerprint(db.settings);
+      if (fp !== lastSettingsFingerprint) { db.settings._updatedAt = new Date().toISOString(); lastSettingsFingerprint = fp; }
+    }
     if (saveEl) saveEl.textContent = t('app.saving');
     await Store.save(db);
     lastSave = { ok: true, at: new Date().toISOString(), error: '' };
@@ -582,7 +594,11 @@ async function doSync(manual, opts) {
          সেন্টিনেল) সেটা অডিটে লেখা হয় — ভবিষ্যতে কোনো delete আবার না
          পৌঁছালে এখানেই ধরা পড়বে। */
       for (const fd of (r.fieldDeletions || [])) audit('sync.fieldDelete', fd.type + ' ' + fd.id + ': deleted field(s) propagated to cloud — ' + fd.fields.join(', '));
-      if (db.settings) { try { await syncAdapter.pushSettings(db.settings); } catch (e) { /* settings sync best-effort */ } }
+      /* v2.8.6 (research C4): a failed settings push is NOT Synced —
+         bridge dedup ids live in settings, so the pill must show the
+         error and retry, never fake-synced. */
+      let settingsError = '';
+      if (db.settings) { try { await syncAdapter.pushSettings(db.settings); } catch (e) { settingsError = 'settings: ' + ((e && e.message) || e); } }
       await Store.save(db);
       /* v2.2.0 Phase C: সফল সিঙ্কে ডিভাইস-রেকর্ড লেখা (৫ মিনিটে ১ বার
          পর্যন্ত — throttle) + removed-চেক। removed হলে এই ফাংশন গেটে
@@ -590,7 +606,7 @@ async function doSync(manual, opts) {
          (গেটের আড়ালে থাকে)। */
       await maybeRegisterDevice(false);
       await checkOwnDeviceRecord();
-      if (r.ok) {
+      if (r.ok && !settingsError) {
         /* Completed push+pull, outbox empty, no error: only now may
            the pill say Synced and the retry backoff reset. */
         clearSyncError();
@@ -599,7 +615,7 @@ async function doSync(manual, opts) {
         /* Partial (v2.8.1 per-record isolation): the rest synced and
            is saved above; the conflicting/failed records stay
            pending with the real reason shown + auto-retry armed. */
-        setSyncError(r.error || r.reason || 'sync incomplete');
+        setSyncError(settingsError || r.error || r.reason || 'sync incomplete');
         scheduleSyncRetry();
         if (manual && !quiet) toast(t('sync.failed'), true);
       }
@@ -617,7 +633,7 @@ async function doSync(manual, opts) {
          এই ডিভাইসে শিডিউল করতে হবে (PC-তে সেট করা অ্যালার্ম
          ফোনে বাজবে, উল্টোটাও)। */
       reconcileAlarms().catch(() => {});
-      return { ok: !!r.ok, partial: !!r.partial, reason: r.reason, error: r.error, pending: r.pending, pushed: pendingBefore, pulled: !!r.pulled };
+      return { ok: !!r.ok && !settingsError, partial: !!r.partial || !!settingsError, reason: r.reason, error: settingsError || r.error, pending: r.pending, pushed: pendingBefore, pulled: !!r.pulled };
     }
     if (manual && !quiet) toast(r.reason === 'cloud-off' ? t('sync.noCloud') : t('sync.failed'), true);
     return { ok: false, reason: r.reason || 'failed', pushed: 0, pulled: false };
@@ -2104,6 +2120,10 @@ async function processBridgeCommandFile(client, folderId, file) {
     }
   }
   let out;
+  /* v2.8.6 (research C6): snapshot before executing — executors mutate
+     db in place, so a throw mid-command must roll back the partial
+     mutation instead of persisting it via setBridgeLastCommand. */
+  const bridgeSnapshot = JSON.parse(JSON.stringify(db));
   try {
     let migrationFirestoreSeeded = false;
     if (cmd.kind === 'migration_apply') {
@@ -2124,10 +2144,14 @@ async function processBridgeCommandFile(client, folderId, file) {
     }
     out = BridgeCmd.executeCommand(db, cmd, bridgeDeps({ migrationFirestoreSeeded }));
   } catch (e) {
+    db = bridgeSnapshot; /* rollback: nothing from this command persists */
     const code = (e && e.code) || 'execution-failed';
     try { await writeBridgeResult(client, folderId, cmd.id, false, { code, message: (e && e.message) || '' }); }
     catch (e2) { return 'error'; }
     audit('bridge.rejected', cmd.id + ' (' + cmd.kind + '): ' + code);
+    /* Record the id too: if consuming the file fails, the rejected
+       command must not run again next cycle. */
+    if (db.settings) db.settings.bridgeExecutedIds = BridgeCmd.recordExecutedId(bridgeExecutedIds(), cmd.id);
     setBridgeLastCommand(cmd.id, cmd.kind, false, code);
     await consumeBridgeCommand(client, file.id);
     return 'rejected';
@@ -2384,9 +2408,12 @@ async function checkUpdate() {
   if (!r.ok) {
     updaterState = { status: 'failed', latest: null, notes: '', asset: null, downloadedPath: prevDownloadedPath, error: String(r.error || ''), message: String(r.message || ''), downloading: false, dlReceived: 0, dlTotal: 0, releasesPageUrl, tagName, checkedAt };
   } else if (r.available) {
-    updaterState = { status: 'available', latest: r.latest, notes: r.notes || '', asset: DriveUpdater.pickUpdateAsset(r, updaterPlatform()), downloadedPath: prevDownloadedPath, error: '', downloading: false, dlReceived: 0, dlTotal: 0, releasesPageUrl, tagName, checkedAt };
+    /* v2.8.6: a previously downloaded installer for an OLDER version
+       is stale — never offer Run Installer for it. */
+    const keepDl = prevDownloadedPath && String(prevDownloadedPath).includes(String(r.latest || '')) ? prevDownloadedPath : null;
+    updaterState = { status: 'available', latest: r.latest, notes: r.notes || '', asset: DriveUpdater.pickUpdateAsset(r, updaterPlatform()), downloadedPath: keepDl, error: '', downloading: false, dlReceived: 0, dlTotal: 0, releasesPageUrl, tagName, checkedAt };
   } else {
-    updaterState = { status: 'uptodate', latest: r.latest, notes: r.notes || '', asset: null, downloadedPath: prevDownloadedPath, error: '', downloading: false, dlReceived: 0, dlTotal: 0, releasesPageUrl, tagName, checkedAt };
+    updaterState = { status: 'uptodate', latest: r.latest, notes: r.notes || '', asset: null, downloadedPath: null, error: '', downloading: false, dlReceived: 0, dlTotal: 0, releasesPageUrl, tagName, checkedAt };
   }
   if (view === 'settings') render();
 }
@@ -2992,7 +3019,7 @@ function txForm(tx, presetCustomerId) {
              campaign's money. */
           const c = custById(g('customerId').value);
           const srcSel = ov.querySelector('[name=carrySource]');
-          const split = c ? C.carryForwardSplit(db, c, srcSel ? srcSel.value : undefined) : null;
+          const split = c ? (Model ? Model.carryForwardSplit(db, c, srcSel ? srcSel.value : undefined) : C.carryForwardSplit(db, c, srcSel ? srcSel.value : undefined)) : null;
           if (split && split.ok) {
             ov.querySelector('#pv').innerHTML = `<div class="margin-tint"><small>${esc(t('cf.previewBasis'))} ${bdt(split.paid)}</small><b>৳0</b></div><div><small>${esc(t('tx.previewNet'))}</small><b>${bdt(split.paid)}</b></div><div><small>${esc(t('tx.previewDollars'))}</small><b>${usd(split.dollars)}</b></div><div><small>${esc(t('tx.previewPerDollar'))}</small><b>—</b></div>`;
           } else {
@@ -3067,7 +3094,7 @@ function txForm(tx, presetCustomerId) {
       if (metaIdIn && (!tx || (Model && Model.isPendingCampaign(tx)))) { toast(t('p2.pendingSync') + ' — ' + t('p2.metaBinding'), true); return false; }
       if (metaChanged && metaIdIn && !d.bindingConfirm) { toast(t('p2.bindingConfirm'), true); return false; }
       if ((metaIdIn && !/^\d+$/.test(metaIdIn)) || (String(d.metaAdAccountId || '').trim() && !/^\d+$/.test(String(d.metaAdAccountId).trim()))) { toast(t('p2.invalidMetaId'), true); return false; }
-      if (d.depositType !== 'carry' && !(+d.marginPct >= 0 && +d.marginPct <= 100)) { toast(t('p2.invalidMargin'), true); return false; }
+      if (d.depositType !== 'carry' && (String(d.marginPct == null ? '' : d.marginPct).trim() === '' || !(+d.marginPct >= 0 && +d.marginPct < 100))) { toast(t('p2.invalidMargin'), true); return false; }
       if (+d.used < 0) { toast(t('tx.invalidSpend'), true); return false; }
       const lifeSel = d.lifecycleStatus || 'Running';
       const comboOk = d.status === 'Carry Forward' ? lifeSel !== 'Archived'
@@ -3174,6 +3201,9 @@ function txForm(tx, presetCustomerId) {
         if (!split.ok) { toast(t('cf.invalidAmount'), true); return false; }
         if ((+d.used || 0) > split.dollars + C.EPS && !(await confirmBox(esc(t('tx.usedOverWarn'))))) return false;
         if (d.status === 'Carry Forward' && !(split.dollars - (+d.used || 0) > C.EPS)) { toast(t('cf.noLeftover'), true); return false; }
+        /* v2.8.6: a carry-funded campaign cannot be created directly
+           Completed — carried leftover would become Additional Profit. */
+        if (d.status === 'Completed') { toast(t('cf.invalidAmount'), true); return false; }
         const sourceTx = db.tx.find(x=>x.id===sourceTxId);
         const crossBusiness = !!(sourceTx && sourceTx.page && d.page.trim() && sourceTx.page.trim() !== d.page.trim());
         if (crossBusiness && !(await confirmBox(esc(t('p2.crossBusinessConfirm')) + '<br>' + esc(sourceTx.page) + ' → ' + esc(d.page.trim()) + ' · ' + usd(split.dollars)))) return false;
@@ -3307,7 +3337,7 @@ function topUpForm(id) {
   const tx=db.tx.find(x=>x.id===id); if(!tx||!Model) return;
   modal({title:t('p2.topUp')+' — '+campLabelCode(tx),body:`<div class="hint">${esc(t('p2.topUpHint'))}</div><div class="form mt"><label>${esc(t('tx.dateLabel'))}<input type="date" name="date" value="${C.todayISO()}"></label><label>${esc(t('tx.paidLabel'))}<input type="number" step="any" name="paid"></label><label>${esc(t('tx.rateLabel'))}<input type="number" step="any" name="rate" value="${db.settings.baseRate}"></label><label>${esc(t('tx.marginLabel'))}<input type="number" step="any" name="marginPct" value="${db.settings.marginPct}"></label><label class="full">${esc(t('p2.reason'))}<input name="reason"></label><label class="full check-row"><input type="checkbox" name="confirmTopUp"><span>${esc(t('p2.confirmTopUp'))}</span></label><label class="full check-row"><input type="checkbox" name="backdatedConfirm"><span>${esc(t('p2.backdatedConfirm'))}</span></label></div>`,
   onSave:async d=>{
-    if(!d.confirmTopUp){toast(t('p2.confirmTopUp'),true);return false;} if(!( +d.paid>0)||!(+d.rate>0)){toast(t('tx.invalidPaid'),true);return false;} if(!(+d.marginPct>=0&&+d.marginPct<=100)){toast(t('p2.invalidMargin'),true);return false;}
+    if(!d.confirmTopUp){toast(t('p2.confirmTopUp'),true);return false;} if(!( +d.paid>0)||!(+d.rate>0)){toast(t('tx.invalidPaid'),true);return false;} if(String(d.marginPct==null?'':d.marginPct).trim()===''||!(+d.marginPct>=0&&+d.marginPct<100)){toast(t('p2.invalidMargin'),true);return false;}
     const lots=Model.campaignLots(db,tx.id).filter(x=>x.status==='active');
     const backdated=lots.some(x=>String(x.date)>String(d.date));
     if(backdated&&!d.backdatedConfirm){toast(t('p2.backdatedConfirm'),true);return false;}
@@ -3593,9 +3623,9 @@ function fundTxnForm(r, opts) {
         const oldUsd = +r.usd || 0, oldRate = +r.rate || 0;
         Object.assign(r, rec);
         let removedPid = null;
-        if (!addPurchase && r.purchaseId) { removedPid = r.purchaseId; db.dollarPurchases = (db.dollarPurchases || []).filter(p => p.id !== removedPid); delete r.purchaseId; }
+        if (!addPurchase && r.purchaseId) { removedPid = r.purchaseId; db.dollarPurchases = (db.dollarPurchases || []).filter(p => p.id !== removedPid); delete r.purchaseId; Sync.markDeleted(db, 'dollarPurchases', removedPid); }
         const pid = rec.usd > 0 ? upsertPurchase(r) : null;
-        await commit(t('fund.saved'), pid ? [{ type: 'fund', id: r.id }, { type: 'dollarPurchases', id: pid }] : removedPid ? [{ type: 'fund', id: r.id }, { type: 'dollarPurchases', id: removedPid, deletedFields: ['*'] }] : [{ type: 'fund', id: r.id }]);
+        await commit(t('fund.saved'), pid ? [{ type: 'fund', id: r.id }, { type: 'dollarPurchases', id: pid }] : removedPid ? [{ type: 'fund', id: r.id, deletedFields: ['purchaseId'] }] : [{ type: 'fund', id: r.id }]);
         audit('fund.edit', (oldUsd !== rec.usd || oldRate !== rec.rate) ? (rec.source || '—') + ': $' + oldUsd + ' @ ' + oldRate + ' → $' + rec.usd + ' @ ' + rec.rate : (rec.source || '—'));
       }
       else {
@@ -3712,7 +3742,7 @@ async function viewSettings(v, top) {
     <div class="about-text"><h3 class="flush mb-sm">${esc(t('set.aboutTitle'))}</h3>
     <p class="muted flush lh">${esc(t('app.full'))}</p></div></div>
     <details class="mt-sm"><summary>${esc(t('set.aboutMore'))}</summary><p class="lh">${esc(t('set.aboutGuide'))}</p></details>
-    <div class="row mt center-y"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.8.5')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint mt">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
+    <div class="row mt center-y"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.8.6')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint mt">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
     ${updaterState.downloading ? `<div class="row mt center-y"><progress id="updProgress" max="100" value="0" style="flex:1;height:14px"></progress><span id="updProgressTxt" class="muted">${esc(t('upd.downloading'))}</span></div>` : ''}
     <div id="updaterResult" class="hint mt">${updaterResultHtml()}</div>
     ${updaterState.downloadedPath && String(updaterState.downloadedPath).startsWith('browser:') ? `<p class="hint">${esc(t('upd.browserDownloading'))}</p>` : (updaterState.downloadedPath ? `<p class="hint">${esc(t('upd.manualFile'))}: ${esc(updaterState.downloadedPath)}<br>${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : (updaterState.status === 'available' ? `<p class="hint">${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : ''))}
@@ -3856,7 +3886,7 @@ async function viewSettings(v, top) {
   <section class="card diag-mini set-diag"><details><summary><b>${esc(t('diag.title'))}</b></summary>
     <p class="muted mt lh" id="diagLine">${esc(diagLineText())}</p>
     <div class="list">
-    <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.8.5')}</b></div>
+    <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.8.6')}</b></div>
     <div class="it"><span>Device ID</span><span><code>${esc(shortDevId)}</code> <button class="btn sm" data-act="copyDeviceId">${esc(t('set.copyId'))}</button></span></div>
     <div class="it"><span>${esc(t('sync.pendingLabel'))}</span><b>${esc(String(st.pending))}</b></div>
     ${lastSyncError ? `<div class="it"><span>${esc(t('sync.errorReason'))}</span><span style="text-align:right;word-break:break-word">${esc(lastSyncError)}</span></div>` : ''}
@@ -4811,14 +4841,14 @@ function openWaPreview({ c, tx, type, msg, allowTypeChange }) {
     extraFooter: `<button class="btn" data-act="copyWaMsg">${esc(t('wa.copy'))}</button>`,
     body: `<div class="list">
       <div class="it"><span>${esc(t('p2.campaign'))}</span><b>${esc(tx ? campLabelCode(tx) : '—')}</b></div>
-      <div class="it"><span>${esc(t('wa.type'))}</span><b>${esc(t('wa.type.' + type))}</b></div>
+      <div class="it"><span>${esc(t('wa.type'))}</span><b id="waTypeLabel">${esc(t('wa.type.' + type))}</b></div>
     </div>
     <div class="form mt">${allowTypeChange && tx ? `<label class="full">${esc(t('wa.type'))}<select name="waType">${types.map(x => `<option value="${x}" ${x === type ? 'selected' : ''}>${esc(t('wa.type.' + x))}</option>`).join('')}</select></label>` : ''}
     <label class="full">${esc(t('wa.number'))}${numbers.map((n, i) => `<span class="row mt-sm"><input type="radio" name="waPhone" value="${esc(n.raw)}" ${i === 0 ? 'checked' : ''}><span>${esc(n.raw)} <small class="muted">(+${esc(n.number)}) · ${esc(n.source==='note' ? (n.label || t('wa.noteNumber')) : t('wa.primaryNumber'))}</small></span></span>`).join('')}</label>
     <label class="full"><span class="muted">${esc(t('wa.editHint'))}</span><textarea name="waMsg" rows="8" style="white-space:pre-wrap">${esc(msg)}</textarea></label></div>`,
     onOpen: ov => {
       const sel = ov.querySelector('[name=waType]');
-      if (sel) sel.onchange = () => { const ta = ov.querySelector('[name=waMsg]'); if (ta) ta.value = C.messageFor(db, c, sel.value, tx || undefined); };
+      if (sel) sel.onchange = () => { const ta = ov.querySelector('[name=waMsg]'); if (ta) ta.value = C.messageFor(db, c, sel.value, tx || undefined); const lb = ov.querySelector('#waTypeLabel'); if (lb) lb.textContent = t('wa.type.' + sel.value); };
     },
     onSave: d => {
       const phone = d.waPhone || numbers[0].raw;
@@ -4850,6 +4880,12 @@ function openWaWelcome(customerId) {
   const msg = C.messageFor(db, c, 'welcome');
   if (numbers.length === 1) { openWaUrl('https://wa.me/' + numbers[0].number + '?text=' + encodeURIComponent(msg)); return; }
   openWaPreview({ c, tx: null, type: 'welcome', msg, allowTypeChange: false });
+}
+/* v2.8.6: ONE template collector for both Save paths — all 9
+   templates (welcome + pending included), never wiped. */
+function collectTemplates() {
+  const v = (id, fb) => { const el = $(id); return el ? el.value : fb; };
+  return { welcome: v('#tWel', C.DEFAULT_TEMPLATES.welcome), update: v('#tUp', C.DEFAULT_TEMPLATES.update), due: v('#tDue', C.DEFAULT_TEMPLATES.due), paused: v('#tPa', C.DEFAULT_TEMPLATES.paused), pending: v('#tPe', C.DEFAULT_TEMPLATES.pending), lowbalance: v('#tLow', C.DEFAULT_TEMPLATES.lowbalance), started: v('#tSt', C.DEFAULT_TEMPLATES.started), completed: v('#tCo', C.DEFAULT_TEMPLATES.completed), carryforward: v('#tCf', C.DEFAULT_TEMPLATES.carryforward) };
 }
 const actions = {
   /* v2.8.1 sortable headers: same column toggles asc/desc. */
@@ -5128,7 +5164,7 @@ const actions = {
     if (String(lowRaw).trim() === '' || String(lowBRaw).trim() === '' || +lowRaw < 0 || +lowBRaw < 0) return toast(t('set.invalidLow'), true);
     const old = { baseRate: s.baseRate, marginPct: s.marginPct, lowFundUsd: s.lowFundUsd, lowBalanceUsd: s.lowBalanceUsd, ownerName: s.ownerName, theme: s.theme, reportTime: Report.reportTime(db), syncIntervalHours: Report.syncIntervalHours(db), templates: JSON.stringify(s.templates || {}) };
     Object.assign(s, { baseRate: b, marginPct: m, lowFundUsd: +$('#sLow').value || 0, lowBalanceUsd: +$('#sLowB').value || 0, ownerName: $('#sOwner').value.trim(), theme: $('#sTheme').value, reportTime: Report.parseReportTime($('#sReportTime').value), syncIntervalHours: Report.parseSyncIntervalHours($('#sSyncInterval').value) });
-    s.templates = { welcome: ($('#tWel')||{}).value || C.DEFAULT_TEMPLATES.welcome, update: $('#tUp').value, due: $('#tDue').value, paused: $('#tPa').value, pending: ($('#tPe')||{}).value || C.DEFAULT_TEMPLATES.pending, lowbalance: $('#tLow').value, started: $('#tSt').value, completed: ($('#tCo')||{}).value || C.DEFAULT_TEMPLATES.completed, carryforward: ($('#tCf')||{}).value || C.DEFAULT_TEMPLATES.carryforward };
+    s.templates = collectTemplates();
     settingsDirty = false;
     commit(t('set.savedSettings'));
     scheduleDailyReport(); /* v2.3.0 Phase 2 (H1): রিপোর্টের সময় বদলালে টাইমার আবার বসে */
@@ -5147,7 +5183,7 @@ const actions = {
   },
   saveTemplates: () => {
     const s = db.settings;
-    s.templates = { update: $('#tUp').value, due: $('#tDue').value, paused: $('#tPa').value, pending: ($('#tPe')||{}).value || C.DEFAULT_TEMPLATES.pending, lowbalance: $('#tLow').value, started: $('#tSt').value, completed: ($('#tCo')||{}).value || C.DEFAULT_TEMPLATES.completed, carryforward: ($('#tCf')||{}).value || C.DEFAULT_TEMPLATES.carryforward };
+    s.templates = collectTemplates();
     settingsDirty = false;
     commit(t('set.savedSettings')); audit('settings.change', 'WhatsApp templates');
   },
@@ -5520,7 +5556,21 @@ const actions = {
          বা সংযোগ না তাজা করে: Drive স্বয়ংক্রিয় ব্যাকআপ + সংযোগের
          নিজে থেকে তাজা করা বন্ধ করে দেওয়া হয়। */
       st.driveAutoBackup = false; st.bridgeAutoRefresh = false;
-      db = C.defaultDb(); db.settings = st; Store.ensureSyncMeta(db);
+      /* v2.8.6 (research C1): tombstone every legacy record before the
+         wipe, so the next sync deletes them from the cloud/other
+         device instead of pulling everything back. Append-only
+         history (deposits/events) can never be tombstoned by design;
+         lastPulledAt=now stops old append-only rows being re-pulled
+         into the empty db. */
+      const wipeAt = new Date().toISOString();
+      const wipeTombstones = [];
+      for (const type of ['customers', 'tx', 'fund', 'fundCredit', 'dollarPurchases']) {
+        for (const rec of (db[type] || [])) if (rec && rec.id != null) wipeTombstones.push({ type, id: rec.id, deletedAt: wipeAt });
+      }
+      const keepDeviceId = (db.syncMeta || {}).deviceId || '';
+      db = C.defaultDb(); db.settings = st;
+      db.syncMeta = { deviceId: keepDeviceId, outbox: [], tombstones: wipeTombstones, lastSyncAt: null, lastPulledAt: wipeAt };
+      Store.ensureSyncMeta(db);
       await commit(t('set.deletedAll'));
       /* v2.3.0 Phase 1 (Q3): Delete-all-data-ই একমাত্র মুছে ফেলা —
          অডিট লগটাও এখানে মুছে যায় (এরপর নতুন এন্ট্রি লেখা হয় না)। */

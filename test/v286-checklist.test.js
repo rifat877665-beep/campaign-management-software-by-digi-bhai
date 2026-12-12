@@ -24,7 +24,7 @@ assert.strictEqual(C.waNumbersFor(c1).length, 2); n++;
 assert.strictEqual(C.waNumbersFor({ phone: '123', note: '' }).length, 0); n++;
 ok(fn('function openWaWelcome', 'const actions').includes('numbers.length === 1'), 'B: single number opens directly');
 ok(js.includes("['tWel', 'set.tplWelcome'"), 'B: welcome template editable in Settings');
-ok(js.includes("welcome: ($('#tWel')||{}).value"), 'B/D: welcome template saved, not wiped');
+ok(js.includes('function collectTemplates()') && js.includes("welcome: v('#tWel'"), 'B/D: welcome template saved via collectTemplates, not wiped');
 
 /* C profile per-campaign, print removed */
 const prof = fn('function profileCampActions', 'function txOrdinal');
@@ -78,5 +78,5 @@ ok(js.includes('compact-table'), 'K: compact table used in reports');
 /* O/P parity + version untouched */
 for (const k of ['wa.welcomeBtn', 'wa.copy', 'profile.invoice', 'set.tplWelcome', 'rep.dateRangeInvalid', 'fund.searchPh'])
   ok((i18n.split("'" + k + "':").length - 1) === 2, 'O: EN/BN parity ' + k);
-assert.strictEqual(JSON.parse(fs.readFileSync('package.json', 'utf8')).version, '2.8.5'); n++;
+assert.strictEqual(JSON.parse(fs.readFileSync('package.json', 'utf8')).version, '2.8.6'); n++;
 console.log('v286-checklist PASS', n);

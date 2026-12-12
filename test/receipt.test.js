@@ -132,7 +132,7 @@ function freshDb() {
   assert.strictEqual(inv.items[1].paid, 5000);
   assert.strictEqual(inv.totals.count, 2);
   assert.strictEqual(inv.totals.paid, 15000, 'total paid is the sum of the transactions');
-  assert.strictEqual(inv.totals.dollars, Math.round(inv.items.reduce((a,it)=>a+Math.round(it.dollars*100),0))/100, 'v2.8.5 total dollars = sum of printed cent-rounded lines');
+  assert.strictEqual(inv.totals.dollars, Math.round(inv.items.reduce((a,it)=>a+Math.round(it.dollars*100),0))/100, 'v2.8.6 total dollars = sum of printed cent-rounded lines');
   assert.strictEqual(inv.totals.used, 15);
   assert.ok(Math.abs(inv.totals.remaining - C.customerSummary(dbI, cI).remaining) < 0.01, 'remaining = printed-line cent sum, within a cent of summary (v2.8.6 V)');
   assert.strictEqual(inv.totals.status, 'Active');

@@ -324,7 +324,11 @@
     const f = fundSummary(db);
     let customerRemaining = 0;
     for (const c of ((db && Array.isArray(db.customers)) ? db.customers : [])) {
-      customerRemaining += +customerSummary(db, c).remaining || 0;
+      /* v2.8.6: Need basis is GROSS positive remaining + held carry —
+         a Due campaign never nets away money still needed for the
+         running campaigns, and held dollars are not Extra. */
+      const f = customerThreeFigures(db, c);
+      customerRemaining += (+f.remaining || 0) + (+f.heldCarryForward || 0);
     }
     customerRemaining = r2(customerRemaining);
     return {
@@ -508,6 +512,43 @@
      লুকানো হয় না — History/প্রোফাইলে সবই আছে)। Dashboard KPI,
      Reports, WhatsApp, রসিদ/ইনভয়েস — সব আগের মতোই পুরো
      customerSummary ব্যবহার করে (ব্যবসার মোট হিসাব)। */
+  /* v2.8.6 (research H2): carried dedup for the ACTIVE list only.
+     A carried dollar is double-counted in the list only while an
+     ancestor is itself counted in the list (Running/Pending, not
+     Archived). A Carry Forward source is excluded from the list, so
+     its target must NOT be deducted (272-16: before repair the list
+     showed the $5.45; deducting would zero it). Completed
+     intermediates pass their sources' share through. */
+  function activeShare(db, tx, seen) {
+    if (!tx) return 0;
+    if (tx.status !== 'Completed' && tx.status !== 'Carry Forward' && tx.lifecycleStatus !== 'Archived') return 1;
+    if (tx.status !== 'Completed' || !Array.isArray(tx.carriedFrom) || !tx.carriedFrom.length) return 0;
+    const path = (seen || []).concat(tx.id);
+    let tot = 0, w = 0;
+    for (const e of tx.carriedFrom) {
+      const amt = +((e && e.amount) || 0); if (!(amt > 0)) continue;
+      tot += amt;
+      const stx = (db.tx || []).find(x => x.id === (e && e.sourceTxId));
+      if (!stx || stx.customerId !== tx.customerId || path.includes(stx.id)) continue;
+      w += amt * activeShare(db, stx, path);
+    }
+    return tot > 0 ? w / tot : 0;
+  }
+  function activeCarriedDup(db, tx) {
+    if (!tx || !Array.isArray(tx.carriedFrom) || !tx.carriedFrom.length) return 0;
+    const dollars = calcTx(tx, db.settings).dollars;
+    if (!(dollars > 0)) return 0;
+    let tot = 0, w = 0;
+    for (const e of tx.carriedFrom) {
+      const amt = +((e && e.amount) || 0); if (!(amt > 0)) continue;
+      tot += amt;
+      const stx = (db.tx || []).find(x => x.id === (e && e.sourceTxId));
+      if (!stx || stx.customerId !== tx.customerId) continue;
+      w += amt * activeShare(db, stx, []);
+    }
+    return tot > 0 ? dollars * (w / tot) : 0;
+  }
+
   function customerActiveSummary(db, c) {
     const full = customerSummary(db, c);
     let paid = 0, received = 0, used = 0, usedShown = 0, margin = 0, remaining = 0;
@@ -517,6 +558,16 @@
       const k = calcTx(t, db.settings);
       paid += k.paid; received += k.dollars; used += k.used; usedShown += k.usedShown; margin += k.marginCost;
       remaining += k.remaining;
+      /* v2.8.6 (research H2): same unfinalized-carried dedup as
+         customerSummary — the Customers list must not double-count
+         carried dollars or disagree with the profile. */
+      const dup = activeCarriedDup(db, t);
+      if (dup > 0 && k.dollars > 0) {
+        const frac = Math.min(1, dup / k.dollars);
+        received -= dup; remaining -= dup;
+        paid -= Math.round(k.paid * frac * 100) / 100;
+        margin -= Math.round(k.marginCost * frac * 100) / 100;
+      }
     }
     const rate = customerRate(db.settings);
     return { ...full, paid, received, used, usedShown, margin, remaining, dueBdt: remaining < -EPS ? -remaining * rate : 0 };
@@ -1079,8 +1130,15 @@
   function customerThreeFigures(db, c) {
     let remaining = 0, overallDue = 0;
     for (const t of (db.tx || []).filter(x => x.customerId === c.id)) {
-      if (t.status === 'Completed' || t.status === 'Carry Forward' || t.lifecycleStatus === 'Archived') continue;
       const k = calcTx(t, db.settings);
+      /* v2.8.6 (research H1): a Completed/Archived/Carry campaign that
+         overspent still owes money — its Due must stay visible in
+         profile/receipt/WhatsApp. Only its positive leftover is
+         excluded (Additional Profit / held carry, counted elsewhere). */
+      if (t.status === 'Completed' || t.status === 'Carry Forward' || t.lifecycleStatus === 'Archived') {
+        if (k.remaining < -EPS) overallDue += -k.remaining;
+        continue;
+      }
       if (k.remaining > EPS) remaining += k.remaining;
       else if (k.remaining < -EPS) overallDue += -k.remaining;
     }

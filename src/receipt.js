@@ -285,10 +285,12 @@
     });
     var today = new Date();
     var stamp = today.getFullYear() + String(today.getMonth() + 1).padStart(2, '0') + String(today.getDate()).padStart(2, '0');
-    /* v2.8.6 (V): unique within the same day — issue time + a
-       per-session sequence, so two invoices never share a number. */
-    invoiceSeq = (invoiceSeq + 1) % 1000;
-    stamp += '-' + String(today.getHours()).padStart(2, '0') + String(today.getMinutes()).padStart(2, '0') + String(today.getSeconds()).padStart(2, '0') + String(invoiceSeq).padStart(3, '0');
+    /* v2.8.6: stable per issue — same customer/day/content reopens
+       with the SAME number; different content gets a different one
+       (deterministic content hash, no clock/sequence drift). */
+    var hashSrc = items.map(function (it) { return it.campaignId + ':' + it.paid + ':' + it.received + ':' + it.used + ':' + it.remaining; }).join('|');
+    var h = 5381; for (var hi = 0; hi < hashSrc.length; hi++) h = ((h << 5) + h + hashSrc.charCodeAt(hi)) >>> 0;
+    stamp += '-' + String(h % 1000000000).padStart(9, '0');
     var todayISO = (C.todayISO ? C.todayISO() : today.toISOString().slice(0, 10));
     return {
       invoiceNo: 'INV-' + String(customer.code || customer.id || '').replace(/[^A-Za-z0-9]/g, '') + '-' + stamp,

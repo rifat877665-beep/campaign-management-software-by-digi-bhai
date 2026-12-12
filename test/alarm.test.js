@@ -300,7 +300,7 @@ async function withMock(fn) {
       eq(db.tx[1].alarm.enabled, false);
       eq(calls.schedule.length, 1);
       eq(calls.schedule[0].notifications[0].id, Alarm.notificationId('tx-future'));
-      eq(calls.cancel.length, 1);
+      eq(calls.cancel.length, 2); /* Completed + disabled-elsewhere both cancelled */
       eq(calls.cancel[0].notifications[0].id, Alarm.notificationId('tx-done'));
     });
   });

@@ -300,7 +300,8 @@
     for (var i = 0; i < txs.length; i++) {
       var tx = txs[i];
       var a = normalizeAlarm(tx.alarm);
-      if (!a || !a.enabled) continue;
+      if (!a) continue;
+      if (!a.enabled) { await cancel(tx.id); continue; } /* disabled elsewhere: OS schedule must not ring */
       if (alarmBlocked(tx)) { /* v2.8.6 (S): Carry/Archived alarms never ring either */
         /* Completed — অটো-বাতিল (প্লাগইন cancel + ফ্ল্যাগ নামানো;
            ফ্ল্যাগ নামানোটা কলার commit করে)। */

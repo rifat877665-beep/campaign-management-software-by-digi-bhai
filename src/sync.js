@@ -363,6 +363,14 @@
       const rOk = typeof rv === 'number' && Number.isFinite(rv);
       if (lOk || rOk) out.settings[k] = Math.max(lOk ? lv : 0, rOk ? rv : 0);
     }
+    /* v2.8.6 (research C4): bridge dedup ids are union-merged whatever
+       the settings LWW outcome — a stale settings copy must never roll
+       back executed command ids (a money command could run twice). */
+    const localExec = localSettingsBefore.bridgeExecutedIds || [];
+    const remoteExec = remoteSettings.bridgeExecutedIds || [];
+    if ((Array.isArray(localExec) && localExec.length) || (Array.isArray(remoteExec) && remoteExec.length)) {
+      out.settings.bridgeExecutedIds = unionIds(localExec, remoteExec).slice(-200);
+    }
     const localRetired = localSettingsBefore.retiredCustomerCodes || [];
     const remoteRetired = remoteSettings.retiredCustomerCodes || [];
     if (Array.isArray(localRetired) && Array.isArray(remoteRetired) && (localRetired.length || remoteRetired.length)) {
@@ -511,17 +519,27 @@
     /* পুরো চক্র বাকি থাকলে (রিস্টোর/মেরামতের পর: lastPulledAt শূন্য +
        outbox ভরা) আগে পুরো pull — নইলে পুরনো লোকাল কপি push-এ ক্লাউডের
        নতুন এডিট মুছে দিতে পারত। pull ব্যর্থ হলে push না করে থেমে যাওয়া হয়। */
-    if (!m.lastPulledAt && (m.outbox || []).length > 0) {
-      const first = await adapter.pull(null);
-      if (hasRemoteData(first)) {
-        mergeDb(db, first);
-        pruneOutbox(db);
-      }
+    /* v2.8.6 (research C3): pull-merge BEFORE push, always — a stale
+       offline copy must never clobber a newer cloud record. The
+       post-push pull below still runs for anything that landed
+       during the push. */
+    let remote = await adapter.pull(m.lastPulledAt || null);
+    if (hasRemoteData(remote)) {
+      mergeDb(db, remote);
+      pruneOutbox(db);
     }
     const since = m.lastPulledAt || null;
+    /* A genuine append-only conflict found by the pre-pull merge
+       stays pending for human review — it is not pushed (the merged
+       display winner would look 'same' to the cloud) and the cycle
+       is partial, never fake-synced. */
+    const outboxKeys = new Set((m.outbox || []).map(o => o.type + ':' + o.id));
+    const mergeConflicts = (Array.isArray(m.appendOnlyConflicts) ? m.appendOnlyConflicts : [])
+      .filter(c => outboxKeys.has(c.type + ':' + c.id));
+    const mergeConflictKeys = new Set(mergeConflicts.map(c => c.type + ':' + c.id));
     const pending = pendingChanges(db);
+    pending.changes = pending.changes.filter(c => !mergeConflictKeys.has(c.type + ':' + c.record.id));
     let pushRes = null;
-    let remote = null;
     try {
       if (pending.changes.length || pending.tombstones.length) {
         pushRes = await adapter.push(pending.changes, pending.tombstones);
@@ -556,8 +574,11 @@
           }
         }
       }
-      remote = await adapter.pull(since);
-      if (hasRemoteData(remote)) {
+      /* No second pull: the pre-push pull already merged everything
+         up to `since`; anything landing during the push arrives via
+         realtime / the next cycle. Push-conflict copies are restored
+         from the conflict entry itself below. */
+      if (hasRemoteData(remote) && pushRes && (pushRes.conflicts || []).length) {
         mergeDb(db, remote);
         pruneOutbox(db);
         /* A push-conflicted record stays pending for human review:
@@ -583,7 +604,7 @@
     const pendingAfter = (m.outbox || []).length;
     const pushConflicts = (pushRes && pushRes.conflicts) || [];
     const pushFailed = (pushRes && pushRes.failed) || [];
-    const complete = pendingAfter === 0 && !pushConflicts.length && !pushFailed.length;
+    const complete = pendingAfter === 0 && !pushConflicts.length && !pushFailed.length && !mergeConflicts.length;
     /* No fake synced: lastSyncAt stamps ONLY a completed push+pull
        cycle with an empty outbox and no error. A partial cycle keeps
        the old lastSyncAt, records the real error + pending count,
@@ -596,7 +617,8 @@
     } else {
       const first = pushConflicts[0] || pushFailed[0] || {};
       error = String(first.error || first.message ||
-        ('sync incomplete: ' + pendingAfter + ' record(s) still pending'));
+        (mergeConflicts.length ? 'append-only-push-conflict: ' + mergeConflicts[0].type + '/' + mergeConflicts[0].id
+          : 'sync incomplete: ' + pendingAfter + ' record(s) still pending'));
       m.lastSyncError = { message: error, at: now, pending: pendingAfter };
     }
     /* v2.7.3 — push-এ ফিল্ড মুছে দেওয়া হয়ে থাকলে (deleteField

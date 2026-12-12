@@ -690,8 +690,12 @@
   function customerThreeFigures(db, customer) {
     let remaining = 0, overallDue = 0;
     for (const tx of (db.tx || []).filter(t => t.customerId === customer.id)) {
-      if (tx.status === 'Completed' || tx.status === 'Carry Forward' || lifecycleOf(tx) === 'Archived') continue;
       const k = Core.calcTx(tx, db.settings);
+      /* v2.8.6 (research H1): Completed/Archived/Carry overspend Due stays visible. */
+      if (tx.status === 'Completed' || tx.status === 'Carry Forward' || lifecycleOf(tx) === 'Archived') {
+        if (k.remaining < -EPS) overallDue += -k.remaining;
+        continue;
+      }
       if (k.remaining > EPS) remaining += k.remaining;
       else if (k.remaining < -EPS) overallDue += -k.remaining;
     }
@@ -702,11 +706,14 @@
     const rows = [];
     for (const tx of db.tx || []) {
       const life = lifecycleOf(tx);
-      if (life === 'Completed' || life === 'Archived' || tx.status === 'Completed' || tx.status === 'Carry Forward') continue;
+      const closed = life === 'Completed' || life === 'Archived' || tx.status === 'Completed' || tx.status === 'Carry Forward';
       const k = Core.calcTx(tx, db.settings);
       const customer = findCustomer(db, tx.customerId);
+      /* v2.8.6: gross Due includes Completed/Archived/Carry overspend
+         (dashboard/morning/invoice/WA all read the same Due); low
+         alerts stay running-only. */
       if (k.remaining < -EPS) rows.push({ kind: 'due', tx, customer, remaining: k.remaining, campaignNumber: displayCampaignNumber(tx), campaignName: tx.campaignName || '' });
-      else if (k.remaining >= -EPS && k.remaining < limit) rows.push({ kind: 'low', tx, customer, remaining: k.remaining, campaignNumber: displayCampaignNumber(tx), campaignName: tx.campaignName || '' });
+      else if (!closed && k.remaining >= -EPS && k.remaining < limit) rows.push({ kind: 'low', tx, customer, remaining: k.remaining, campaignNumber: displayCampaignNumber(tx), campaignName: tx.campaignName || '' });
     }
     return rows.sort((a, b) => (a.kind === b.kind ? a.remaining - b.remaining : a.kind === 'due' ? -1 : 1));
   }

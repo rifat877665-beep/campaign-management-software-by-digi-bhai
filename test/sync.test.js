@@ -166,7 +166,7 @@ function baseDb() {
   };
   const r = await Sync.syncNow(local, fake);
   assert.strictEqual(r.ok, true);
-  assert.strictEqual(pullCalls.length, 2, 'pull-first + regular pull');
+  assert.strictEqual(pullCalls.length, 1, 'v2.8.6 pull-merge-push: one pull, before push');
   assert.strictEqual(pullCalls[0], null, 'first pull must be a full pull');
   assert.strictEqual(local.customers.find(c => c.id === 'c1').name, 'A-cloud-new', 'cloud-newer edit must survive the restore sync');
   assert.ok(local.tx.some(t => t.id === 't2'), 'cloud-only record must arrive');
@@ -178,7 +178,7 @@ function baseDb() {
   console.log('sync pull-first tests passed');
 })();
 
-// 10. Normal sync (lastPulledAt set) must NOT pull-first: exactly one pull, with since.
+// 10. Normal sync (lastPulledAt set): pull-merge-push, exactly one pull, with since.
 (async () => {
   const db = baseDb();
   db.syncMeta.lastPulledAt = '2026-12-04T00:00:00.000Z';

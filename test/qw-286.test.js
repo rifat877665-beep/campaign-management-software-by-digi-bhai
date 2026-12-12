@@ -75,7 +75,7 @@ function tx(d, c, o) { const t = Object.assign({ id: C.uid(), date: '2026-12-01'
   const d = db(); const c = cust(d, 'Inv');
   tx(d, c, { used: 10 }); tx(d, c, { used: 130 });
   const a = Receipt.buildInvoice(d, c, C), b = Receipt.buildInvoice(d, c, C);
-  ok(a.invoiceNo !== b.invoiceNo, 'V invoice unique same day: ' + a.invoiceNo + ' vs ' + b.invoiceNo);
+  ok(a.invoiceNo === b.invoiceNo, 'V invoice stable per issue: ' + a.invoiceNo);
   const lineSum = Math.round(a.items.reduce((s, it) => s + Math.round(it.remaining * 100), 0)) / 100;
   ok(a.totals.remaining === lineSum, 'V invoice remaining = printed lines');
 }

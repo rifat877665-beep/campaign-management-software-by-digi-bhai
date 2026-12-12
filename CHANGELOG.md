@@ -4,6 +4,20 @@
 
 ---
 
+## v2.8.6 — Checklist A–W + হিসাব/সিঙ্ক নিরাপত্তা (12 Dec 2026)
+
+**আগের সংস্করণ:** v2.8.5। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.8.6 / Android versionCode 48 (কোনো build marker নেই)।
+
+- **Customers:** শুধু View + WhatsApp welcome; +Spend/Total এখন Profile-এর প্রতিটা campaign-এর পাশে, সেখানেই WhatsApp update। Print বাটন সরানো।
+- **WhatsApp:** welcome + Pending টেমপ্লেট (মোট ৯টি), preview editable + copy + ধরন বাছাই, ভুল ধরন (Due না থাকলে Due, Running-এ Paused) পাঠানো যায় না।
+- **Confirm tick:** tick ছাড়া Spend/Total/Pause/Archive/binding/top-up আটকায় (root-cause fix); confirm আগের form-এর ওপরে খোলে, cancel-এ form ফিরে আসে; double-submit guard।
+- **হিসাব:** Completed/Archived overspend Due এখন profile/receipt/WhatsApp/dashboard/morning-এ দেখায়; Customers list-এ carried ডলার double-count নয়; Fund Need gross remaining + held ভিত্তিতে; days-left inclusive দিনে।
+- **সিঙ্ক/নিরাপত্তা:** pull-merge-push; settings timestamp শুধু settings বদলালে; bridge executed-id union; settings push fail হলে Synced নয়; bridge command fail হলে পুরো rollback; Delete-all-এ tombstone (ক্লাউড থেকে ফিরে আসে না); fund purchase-log মোছা tombstone দিয়ে যায়।
+- **UI:** donut-এ Paused/Archived আলাদা, filter Active-এ Due আসে Paused/Pending নয়, fund search, reports date validation + compact table, dark theme বাটন রঙ, invoice নম্বর stable।
+- **আপডেটের পর একবার আবার লগইন (শুধু ফোন):** versionCode বদলানোয় প্রথমবার খুললে একবার আবার লগইন চাইতে পারে — ডেটা মোছা হয় না। Portable build নেই।
+
+---
+
 ## v2.8.3 — WhatsApp ঠিক + Invoice + Settings/Sticky/Margin UI (12 Dec 2026)
 
 **আগের সংস্করণ:** v2.8.2। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.8.3 / Android versionCode 45 (কোনো build marker নেই)।

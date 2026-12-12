@@ -72,7 +72,7 @@ function mkTx(db, c, o) {
   tx2.used = 17.5;
   const s = C.customerSummary(db, rahim);
   assert.strictEqual(s.remaining, 82.5);
-  assert.strictEqual(Report.daysLeftFor(db, rahim, s), 9.4, 'remaining $82.50 / avg $8.75/day over 2 days = 9.4 days');
+  assert.strictEqual(Report.daysLeftFor(db, rahim, s), 14.1, 'remaining $82.50 / avg $5.83/day over 3 inclusive days = 14.1 days');
   const dbNoLog = freshDb();
   const cNoLog = mkCustomer(dbNoLog, 'NoLog');
   mkTx(dbNoLog, cNoLog, { used: 10 });
