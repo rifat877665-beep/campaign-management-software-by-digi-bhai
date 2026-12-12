@@ -1003,3 +1003,22 @@ td.margin-col,th.margin-col{background:rgba(124,58,237,.10);border-left:1px soli
 .mt{margin-top:var(--sp-3)} .mt-sm{margin-top:var(--sp-2)} .mb{margin-bottom:var(--sp-3)}
 .flush{margin-top:0} .lh{line-height:1.7} .wrap{flex-wrap:wrap} .center-y{align-items:center}
 .mb-sm{margin-bottom:4px}
+
+/* v2.8.3 small window: Page + Rate hide (still in View) so every
+   money column + actions fit inside the card — nothing clipped. */
+@media(min-width:821px) and (max-width:1100px){
+  td.page-col,th.page-col,td.rate-col,th.rate-col,td.status-col,th.status-col{display:none}
+  :root{--used-track:64px}
+  td.act{width:150px;min-width:150px;max-width:150px}
+  td.name-col{max-width:76px}
+  td.camp-col{max-width:88px}
+  td.date-col{white-space:nowrap;font-size:11px}
+}
+
+@media(min-width:821px) and (max-width:1100px){
+  .tablewrap table{table-layout:fixed}
+  th.name-col{width:70px} th.date-col{width:68px} td.camp-col{width:80px}
+  th.paid-col{width:58px} th.used-col{width:112px} th.left-col{width:62px}
+  th.margin-col{width:68px}
+  table:has(td.margin-col) td.date-col,table:has(td.margin-col) th.date-col{display:none}
+}
