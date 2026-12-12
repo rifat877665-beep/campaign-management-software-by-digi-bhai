@@ -1221,3 +1221,4 @@ td.act.cust-act .act-slot{flex:none;width:38px;min-width:38px;height:38px}
 td.act.cust-act .btn{flex:none}
 td.act.cust-act .btn.act-view{flex:1 1 auto;justify-content:center}
 td.act.cust-act .btn{height:38px;min-height:38px}
+.cust-table tbody tr{height:56px}
