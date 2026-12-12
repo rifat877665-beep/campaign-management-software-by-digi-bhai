@@ -313,11 +313,13 @@
       customerThreeFigures: three,
       totals: {
         count: items.length,
-        paid: s.paid,
-        dollars: s.received,
-        received: s.received,
-        used: s.usedShown, /* v2.5.9 (item 49) — গ্রাহকের মোট Used = usedShown */
-        usedShown: s.usedShown,
+        /* v2.8.3: totals are the sum of the PRINTED (cent-rounded)
+           lines, so the invoice always adds up exactly as shown. */
+        paid: Math.round(items.reduce(function (a, it) { return a + Math.round(it.paid * 100); }, 0)) / 100,
+        dollars: Math.round(items.reduce(function (a, it) { return a + Math.round(it.dollars * 100); }, 0)) / 100,
+        received: Math.round(items.reduce(function (a, it) { return a + Math.round(it.dollars * 100); }, 0)) / 100,
+        used: Math.round(items.reduce(function (a, it) { return a + Math.round(it.usedShown * 100); }, 0)) / 100,
+        usedShown: Math.round(items.reduce(function (a, it) { return a + Math.round(it.usedShown * 100); }, 0)) / 100,
         remaining: s.remaining,
         customerRemaining: three.remaining,
         overallDue: three.overallDue,

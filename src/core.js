@@ -18,7 +18,11 @@
     /* v2.3.0 Phase 3 (W1): 7th template - campaign started.
        Text only; no maths changed. {date} {time} come from the
        messageFor map below (from the campaign record). */
-    started: "আসসালামু আলাইকুম {name}, আপনার '{page}' পেইজের ক্যাম্পেইনটি চালু হয়েছে — {date} {time}। আশা করি আপনার ক্যাম্পেইনটি খুব ভালো রেজাল্ট করবে। শুভকামনা রইলো! ধন্যবাদ।"
+    started: "আসসালামু আলাইকুম {name}, আপনার '{page}' পেইজের ক্যাম্পেইনটি চালু হয়েছে — {date} {time}। আশা করি আপনার ক্যাম্পেইনটি খুব ভালো রেজাল্ট করবে। শুভকামনা রইলো! ধন্যবাদ।",
+    /* v2.8.3: Completed / Carry Forward templates — campaign-first
+       numbers ({received}/{used}/{remaining} are THIS campaign). */
+    completed: "আসসালামু আলাইকুম {name}, আপনার '{page}' পেইজের ক্যাম্পেইনটি সম্পন্ন হয়েছে। এই ক্যাম্পেইনে প্রাপ্ত ${received}, ব্যবহৃত ${used} এবং অবশিষ্ট ব্যালেন্স ${remaining} (স্ট্যাটাস: {status})। ধন্যবাদ।",
+    carryforward: "আসসালামু আলাইকুম {name}, আপনার '{page}' পেইজের ক্যাম্পেইনের অবশিষ্ট ${remaining} Carry Forward-এ রাখা হয়েছে — পরের ক্যাম্পেইনে ব্যবহার করা যাবে (স্ট্যাটাস: {status})। ধন্যবাদ।"
   };
 
 
@@ -173,6 +177,34 @@
     if (d.startsWith('0')) return '88' + d;
     if (d.startsWith('1')) return '880' + d;
     return d;
+  }
+  /* v2.8.3: a WhatsApp number is usable only when it normalises to a
+     plausible international length (BD mobile = 8801XXXXXXXXX, 13
+     digits; other countries 11-15). Short/garbled numbers are
+     rejected instead of opening a wrong chat. */
+  function waNumberValid(phone) {
+    const n = waNumber(phone);
+    return /^[0-9]{11,15}$/.test(n) && !/^880(?!1[3-9])/.test(n);
+  }
+  /* v2.8.3: every WhatsApp number for a customer — primary phone
+     first, then any valid number found in the customer note (Sahin's
+     second Page number lives there as a labelled note). Deduped by
+     normalised number; invalid candidates dropped. */
+  function waNumbersFor(c) {
+    const out = [], seen = new Set();
+    const push = raw => {
+      if (!waNumberValid(raw)) return;
+      const n = waNumber(raw);
+      if (seen.has(n)) return;
+      seen.add(n); out.push({ raw: String(raw).trim(), number: n });
+    };
+    if (c) {
+      push(c.phone);
+      const note = String(c.note || '');
+      const found = note.match(/\+?880[\s-]?1[3-9][0-9\s-]{8,11}|\b01[3-9][0-9\s-]{8,10}\b/g) || [];
+      found.forEach(push);
+    }
+    return out;
   }
 
   /* একটি লেনদেনের হিসাব। marginPct ও rate লেনদেনের সময়ের মান ধরে রাখা হয়।
@@ -1046,20 +1078,64 @@
     const r2 = n => Math.round(n * 100) / 100;
     return { remaining: r2(remaining), overallDue: r2(overallDue), heldCarryForward: heldCredit(c) };
   }
-  function messageFor(db, c, kind, tx) {
+  /* v2.8.3 — WhatsApp campaign-first. The MAIN sentence always uses
+     the SELECTED campaign's numbers; customer totals appear only in
+     the separately labelled lines at the end (never netted, Due
+     never hidden by another campaign's surplus). Message type is
+     decided AFTER campaign selection: a generic/update request
+     becomes due / lowbalance / paused / completed / carryforward
+     from that campaign's own state; explicit due/paused/started/
+     completed/carryforward requests are honoured. 'started' with no
+     campaign picks the NEWEST campaign. */
+  function newestTx(db, c) {
+    const txs = ((db && db.tx) || []).filter(x => x.customerId === c.id);
+    txs.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) ||
+      String(b.createdAt || b.updatedAt || '').localeCompare(String(a.createdAt || a.updatedAt || '')));
+    return txs[0] || null;
+  }
+  function waTypeFor(db, c, kind, tx) {
+    const explicit = ['due', 'paused', 'started', 'completed', 'carryforward'];
+    if (explicit.includes(kind)) return kind;
+    if (tx) {
+      const k = calcTx(tx, db.settings);
+      if (k.remaining < -EPS) return 'due';
+      if (tx.status === 'Completed') return 'completed';
+      if (tx.status === 'Carry Forward') return 'carryforward';
+      if (tx.status === 'Pending') return 'paused';
+      const low = +(db.settings && db.settings.lowBalanceUsd) || 5;
+      if (k.remaining <= low) return 'lowbalance';
+      return 'update';
+    }
+    const txs = ((db && db.tx) || []).filter(x => x.customerId === c.id);
+    if (txs.length && txs.every(x => x.status === 'Completed')) return 'completed';
+    if (txs.length && txs.every(x => x.status === 'Completed' || x.status === 'Carry Forward') &&
+        txs.some(x => x.status === 'Carry Forward')) return 'carryforward';
     const s = customerSummary(db, c);
+    if (s.remaining < -EPS) return 'due';
+    if (s.status === 'Pending') return 'paused';
+    const low = +(db.settings && db.settings.lowBalanceUsd) || 5;
+    if (s.count && s.remaining <= low) return 'lowbalance';
+    return 'update';
+  }
+  function messageFor(db, c, kind, tx) {
+    if (!tx && kind === 'started') tx = newestTx(db, c); /* started = newest campaign */
+    const type = waTypeFor(db, c, kind, tx);
+    const tpl = (db.settings.templates && db.settings.templates[type]) || DEFAULT_TEMPLATES[type] || DEFAULT_TEMPLATES.update;
     const f2 = n => (+n || 0).toFixed(2);
-    const type = kind || (s.status === 'Pending' ? 'paused' : s.remaining < -EPS ? 'due' : 'update');
-    const tpl = db.settings.templates[type] || DEFAULT_TEMPLATES[type];
     const dt = campaignDateTime(db, c, tx);
     const three = customerThreeFigures(db, c);
     const k = tx ? calcTx(tx, db.settings) : null;
-    const campId = tx ? (numCamp(tx) ? 'CAMP-' + String(Math.floor(+tx.campaignNumber)).padStart(4, '0') : 'CAMP-pending') : '';
-    function numCamp(t) { return +t.campaignNumber > 0; }
+    const s = tx ? null : customerSummary(db, c);
+    const campId = tx ? (+tx.campaignNumber > 0 && tx.campaignNumberStatus !== 'pending-sync'
+      ? 'CAMP-' + String(Math.floor(+tx.campaignNumber)).padStart(4, '0') : 'CAMP-pending') : '';
     const map = {
       name: c.name, page: (tx && tx.page) || c.page || '', owner: db.settings.ownerName || '',
-      received: f2(s.received), used: f2(s.usedShown), remaining: f2(s.remaining),
-      due: f2(Math.abs(Math.min(0, s.remaining))), status: s.status,
+      /* campaign-first: main-sentence figures are THIS campaign's */
+      received: f2(k ? k.dollars : s.received),
+      used: f2(k ? k.usedShown : s.usedShown),
+      remaining: f2(k ? k.remaining : s.remaining),
+      due: f2(k ? Math.abs(Math.min(0, k.remaining)) : Math.abs(Math.min(0, s.remaining))),
+      status: k ? k.status : s.status,
       date: dt.date, time: dt.time,
       campaign: tx ? (tx.campaignName || campId) : '', campId,
       campaignReceived: k ? f2(k.dollars) : '', campaignUsed: k ? f2(k.usedShown) : '',
@@ -1077,16 +1153,16 @@
     return msg;
   }
 
-  function waLink(db, c, kind, tx) {
-    const num = waNumber(c.phone);
-    if (!num) return '';
+  function waLink(db, c, kind, tx, phoneOverride) {
+    const num = waNumber(phoneOverride || c.phone);
+    if (!waNumberValid(phoneOverride || c.phone)) return '';
     return 'https://wa.me/' + num + '?text=' + encodeURIComponent(messageFor(db, c, kind, tx));
   }
 
   return {
     EPS, DEFAULT_TEMPLATES, DEFAULT_INVOICE_TEXT, defaultDb, ensure, uid, todayISO, nextCustId, customerRate, waNumber,
     calcTx, fundSummary, fundCreditTotal, fundNeedExtra, purchaseAvgRate, customerSummary, customerActiveSummary, txStatusRank, sortTxByStatus, custStatusRank, sortCustRows, profitOf, profitSummary, profitCreditSummary,
-    dbFingerprint, messageFor, waLink, campaignDateTime, customerThreeFigures,
+    dbFingerprint, messageFor, waLink, waTypeFor, waNumbersFor, waNumberValid, campaignDateTime, customerThreeFigures,
     heldEntries, heldCredit, carryForwardLeftover, applyCarryForward, voidCarryForward, consumeHeldEntry,
     bdtForDollars, carryForwardSplit, finalizeCarriedSources, repairV270Carried, repairV273CarriedIn,
   };

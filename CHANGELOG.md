@@ -4,6 +4,21 @@
 
 ---
 
+## v2.8.3 — WhatsApp ঠিক + Invoice + Settings/Sticky/Margin UI (12 Dec 2026)
+
+**আগের সংস্করণ:** v2.8.2। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.8.3 / Android versionCode 45 (কোনো build marker নেই)।
+
+- **WhatsApp মেসেজ ঠিক:** মূল বাক্যের সংখ্যা এখন শুধু বেছে নেওয়া ক্যাম্পেইনের; কাস্টমারের সর্বমোট থাকলে আলাদা লেবেলসহ লাইনে। মেসেজের ধরন (Due/কম ব্যালেন্স/Update/Paused/Completed/Carry Forward) ক্যাম্পেইন বেছে নেওয়ার পর ঠিক হয় — এক ক্যাম্পেইন Due থাকলে অন্য ক্যাম্পেইনের surplus দিয়ে তা লুকায় না, কম ব্যালেন্সে generic বাটনও ঠিক ধরন পাঠায়। Started সবসময় সবচেয়ে নতুন ক্যাম্পেইন নেয়। Completed ও Carry Forward-এর আলাদা টেমপ্লেট (Settings-এ বদলানো যায়), picker-এ Completed/Carry Forward ক্যাম্পেইনও বেছে নেওয়া যায়।
+- **পাঠানোর আগে preview:** নম্বর (একাধিক বৈধ নম্বর থাকলে বেছে নেওয়া যায় — নোটে লেখা দ্বিতীয় Page নম্বরও আসে), ক্যাম্পেইন, ধরন ও পুরো মেসেজ দেখে তবেই Send। ভুল/অবৈধ নম্বরে পাঠানো যায় না।
+- **Invoice:** প্রতিটি লাইনে Page, Due/Left ও Status লেবেল; মোট এখন ছাপা লাইনগুলোর যোগফলই (cent মিলে যায়)। ফোনের fallback PDF-এও Remaining/Due/Carry Forward আলাদা আলাদা ঠিক সংখ্যা। Print Invoice বাটন তোলা হয়েছে (প্রিন্টার না থাকলে চুপচাপ ব্যর্থ হতো) — Download PDF আগের মতোই।
+- **Settings UI:** দুটি স্বাধীন column stack — ছোট কার্ডের নিচে খালি ফাঁক থাকে না; spacing design token থেকে, inline style নয়। নিজে নিজে scroll হয় না।
+- **Sticky header:** টেবিলের হেডার toolbar-এর নিচে আটকায়, solid background, ছোট উইন্ডোতে টেবিল কার্ডের ভেতরে আঁটে — লেখা পাশে ছড়ায় না।
+- **Margin কলাম:** হালকা বেগুনি tint + hairline (চোখে পড়ে না, Additional Profit-এর সবুজ থেকে আলাদা); View ও ফর্ম preview-তেও একই; অন্য পেজে গেলে Margin আবার লুকিয়ে যায়।
+- **হিসাব বদলায়নি:** `src/core.js`-এর গণিত, sync ও bridge আগের মতোই। Portable build নেই।
+- **আপডেটের পর একবার আবার লগইন (শুধু ফোন):** versionCode বদলানোয় প্রথমবার খুললে একবার আবার লগইন চাইতে পারে — ডেটা মোছা হয় না।
+
+---
+
 ## v2.8.2 — UI সাজানো + পুরো sorting + চোখের বাটনে Margin কলাম (12 Dec 2026)
 
 **আগের সংস্করণ:** v2.8.1। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.8.2 / Android versionCode 44 (কোনো build marker নেই)।

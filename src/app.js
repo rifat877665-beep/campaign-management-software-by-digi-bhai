@@ -891,7 +891,7 @@ async function handleRemoteRows(rows) {
   updateSyncPill();
   backgroundRender();
 }
-/* v2.8.2 — "Records needing review" wording: the count is the
+/* v2.8.3 — "Records needing review" wording: the count is the
    accumulated append-only conflict copies (syncMeta), kept forever
    until reviewed — nothing is deleted. Most are the same record
    written by PC + phone before the v2.8.1 identity fix (money
@@ -1059,7 +1059,7 @@ function render() {
   /* Leaving a page hides the margin again (privacy: clients must never see profit). */
   const pageChanged = view !== lastView;
   if (pageChanged) {
-    marginVisible = false; profitVisible = false; profitExpanded = false; fundSubTab = 'loads'; lastView = view;
+    marginVisible = false; ui.showMarginColumn = false; profitVisible = false; profitExpanded = false; fundSubTab = 'loads'; lastView = view; /* v2.8.3: margin column re-hides on page change */
     /* Search state never persists across pages (v2.2.0 Phase B §8):
        পেজ ছাড়লেই খোঁজ মুছে যাবে — ফিরে এলে খালি সার্চের মৃত প্রান্ত নয়। */
     ui.cust = { q: '', status: '', filtersOpen: false, searchOpen: false };
@@ -1111,6 +1111,14 @@ function render() {
     lastRestoredTop = v.scrollTop;
   };
   ({ dashboard: viewDashboard, customers: viewCustomers, tx: viewTx, fund: viewFund, reports: viewReports, settings: viewSettings })[view](v, top);
+  /* v2.8.3: sticky table header sits BELOW the sticky toolbar(s) —
+     measure their real height (wraps at small windows) into a CSS
+     var the th top offset uses. No toolbar = header at the top. */
+  try {
+    let th2 = 0;
+    v.querySelectorAll('.toolbar').forEach(el => { if (!el.classList.contains('collapsed')) th2 += el.offsetHeight + 6; });
+    document.documentElement.style.setProperty('--toolbar-h', th2 + 'px');
+  } catch (e) { /* header offset only */ }
   restoreScrollGuarded();
   updateSyncPill();
   updateBridgeHeader();
@@ -2663,8 +2671,8 @@ function campaignPicker(customerId, purpose, kind, mode) {
   const c = custById(customerId); if (!c) return;
   const rows = Model ? Model.pickerCampaigns(db, customerId) : db.tx.filter(tx=>tx.customerId===customerId).map(tx=>({tx,campaignNumber:campCode(tx),campaignName:campName(tx),lifecycle:tx.status,settlement:tx.status,remaining:K(tx).remaining,eligible:tx.status!=='Completed'&&tx.status!=='Carry Forward',reason:''}));
   if (!rows.length) { toast(t('profile.noTx'), true); return; }
-  const eligible = rows.filter(x=>x.eligible);
-  modal({ title: t('p2.pickCampaign') + ' — ' + c.name, body: `<div class="hint">${esc(t('p2.pickCampaignHint'))}</div><div class="form" style="margin-top:10px">${rows.map((x,i)=>`<label class="full" style="border:1px solid var(--line);border-radius:10px;padding:10px;opacity:${x.eligible?1:.55}"><span class="row"><input type="radio" name="pickTx" value="${x.tx.id}" ${!x.eligible?'disabled':''} ${eligible.length===1&&x.eligible?'checked':''}><span><b>${esc(x.campaignName && x.campaignName !== x.campaignNumber ? x.campaignName + ' (' + x.campaignNumber + ')' : x.campaignNumber)}</b> <small class="muted">${esc(truncWords(x.tx.page||'', 4))} · ${esc(x.lifecycleStatus||x.lifecycle||'')} / ${esc(x.settlementStatus||x.settlement||'')}</small><br>${esc(t('cust.remaining'))}: <b class="${negCls(x.remaining)}">${usd(x.remaining)}</b>${x.disabledReason?`<br><small class="neg">${esc(x.disabledReason)}</small>`:''}</span></span></label>`).join('')}${purpose==='spend'?`<label class="full"><span class="row"><input type="checkbox" name="pickConfirm"> ${esc(t('p2.confirmSpend'))}</span></label>`:''}</div>`,
+  const eligible = purpose==='wa' ? rows : rows.filter(x=>x.eligible); /* v2.8.3: WhatsApp can message Completed/Carry campaigns too */
+  modal({ title: t('p2.pickCampaign') + ' — ' + c.name, body: `<div class="hint">${esc(t('p2.pickCampaignHint'))}</div><div class="form mt">${rows.map((x,i)=>{const canPick=purpose==='wa'||x.eligible;return `<label class="full" style="border:1px solid var(--line);border-radius:10px;padding:10px;opacity:${canPick?1:.55}"><span class="row"><input type="radio" name="pickTx" value="${x.tx.id}" ${!canPick?'disabled':''} ${eligible.length===1&&canPick?'checked':''}><span><b>${esc(x.campaignName && x.campaignName !== x.campaignNumber ? x.campaignName + ' (' + x.campaignNumber + ')' : x.campaignNumber)}</b> <small class="muted">${esc(truncWords(x.tx.page||'', 4))} · ${esc(x.lifecycleStatus||x.lifecycle||'')} / ${esc(x.settlementStatus||x.settlement||'')}</small><br>${esc(t('cust.remaining'))}: <b class="${negCls(x.remaining)}">${usd(x.remaining)}</b>${purpose!=='wa'&&x.disabledReason?`<br><small class="neg">${esc(x.disabledReason)}</small>`:''}</span></span></label>`;}).join('')}${purpose==='spend'?`<label class="full"><span class="row"><input type="checkbox" name="pickConfirm"> ${esc(t('p2.confirmSpend'))}</span></label>`:''}</div>`,
     onSave: d => {
       if (!d.pickTx) { toast(t('p2.pickCampaign'), true); return false; }
       if (purpose==='spend' && !d.pickConfirm) { toast(t('p2.confirmSpend'), true); return false; }
@@ -2687,7 +2695,7 @@ function profile(id) {
     },
     body: `<div id="custPhotoBox" style="margin-bottom:12px"></div>
     <div class="row" style="justify-content:space-between;margin-bottom:12px"><div><div class="muted">${esc(custCode(c))} · ${esc(c.page || t('profile.noPage'))} · ${esc(c.phone || t('profile.noPhone'))}${c.pageUrl ? ` · <a href="${esc(c.pageUrl)}" target="_blank" rel="noopener">${esc(t('profile.pageLink'))}</a>` : ''}</div></div><div class="row no-print profile-wa">
-      ${c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="update">${esc(t('profile.updateMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="due">${esc(t('profile.dueMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="paused">${esc(t('profile.pausedMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="started" data-tx="${txs.length ? txs[0].id : ''}">${esc(t('profile.startedMsg'))}</button>` : ''}
+      ${c.phone ? `<button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="update">${esc(t('profile.updateMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="due">${esc(t('profile.dueMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="paused">${esc(t('profile.pausedMsg'))}</button><button class="btn wa sm" data-act="wa" data-id="${id}" data-kind="started">${esc(t('profile.startedMsg'))}</button>` : ''}
       <button class="btn sm print-btn" data-act="invoice" data-id="${id}">${esc(t('profile.print'))}</button><div class="more-wrap phone-only"><button class="btn sm more-btn" data-act="moreMenu" aria-label="${esc(t('common.more'))}">⋯</button><div class="more-menu"><button class="btn sm" data-act="invoice" data-id="${id}">${esc(t('profile.print'))}</button></div></div></div></div>
     <div class="row" style="margin-bottom:12px"><button class="btn sm" data-act="viewCustProofs" data-id="${id}" style="display:none">${ic('clip')} <span data-proof-for-cust="${id}"></span> ${esc(t('profile.proofs'))}</button><button class="btn sm" data-act="editCust" data-id="${id}">${ic('edit')} ${esc(t('common.edit'))}</button>${txs.some(tx=>tx.status!=='Completed'&&tx.status!=='Carry Forward') ? `<button class="btn sm" data-act="pickSpend" data-id="${id}" data-mode="add">${esc(t('tx.addSpend'))}</button><button class="btn sm" data-act="pickSpend" data-id="${id}" data-mode="total">${esc(t('tx.setTotalSpend'))}</button>` : ''}</div>
     ${c.note ? `<div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 6px">${esc(t('p2.customerNote'))}</h3><div style="white-space:pre-line">${esc(c.note)}</div></div>` : ''}
@@ -2740,7 +2748,7 @@ function usedPct(used, received, complete) {
   return { text: p.toFixed(0) + '%', cls: p < 80 ? 'g' : p < 100 ? 'a' : 'r', over: p > 100, real: p };
 }
 const usedPctHtml = (used, received, sep, complete) => { const q = usedPct(used, received, complete); return `<span class="used-pct ${q.cls}">${sep === undefined ? '· ' : sep}${q.text}</span>`; };
-/* v2.8.2 — Used cell: fixed standard track width, $ amount and %
+/* v2.8.3 — Used cell: fixed standard track width, $ amount and %
    in fixed columns so every row aligns and a small window scrolls
    the table instead of shrinking/distorting the bar. */
 function usedCellHtml(used, received, complete) {
@@ -2909,14 +2917,14 @@ function txForm(tx) {
           const srcSel = ov.querySelector('[name=carrySource]');
           const split = c ? C.carryForwardSplit(db, c, srcSel ? srcSel.value : undefined) : null;
           if (split && split.ok) {
-            ov.querySelector('#pv').innerHTML = `<div><small>${esc(t('tx.previewMargin'))}</small><b>৳0</b></div><div><small>${esc(t('tx.previewNet'))}</small><b>${bdt(split.paid)}</b></div><div><small>${esc(t('tx.previewDollars'))}</small><b>${usd(split.dollars)}</b></div><div><small>${esc(t('tx.previewPerDollar'))}</small><b>—</b></div>`;
+            ov.querySelector('#pv').innerHTML = `<div class="margin-tint"><small>${esc(t('tx.previewMargin'))}</small><b>৳0</b></div><div><small>${esc(t('tx.previewNet'))}</small><b>${bdt(split.paid)}</b></div><div><small>${esc(t('tx.previewDollars'))}</small><b>${usd(split.dollars)}</b></div><div><small>${esc(t('tx.previewPerDollar'))}</small><b>—</b></div>`;
           } else {
             ov.querySelector('#pv').innerHTML = `<div><small>${esc(t('cf.depositCarry'))}</small><b>—</b></div>`;
           }
           return;
         }
         const k = K({ paid: g('paid').value, rate: g('rate').value, marginPct: g('marginPct').value, marginExplicit: true, used: g('used').value });
-        ov.querySelector('#pv').innerHTML = `<div><small>${esc(t('tx.previewMargin'))}</small><b>${bdt(k.marginCost)}</b></div><div><small>${esc(t('tx.previewNet'))}</small><b>${bdt(k.net)}</b></div><div><small>${esc(t('tx.previewDollars'))}</small><b>${usd(k.dollars)}</b></div><div><small>${esc(t('tx.previewPerDollar'))}</small><b>${bdt(k.perDollarCommission)}</b></div>`;
+        ov.querySelector('#pv').innerHTML = `<div class="margin-tint"><small>${esc(t('tx.previewMargin'))}</small><b>${bdt(k.marginCost)}</b></div><div><small>${esc(t('tx.previewNet'))}</small><b>${bdt(k.net)}</b></div><div><small>${esc(t('tx.previewDollars'))}</small><b>${usd(k.dollars)}</b></div><div><small>${esc(t('tx.previewPerDollar'))}</small><b>${bdt(k.perDollarCommission)}</b></div>`;
       };
       /* v2.7.1 — Carry Forward: a NEW campaign for a customer with
          held carried-forward dollars offers the deposit choice
@@ -3176,7 +3184,7 @@ function viewNote(id) {
 
 function topUpForm(id) {
   const tx=db.tx.find(x=>x.id===id); if(!tx||!Model) return;
-  modal({title:t('p2.topUp')+' — '+campLabelCode(tx),body:`<div class="hint">${esc(t('p2.topUpHint'))}</div><div class="form" style="margin-top:10px"><label>${esc(t('tx.dateLabel'))}<input type="date" name="date" value="${C.todayISO()}"></label><label>${esc(t('tx.paidLabel'))}<input type="number" step="any" name="paid"></label><label>${esc(t('tx.rateLabel'))}<input type="number" step="any" name="rate" value="${db.settings.baseRate}"></label><label>${esc(t('tx.marginLabel'))}<input type="number" step="any" name="marginPct" value="${db.settings.marginPct}"></label><label class="full">${esc(t('p2.reason'))}<input name="reason"></label><label class="full"><span class="row"><input type="checkbox" name="backdatedConfirm"> ${esc(t('p2.backdatedConfirm'))}</span></label></div>`,
+  modal({title:t('p2.topUp')+' — '+campLabelCode(tx),body:`<div class="hint">${esc(t('p2.topUpHint'))}</div><div class="form mt"><label>${esc(t('tx.dateLabel'))}<input type="date" name="date" value="${C.todayISO()}"></label><label>${esc(t('tx.paidLabel'))}<input type="number" step="any" name="paid"></label><label>${esc(t('tx.rateLabel'))}<input type="number" step="any" name="rate" value="${db.settings.baseRate}"></label><label>${esc(t('tx.marginLabel'))}<input type="number" step="any" name="marginPct" value="${db.settings.marginPct}"></label><label class="full">${esc(t('p2.reason'))}<input name="reason"></label><label class="full"><span class="row"><input type="checkbox" name="backdatedConfirm"> ${esc(t('p2.backdatedConfirm'))}</span></label></div>`,
   onSave:async d=>{
     if(!( +d.paid>0)||!(+d.rate>0)){toast(t('tx.invalidPaid'),true);return false;}
     const lots=Model.campaignLots(db,tx.id).filter(x=>x.status==='active');
@@ -3224,7 +3232,7 @@ function viewTxDetail(id) {
       <div class="it"><span>${esc(t('p2.lifecycle'))} / ${esc(t('p2.settlement'))}</span><b>${esc(Model?Model.lifecycleOf(tx):tx.status)} / ${settleBadge(tx, k)}</b></div>
       <div class="it"><span>${esc(t('p2.metaBinding'))}</span><b>${tx.metaBindingStatus==='active'?esc(t('p2.bound'))+' · '+esc(tx.metaCampaignId||'')+' · '+esc(tx.metaAdAccountId||''):esc(t('p2.unbound'))}</b></div>
       <div class="it"><span>${esc(t('cust.paid'))}</span><b>${bdt(k.paid)}</b></div>
-      <div class="it"><span>${esc(t('tx.marginCol'))}</span><b>${bdt(k.marginCost)} (${N(k.marginPct)}%)</b></div>
+      <div class="it margin-tint"><span>${esc(t('tx.marginCol'))}</span><b>${bdt(k.marginCost)} (${N(k.marginPct)}%)</b></div>
       <div class="it"><span>${esc(t('tx.rateCol'))}</span><b>৳${N(k.rate)}</b></div>
       <div class="it"><span>${esc(t('tx.dollarsCol'))}</span><b>${usd(k.dollars)}</b></div>
       <div class="it"><span>${esc(t('tx.usedCol'))}</span><b>${usd(k.usedShown)} ${txUsedPctHtml(k)}</b></div>
@@ -3562,41 +3570,41 @@ async function viewSettings(v, top) {
   const spendMode = s.spendMatchMode || 'legacy-page';
   const spendModeLabel = spendMode === 'meta-id-only' ? t('p2.spendMatchMeta') : spendMode === 'dual' ? t('p2.spendMatchDual') : t('p2.spendMatchLegacy');
   const cutoverReady = !!(cut && cut.ready);
-  const tplRows = [['tUp', 'set.tplUpdate', s.templates.update], ['tDue', 'set.tplDue', s.templates.due], ['tPa', 'set.tplPaused', s.templates.paused], ['tLow', 'set.tplLowBalance', s.templates.lowbalance], ['tSt', 'set.tplStarted', s.templates.started]];
+  const tplRows = [['tUp', 'set.tplUpdate', s.templates.update], ['tDue', 'set.tplDue', s.templates.due], ['tPa', 'set.tplPaused', s.templates.paused], ['tLow', 'set.tplLowBalance', s.templates.lowbalance], ['tSt', 'set.tplStarted', s.templates.started], ['tCo', 'set.tplCompleted', s.templates.completed], ['tCf', 'set.tplCarryForward', s.templates.carryforward]];
   /* v2.2.0 Phase B §2.6 — ইউজারের দেওয়া ক্রমে, প্রতিটি আলাদা বাক্সে:
      About (ওপরে) → ভাষা → লগইন → ডিভাইস সিঙ্ক → সাধারণ → ব্যাকআপ →
      ইমপোর্ট → WhatsApp টেমপ্লেট → Diagnostics (ভাঁজ করা) → Delete
      (একদম নিচে)। কিছুই মোছা হয়নি — শুধু সাজানো হয়েছে। */
   v.innerHTML = `<div class="set-stack">
   <section class="card span2"><div class="about-row"><div class="about-logo"><img src="assets/logo-full.png" alt="CAS — Campaign Management Software by Digi Bhai"></div>
-    <div class="about-text"><h3 style="margin:0 0 4px">${esc(t('set.aboutTitle'))}</h3>
-    <p class="muted" style="margin:0;line-height:1.6">${esc(t('app.full'))}</p></div></div>
-    <details style="margin-top:8px"><summary>${esc(t('set.aboutMore'))}</summary><p style="line-height:1.7">${esc(t('set.aboutGuide'))}</p></details>
-    <div class="row" style="margin-top:10px;align-items:center"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.8.2')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint" style="margin-top:6px">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
-    ${updaterState.downloading ? `<div class="row" style="margin-top:8px;align-items:center;gap:8px"><progress id="updProgress" max="100" value="0" style="flex:1;height:14px"></progress><span id="updProgressTxt" class="muted">${esc(t('upd.downloading'))}</span></div>` : ''}
-    <div id="updaterResult" class="hint" style="margin-top:8px">${updaterResultHtml()}</div>
+    <div class="about-text"><h3 class="flush mb-sm">${esc(t('set.aboutTitle'))}</h3>
+    <p class="muted flush lh">${esc(t('app.full'))}</p></div></div>
+    <details class="mt-sm"><summary>${esc(t('set.aboutMore'))}</summary><p class="lh">${esc(t('set.aboutGuide'))}</p></details>
+    <div class="row mt center-y"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.8.3')}</b><span class="sp"></span><button class="btn sm" data-act="updCheck">${ic('search')} ${esc(t('upd.check'))}</button>${updaterState.status === 'available' && updaterState.asset ? `<button class="btn sm" data-act="updDownload">${esc(t('upd.download'))}</button>` : ''}${updaterState.status === 'available' && !updaterState.asset && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.status === 'failed' && updaterState.releasesPageUrl ? `<button class="btn sm" data-act="updOpenReleases">${esc(t('upd.openReleasesPage'))}</button>` : ''}${updaterState.downloadedPath && isElectron() && !String(updaterState.downloadedPath).startsWith('browser:') ? `<button class="btn sm" data-act="updRun">${esc(t('upd.runInstaller'))}</button>` : ''}</div>${updaterState.checkedAt ? `<p class="hint mt">${esc(t('upd.lastChecked'))}: ${esc(new Date(updaterState.checkedAt).toLocaleString())}</p>` : ''}
+    ${updaterState.downloading ? `<div class="row mt center-y"><progress id="updProgress" max="100" value="0" style="flex:1;height:14px"></progress><span id="updProgressTxt" class="muted">${esc(t('upd.downloading'))}</span></div>` : ''}
+    <div id="updaterResult" class="hint mt">${updaterResultHtml()}</div>
     ${updaterState.downloadedPath && String(updaterState.downloadedPath).startsWith('browser:') ? `<p class="hint">${esc(t('upd.browserDownloading'))}</p>` : (updaterState.downloadedPath ? `<p class="hint">${esc(t('upd.manualFile'))}: ${esc(updaterState.downloadedPath)}<br>${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : (updaterState.status === 'available' ? `<p class="hint">${esc(isElectron() ? t('upd.installNote') : t('upd.apkNote'))}</p>` : ''))}
-    <details><summary>${esc(t('set.moreDetails'))}</summary><p class="muted" style="line-height:1.8">${esc(t('set.dataDesc'))}<br><span class="data-path-line" style="font-size:12.5px;word-break:break-all">${esc(t('set.dataPath'))} ${esc(meta.dataPath || '')}</span><span class="phone-only">${esc(t('set.dataLocalOnly'))}</span></p></details>
+    <details><summary>${esc(t('set.moreDetails'))}</summary><p class="muted lh">${esc(t('set.dataDesc'))}<br><span class="data-path-line" style="font-size:12.5px;word-break:break-all">${esc(t('set.dataPath'))} ${esc(meta.dataPath || '')}</span><span class="phone-only">${esc(t('set.dataLocalOnly'))}</span></p></details>
   </section>
   <section class="card set-account"><h3>${esc(t('auth.title'))}</h3>
-    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('auth.desc'))}</p>
+    <p class="muted flush lh">${esc(t('auth.desc'))}</p>
     ${authUser ? `<div class="list"><div class="it"><span>${esc(t('auth.loggedInAs'))}</span><b>${esc(authUser.email)}</b></div></div>
-    <div class="row" style="margin-top:10px"><button class="btn danger sm" data-act="authLogout">${esc(t('auth.logout'))}</button></div>
-    ${!wasGoogleLogin() ? `<p class="hint" style="margin-top:10px">${esc(t('auth.linkGoogleDesc'))}</p><div class="row" style="margin-top:10px"><button class="btn sm" data-act="authLinkGoogle">${esc(t('auth.linkGoogle'))}</button></div><p class="hint" style="margin-top:10px">${esc(t('auth.googleTestUserHint'))}</p>` : ''}`
+    <div class="row mt"><button class="btn danger sm" data-act="authLogout">${esc(t('auth.logout'))}</button></div>
+    ${!wasGoogleLogin() ? `<p class="hint mt">${esc(t('auth.linkGoogleDesc'))}</p><div class="row mt"><button class="btn sm" data-act="authLinkGoogle">${esc(t('auth.linkGoogle'))}</button></div><p class="hint mt">${esc(t('auth.googleTestUserHint'))}</p>` : ''}`
     : `<div class="form">
       <label>${esc(t('auth.email'))}<input type="email" id="authEmail" value="" autocomplete="off"></label>
       <label>${esc(t('auth.password'))}<input type="password" id="authPass" value="" autocomplete="off"></label>
       <label>${esc(t('auth.confirmPassword'))}<input type="password" id="authPass2" value="" autocomplete="off"></label>
     </div>
-    <p class="hint" style="margin-top:10px">${esc(t('auth.registerHint'))}</p>
-    <div class="row" style="margin-top:10px"><button class="btn pri sm" data-act="authRegister">${esc(t('auth.register'))}</button><button class="btn sm" data-act="authLogin">${esc(t('auth.login'))}</button><button class="btn sm" data-act="authForgot">${esc(t('auth.forgot'))}</button></div>
+    <p class="hint mt">${esc(t('auth.registerHint'))}</p>
+    <div class="row mt"><button class="btn pri sm" data-act="authRegister">${esc(t('auth.register'))}</button><button class="btn sm" data-act="authLogin">${esc(t('auth.login'))}</button><button class="btn sm" data-act="authForgot">${esc(t('auth.forgot'))}</button></div>
     <div class="gate-or">${esc(t('auth.or'))}</div>
     <button class="btn gate-google" data-act="authGoogle"><span style="color:#4285F4;font-weight:800">G</span> ${esc(t('auth.google'))}</button>
-    <p class="hint" style="margin-top:10px">${esc(t('auth.googleSetupHint'))}</p>`}
-    <div class="hint" id="authStatus" style="margin-top:8px">${esc(authStatusText())}</div>
+    <p class="hint mt">${esc(t('auth.googleSetupHint'))}</p>`}
+    <div class="hint mt-sm" id="authStatus">${esc(authStatusText())}</div>
   </section>
   <section class="card set-sync"><h3>${esc(t('set.syncTitle'))}</h3>
-    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('sync.desc'))}</p>
+    <p class="muted flush lh">${esc(t('sync.desc'))}</p>
     <div class="list">
       <div class="it"><span>${esc(t('sync.title'))}</span><b id="settingsSyncStatus">${esc(syncStatusText())}</b></div>
       <div class="it"><span>${esc(t('sync.pendingLabel'))}</span><b id="settingsSyncPending">${esc(String(st.pending))}</b></div>
@@ -3606,18 +3614,18 @@ async function viewSettings(v, top) {
       <div class="it"><span>${esc(t('sync.lastSynced'))}</span><button class="btn sm" id="syncLastRel" data-act="toggleSyncExact" data-exact="${esc(st.lastSyncAt ? new Date(st.lastSyncAt).toLocaleString() : t('sync.never'))}" title="${esc(t('sync.showExact'))}">${esc(relTime(st.lastSyncAt))}</button></div>
       <div class="it"><span>${esc(t('sync.device'))}</span><b>${esc(s.deviceName || devId)}</b></div>
     </div>
-    <div class="row" style="margin-top:12px"><button class="btn pri sm" data-act="syncNow">${ic('sync')} ${esc(t('sync.syncNow'))}</button><button class="btn sm" data-act="repairSync">${esc(t('sync.repair'))}</button></div>
+    <div class="row mt"><button class="btn pri sm" data-act="syncNow">${ic('sync')} ${esc(t('sync.syncNow'))}</button><button class="btn sm" data-act="repairSync">${esc(t('sync.repair'))}</button></div>
     <p class="hint">${esc(t('sync.repairHint'))}</p>
     <p class="hint">${syncAdapter ? esc(t('sync.cloudOn')) : esc(t('sync.cloudHint'))}</p>
     <div class="sect">${esc(t('set.devicesTitle'))}</div>
     <div id="deviceList"><p class="hint">${esc(t('common.loading'))}</p></div>
-    <div class="row" style="margin-top:10px"><button class="btn sm" data-act="refreshDevices">${esc(t('devices.refresh'))}</button></div>
+    <div class="row mt"><button class="btn sm" data-act="refreshDevices">${esc(t('devices.refresh'))}</button></div>
     <p class="hint">${esc(t('devices.hint'))}</p>
-    <div class="form" style="margin-top:10px"><label class="full">${esc(t('set.deviceLabel'))}<input id="sDevice" value="${esc(s.deviceName || '')}" placeholder="e.g. My PC / আমার ফোন"></label></div>
-    <div class="row" style="margin-top:10px"><span class="sp"></span><button class="btn sm" data-act="saveDeviceName">${esc(t('common.save'))}</button></div>
+    <div class="form mt"><label class="full">${esc(t('set.deviceLabel'))}<input id="sDevice" value="${esc(s.deviceName || '')}" placeholder="e.g. My PC / আমার ফোন"></label></div>
+    <div class="row mt"><span class="sp"></span><button class="btn sm" data-act="saveDeviceName">${esc(t('common.save'))}</button></div>
   </section>
   <section class="card set-general"><h3>${esc(t('set.generalTitle'))}</h3>
-    <p class="hint" style="margin-top:0">${esc(t('set.rateOnDashboard'))}</p>
+    <p class="hint flush">${esc(t('set.rateOnDashboard'))}</p>
     <p class="hint">${esc(t('set.syncedNote'))}</p>
     <div class="form">
     <label>${esc(t('dash.baseRate'))}<input type="number" step="any" id="sBaseRate" value="${s.baseRate}"></label>
@@ -3630,53 +3638,53 @@ async function viewSettings(v, top) {
     <label>${esc(t('set.themeLabel'))}<select id="sTheme"><option value="light" ${s.theme === 'light' ? 'selected' : ''}>${esc(t('set.themeLight'))}</option><option value="dark" ${s.theme === 'dark' ? 'selected' : ''}>${esc(t('set.themeDark'))}</option><option value="system" ${s.theme === 'system' ? 'selected' : ''}>${esc(t('set.themeSystem'))}</option></select></label></div>
     <p class="hint">${esc(t('set.reportTimeHint'))}</p>
     <p class="hint">${esc(t('set.syncIntervalHint'))}</p>
-    <div class="row" style="margin-top:10px"><span>${esc(t('set.dailyReportLabel'))}</span><span class="sp"></span>${switchHtml(dailyReportEnabled(), 'dailyReportBtn', 'dailyReportToggle')}</div>
+    <div class="row mt"><span>${esc(t('set.dailyReportLabel'))}</span><span class="sp"></span>${switchHtml(dailyReportEnabled(), 'dailyReportBtn', 'dailyReportToggle')}</div>
     <p class="hint">${esc(t('set.dailyReportHint'))}</p>
-    <div class="row" style="margin-top:10px"><span>${esc(t('set.lowAlertLabel'))}</span><span class="sp"></span>${switchHtml(lowBalanceAlertsEnabled(), 'lowAlertBtn', 'lowAlertToggle')}</div>
+    <div class="row mt"><span>${esc(t('set.lowAlertLabel'))}</span><span class="sp"></span>${switchHtml(lowBalanceAlertsEnabled(), 'lowAlertBtn', 'lowAlertToggle')}</div>
     <p class="hint">${esc(t('set.lowAlertHint'))}</p>
     ${lastBalanceCheckAt ? `<p class="hint">${esc(t('rep.lastChecked'))}: ${esc(new Date(lastBalanceCheckAt).toLocaleString())}</p>` : ''}
-    <div class="row" style="margin-top:12px"><span>${esc(t('set.langTitle'))}</span><span class="sp"></span><button class="btn sm ${lang === 'en' ? 'pri' : ''}" data-act="setLang" data-lang="en">English</button><button class="btn sm ${lang === 'bn' ? 'pri' : ''}" data-act="setLang" data-lang="bn">বাংলা</button></div>
-    <div class="row" style="margin-top:12px"><span class="sp"></span><button class="btn pri" data-act="saveSettings">${esc(t('set.saveSettings'))}</button></div></section>
+    <div class="row mt"><span>${esc(t('set.langTitle'))}</span><span class="sp"></span><button class="btn sm ${lang === 'en' ? 'pri' : ''}" data-act="setLang" data-lang="en">English</button><button class="btn sm ${lang === 'bn' ? 'pri' : ''}" data-act="setLang" data-lang="bn">বাংলা</button></div>
+    <div class="row mt"><span class="sp"></span><button class="btn pri" data-act="saveSettings">${esc(t('set.saveSettings'))}</button></div></section>
   <section class="card set-invoice"><details class="set-fold"><summary>${esc(t('set.invTitle'))}<span class="chev">▾</span></summary>
-    <p class="muted" style="margin-top:8px;line-height:1.7">${esc(t('set.invDesc'))}</p>
+    <p class="muted mt lh">${esc(t('set.invDesc'))}</p>
     <div class="form"><label class="full">${esc(t('set.invTitleLabel'))}<input id="sInvTitle" value="${esc(s.invoiceTitle || '')}" placeholder="${esc(s.ownerName || '')}"></label>
     <label class="full">${esc(t('set.invSubtitleLabel'))}<input id="sInvSubtitle" value="${esc(s.invoiceSubtitle || '')}"></label>
     <label class="full">${esc(t('set.invTextLabel'))}<textarea id="sInvText" rows="3" placeholder="${esc(C.DEFAULT_INVOICE_TEXT || '')}">${esc(s.invoiceText || '')}</textarea></label>
     <label class="full">${esc(t('set.invExtraTextLabel'))}<textarea id="sInvExtraText" rows="2">${esc(s.invoiceExtraText || '')}</textarea></label></div>
     <div class="sect">${esc(t('set.invLogoLabel'))}</div>
-    <div id="invLogoPrev" style="margin-bottom:10px"></div>
+    <div id="invLogoPrev" class="mb"></div>
     <input type="file" id="invLogoInput" accept="image/png,image/jpeg,image/jpg,image/webp,image/gif" style="display:none">
     <div class="row"><button class="btn sm" data-act="invLogoUpload">${esc(t('set.invLogoUpload'))}</button><button class="btn sm" data-act="invLogoDefault">${esc(t('set.invLogoDefault'))}</button><button class="btn sm" data-act="invLogoRemove">${esc(t('set.invLogoRemove'))}</button></div>
     <div class="sect">${esc(t('set.invSigLabel'))}</div>
-    <div id="invSigPrev" style="margin-bottom:10px"></div>
+    <div id="invSigPrev" class="mb"></div>
     <input type="file" id="invSigInput" accept="image/png,image/jpeg,image/jpg,image/webp,image/gif" style="display:none">
     <div class="row"><button class="btn sm" data-act="invSigUpload">${esc(t('set.invSigUpload'))}</button><button class="btn sm" data-act="invSigRemove">${esc(t('set.invSigRemove'))}</button></div>
     <div class="sect">${esc(t('set.invSealLabel'))}</div>
-    <div id="invSealPrev" style="margin-bottom:10px"></div>
+    <div id="invSealPrev" class="mb"></div>
     <input type="file" id="invSealInput" accept="image/png,image/jpeg,image/jpg,image/webp,image/gif" style="display:none">
     <div class="row"><button class="btn sm" data-act="invSealUpload">${esc(t('set.invSealUpload'))}</button><button class="btn sm" data-act="invSealDefault">${esc(t('set.invSealDefault'))}</button><button class="btn sm" data-act="invSealRemove">${esc(t('set.invSealRemove'))}</button></div>
-    <div class="row" style="margin-top:12px"><span class="sp"></span><button class="btn pri" data-act="saveInvoiceSettings">${esc(t('common.save'))}</button></div></details></section>
+    <div class="row mt"><span class="sp"></span><button class="btn pri" data-act="saveInvoiceSettings">${esc(t('common.save'))}</button></div></details></section>
   <section class="card set-backup"><h3>${esc(t('set.backupTitle'))}</h3>
-    <p class="muted" style="margin-top:0;line-height:1.7">${t('set.backupDesc')}</p>
+    <p class="muted flush lh">${t('set.backupDesc')}</p>
     <div class="row"><button class="btn pri" data-act="backup">${esc(t('set.backupBtn'))}</button><button class="btn" data-act="restoreFile">${esc(t('set.restoreBtn'))}</button></div>
     <div class="sect">${esc(t('set.autoTitle'))}</div>
-    <p class="hint" style="margin-top:0">${t(isElectron() ? 'set.autoDesc' : 'set.autoPhoneDesc')}</p>
+    <p class="hint flush">${t(isElectron() ? 'set.autoDesc' : 'set.autoPhoneDesc')}</p>
     ${isElectron() ? `<div class="row"><button class="btn sm" data-act="openBackups">${esc(t('set.autoFolder'))}</button></div>` : ''}
-    <div id="bl" class="list list-scroll" style="margin-top:10px"><span class="muted">${esc(t('common.loading'))}</span></div></section>
-  <section class="card set-activity" id="auditSection"><div class="audit-head"><h3 style="margin:0">${esc(t('audit.title'))}</h3><span id="auditCountLine" class="muted"></span><span class="sp"></span><button class="btn sm" data-act="auditRefresh">${esc(t('audit.refresh'))}</button></div>
-    <p class="muted" style="margin:8px 0 0;line-height:1.7">${esc(t('audit.desc'))}</p>
-    <div id="auditList" class="list list-scroll audit-scroll" style="margin-top:10px"><span class="muted">${esc(t('common.loading'))}</span></div></section>
+    <div id="bl" class="list list-scroll mt"><span class="muted">${esc(t('common.loading'))}</span></div></section>
+  <section class="card set-activity" id="auditSection"><div class="audit-head"><h3 class="flush">${esc(t('audit.title'))}</h3><span id="auditCountLine" class="muted"></span><span class="sp"></span><button class="btn sm" data-act="auditRefresh">${esc(t('audit.refresh'))}</button></div>
+    <p class="muted mt-sm lh">${esc(t('audit.desc'))}</p>
+    <div id="auditList" class="list list-scroll audit-scroll mt"><span class="muted">${esc(t('common.loading'))}</span></div></section>
   <section class="card set-drive" id="driveSection"><h3>${esc(t('drive.title'))}</h3>
-    <p class="muted" style="margin-top:0;line-height:1.7">${esc(t('drive.desc'))}</p>
+    <p class="muted flush lh">${esc(t('drive.desc'))}</p>
     <div class="list">
       <div class="it"><span>Google Drive</span><b id="driveStatusLine">${esc(driveStatusText())}</b></div>
       <div class="it"><span>${esc(t('drive.lastBackup'))}</span><b id="driveLastLine">${esc(driveLastBackupText())}</b></div>
     </div>
-    <div id="driveFoundLine" class="hint" style="margin-top:8px">${esc(driveToken() ? t('drive.checking') : (wasGoogleLogin() ? t('drive.tokenGone') : t('drive.notLinkedHint')))}</div>
-    <div class="row" style="margin-top:12px"><button class="btn pri sm" data-act="driveBackupNow" ${driveToken() ? '' : 'disabled'}>${esc(t('drive.backupNow'))}</button><button class="btn sm" data-act="driveRestore" ${driveToken() ? '' : 'disabled'}>${esc(t('drive.restore'))}</button><button class="btn sm" data-act="driveCheck" ${driveToken() ? '' : 'disabled'}>${esc(t('drive.checkBackup'))}</button></div>
-    <div class="row" style="margin-top:10px"><button class="btn sm" data-act="driveCheckPermission" ${driveToken() ? '' : 'disabled'}>${esc(t('drive.checkPermission'))}</button></div>
-    <div id="drivePermLine" class="hint" style="margin-top:8px"></div>
-    <div class="row" style="margin-top:10px"><span>${esc(t('drive.autoBackup'))}</span><span class="sp"></span>${switchHtml(driveAutoEnabled(), 'driveAutoBtn', 'driveAutoToggle', !driveToken())}</div>
+    <div id="driveFoundLine" class="hint mt">${esc(driveToken() ? t('drive.checking') : (wasGoogleLogin() ? t('drive.tokenGone') : t('drive.notLinkedHint')))}</div>
+    <div class="row mt"><button class="btn pri sm" data-act="driveBackupNow" ${driveToken() ? '' : 'disabled'}>${esc(t('drive.backupNow'))}</button><button class="btn sm" data-act="driveRestore" ${driveToken() ? '' : 'disabled'}>${esc(t('drive.restore'))}</button><button class="btn sm" data-act="driveCheck" ${driveToken() ? '' : 'disabled'}>${esc(t('drive.checkBackup'))}</button></div>
+    <div class="row mt"><button class="btn sm" data-act="driveCheckPermission" ${driveToken() ? '' : 'disabled'}>${esc(t('drive.checkPermission'))}</button></div>
+    <div id="drivePermLine" class="hint mt"></div>
+    <div class="row mt"><span>${esc(t('drive.autoBackup'))}</span><span class="sp"></span>${switchHtml(driveAutoEnabled(), 'driveAutoBtn', 'driveAutoToggle', !driveToken())}</div>
     <p class="hint">${esc(t('drive.autoBackupHint'))}</p>
     <div class="sect">${esc(t('bridge.sectionTitle'))}</div>
     <div class="list">
@@ -3684,24 +3692,24 @@ async function viewSettings(v, top) {
       <div class="it"><span>${esc(t('bridge.lastRefresh'))}</span><b id="bridgeRefreshLine">${esc(bridgeRefreshText())}</b></div>
       <div class="it"><span>${esc(t('bridge.lastCommand'))}</span><b id="bridgeCmdLine">${esc(bridgeLastCommandText())}</b></div>
     </div>
-    <div class="row" style="margin-top:10px"><span>${esc(t('bridge.autoRefresh'))}</span><span class="sp"></span>${switchHtml(bridgeAutoRefreshEnabled() && !!driveToken(), 'bridgeAutoBtn', 'bridgeAutoToggle', !driveToken())}</div>
+    <div class="row mt"><span>${esc(t('bridge.autoRefresh'))}</span><span class="sp"></span>${switchHtml(bridgeAutoRefreshEnabled() && !!driveToken(), 'bridgeAutoBtn', 'bridgeAutoToggle', !driveToken())}</div>
     <p class="hint">${esc(t('bridge.autoRefreshHint'))}</p>
     <p class="hint" id="bridgeAutoOffLine" style="display:none"></p>
-    <div class="row" style="margin-top:10px;display:none" id="bridgeAutoOnRow"><button class="btn sm" data-act="bridgeAutoEnable">${esc(t('bridge.autoRefreshTurnOn'))}</button></div>
-    <div class="row" style="margin-top:10px"><button class="btn sm" data-act="checkBridge">${esc(t('bridge.checkCommands'))}</button><button class="btn pri sm" data-act="showMumax">${esc(t('bridge.button'))}</button></div>
+    <div class="row mt" style="display:none" id="bridgeAutoOnRow"><button class="btn sm" data-act="bridgeAutoEnable">${esc(t('bridge.autoRefreshTurnOn'))}</button></div>
+    <div class="row mt"><button class="btn sm" data-act="checkBridge">${esc(t('bridge.checkCommands'))}</button><button class="btn pri sm" data-act="showMumax">${esc(t('bridge.button'))}</button></div>
     <p class="muted" id="bridgeLine">${esc(bridgeLineText())}</p>
     <p class="hint" id="bridgeScopeLine" style="display:none"></p>
-    <div class="row" style="margin-top:10px;display:none" id="bridgeRelinkRow"><button class="btn sm" data-act="driveRelink">${esc(t('bridge.relinkGoogle'))}</button></div>
-    <details style="margin-top:8px"><summary>${esc(t('set.moreDetails'))}</summary>
-    <p class="muted" style="line-height:1.8">${esc(bridgeDescText())}</p>
+    <div class="row mt" style="display:none" id="bridgeRelinkRow"><button class="btn sm" data-act="driveRelink">${esc(t('bridge.relinkGoogle'))}</button></div>
+    <details class="mt-sm"><summary>${esc(t('set.moreDetails'))}</summary>
+    <p class="muted lh">${esc(bridgeDescText())}</p>
     <p class="hint">${esc(t('bridge.commandsHint'))}</p>
     <p class="hint">${esc(t('drive.onlyOneFile'))}</p>
     <p class="hint">${esc(t('drive.unverifiedNote'))}</p></details></section>
   <section class="card set-tpl"><h3>${esc(t('set.tplTitle'))}</h3>
-    <div class="hint" style="margin:-6px 0 10px">${esc(t('set.tplHint'))}</div>
-    <div class="row" style="margin-bottom:10px"><button class="btn sm" data-act="resetTpl">${esc(t('set.resetTpl'))}</button></div>
+    <div class="hint mb">${esc(t('set.tplHint'))}</div>
+    <div class="row mb"><button class="btn sm" data-act="resetTpl">${esc(t('set.resetTpl'))}</button></div>
     ${tplRows.map(([id, key, val]) => `<details class="tpl-item"><summary>${esc(t(key))} — <span class="muted">${tplPreview(val)}</span></summary><textarea id="${id}">${esc(val)}</textarea></details>`).join('')}
-    <div class="row" style="margin-top:10px"><span class="sp"></span><button class="btn pri" data-act="saveSettings">${esc(t('common.save'))}</button></div>
+    <div class="row mt"><span class="sp"></span><button class="btn pri" data-act="saveSettings">${esc(t('common.save'))}</button></div>
     <p class="hint">${esc(t('set.tplVars'))} {campaign} {campId} {campaignReceived} {campaignUsed} {campaignRemaining} {campaignDue} {customerTotalBalance} {customerTotalDue} {heldCarryForward}</p></section>
   <section class="card set-meta"><h3>${esc(t('p2.campaign'))} / ${esc(t('p2.metaBinding'))}</h3><div class="list">
     <div class="it"><span>${esc(t('p2.spendMatchMode'))}</span><b>${esc(spendModeLabel)}</b></div>
@@ -3710,13 +3718,13 @@ async function viewSettings(v, top) {
     ${conflictN ? `<div class="it"><span>${esc(t('p2.identityConflict'))}</span><b>${conflictN}</b></div>` : ''}
     </div>
     ${spendMode !== 'meta-id-only' ? `<p class="hint">${esc(t('p2.cutoverHint').replace('{bound}', String(cut ? cut.runningBound : boundN)).replace('{total}', String(cut ? cut.runningTotal : totalTxN)))}</p>
-    <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="btn pri sm" data-act="spendCutover" ${cutoverReady ? '' : 'disabled'}>${esc(t('p2.cutoverBtn'))}</button></div>` : ''}
-    <div class="row" style="margin-top:12px;flex-wrap:wrap">${unmatchedN ? `<button class="btn sm" data-act="unmatchedReview">${esc(t('p2.unmatched'))} (${unmatchedN})</button>` : ''}${migDone ? '' : `<button class="btn sm" data-act="migrationPreview">${esc(t('p2.migrationPreview'))}</button>${migSt && migSt.faisalDone ? '' : `<button class="btn sm" data-act="migrationApplyFaisal">${esc(t('p2.migrationApplyFaisal'))}</button>`}${migSt && migSt.shahinDone ? '' : `<button class="btn sm" data-act="migrationApplyShahin">${esc(t('p2.migrationApplyShahin'))}</button>`}`}</div>
+    <div class="row mt wrap"><button class="btn pri sm" data-act="spendCutover" ${cutoverReady ? '' : 'disabled'}>${esc(t('p2.cutoverBtn'))}</button></div>` : ''}
+    <div class="row mt wrap">${unmatchedN ? `<button class="btn sm" data-act="unmatchedReview">${esc(t('p2.unmatched'))} (${unmatchedN})</button>` : ''}${migDone ? '' : `<button class="btn sm" data-act="migrationPreview">${esc(t('p2.migrationPreview'))}</button>${migSt && migSt.faisalDone ? '' : `<button class="btn sm" data-act="migrationApplyFaisal">${esc(t('p2.migrationApplyFaisal'))}</button>`}${migSt && migSt.shahinDone ? '' : `<button class="btn sm" data-act="migrationApplyShahin">${esc(t('p2.migrationApplyShahin'))}</button>`}`}</div>
     ${migDone ? '' : `<p class="hint">${esc(t('p2.migrationHint'))}</p>`}</section>
   <section class="card diag-mini set-diag"><details><summary><b>${esc(t('diag.title'))}</b></summary>
-    <p class="muted" style="margin-top:10px;line-height:1.8" id="diagLine">${esc(diagLineText())}</p>
+    <p class="muted mt lh" id="diagLine">${esc(diagLineText())}</p>
     <div class="list">
-    <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.8.2')}</b></div>
+    <div class="it"><span>${esc(t('upd.currentVersion'))}</span><b>${esc(DriveUpdater ? DriveUpdater.APP_VERSION : '2.8.3')}</b></div>
     <div class="it"><span>Device ID</span><span><code>${esc(shortDevId)}</code> <button class="btn sm" data-act="copyDeviceId">${esc(t('set.copyId'))}</button></span></div>
     <div class="it"><span>${esc(t('sync.pendingLabel'))}</span><b>${esc(String(st.pending))}</b></div>
     ${lastSyncError ? `<div class="it"><span>${esc(t('sync.errorReason'))}</span><span style="text-align:right;word-break:break-word">${esc(lastSyncError)}</span></div>` : ''}
@@ -3724,7 +3732,7 @@ async function viewSettings(v, top) {
     <div class="it"><span>${esc(t('p2.auditSynced'))}</span><b>${(db.auditEvents||[]).length}</b></div>
     </div></details></section>
   <section class="card danger-zone span2"><h3>${esc(t('set.deleteAll'))}</h3>
-    <p class="muted" style="margin-top:0;line-height:1.8">${t('set.deleteAllBody').split('<br>')[0]}</p>
+    <p class="muted flush lh">${t('set.deleteAllBody').split('<br>')[0]}</p>
     <div class="row"><button class="btn danger" data-act="resetAll">${esc(t('set.deleteAllBtn'))}</button></div></section>
   </div>`;
   if (isElectron()) {
@@ -4073,7 +4081,7 @@ function receiptBodyHtml(r, receiptNo, ownerName) {
 /* কাস্টমারের পুরো ইনভয়েসের শরীর (মোডাল + PDF — একই HTML)। */
 function invoiceBodyHtml(inv) {
   const tot = inv.totals;
-  const table = inv.items.length ? `<table class="rc-table"><thead><tr><th>${esc(t('rc.itemDesc'))}</th><th>${esc(t('common.date'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th></tr></thead><tbody>${inv.items.map(it => `<tr><td>${esc(it.campaignLabel || it.note || (t('rc.payDesc') + (it.page ? ' — ' + it.page : '')))}</td><td>${esc(it.dateLabel)}</td><td class="r">${bdt(it.paid)}</td><td class="r">${usd(it.dollars)}</td><td class="r">${usd(it.used)}</td><td class="r ${negCls(it.remaining)}">${usd(it.remaining)}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">' + esc(t('inv.noTx')) + '</p>';
+  const table = inv.items.length ? `<table class="rc-table"><thead><tr><th>${esc(t('rc.itemDesc'))}</th><th>${esc(t('common.page'))}</th><th>${esc(t('common.date'))}</th><th class="r">${esc(t('cust.paid'))}</th><th class="r">${esc(t('tx.dollarsCol'))}</th><th class="r">${esc(t('tx.usedCol'))}</th><th class="r">${esc(t('tx.leftCol'))}</th><th>${esc(t('common.status'))}</th></tr></thead><tbody>${inv.items.map(it => `<tr><td>${esc(it.campaignLabel || it.note || t('rc.payDesc'))}</td><td>${esc(it.page || '—')}</td><td>${esc(it.dateLabel)}</td><td class="r">${bdt(it.paid)}</td><td class="r">${usd(it.dollars)}</td><td class="r">${usd(it.used)}</td><td class="r ${negCls(it.remaining)}">${it.due > 0 ? esc(t('status.Due')) + ' ' + usd(it.due) : usd(it.remaining)}</td><td>${esc(t('status.' + it.status))}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">' + esc(t('inv.noTx')) + '</p>';
   const totRows = [];
   if (inv.items.length > 1) totRows.push({ label: t('rc.subtotal'), value: bdt(tot.paid) });
   totRows.push({ label: t('inv.totalPaid'), value: bdt(tot.paid), bold: true });
@@ -4281,7 +4289,7 @@ function showInvoice(custId) {
   modal({
     title: t('inv.title') + ' — ' + c.name, wide: true, noFooter: true,
     body: `<div class="invoice">${invoiceBodyHtml(inv)}
-      <div class="row no-print" style="margin-top:14px"><button class="btn pri" data-act="invoicePdf" data-id="${c.id}">${ic('download')} ${esc(t('rc.pdf'))}</button><button class="btn" data-act="print">${ic('printer')} ${esc(t('inv.print'))}</button><button class="btn" data-act="editInvoiceText" data-id="${c.id}">${ic('edit')} ${esc(t('rc.editText'))}</button><button class="btn" data-m="close">${esc(t('common.close'))}</button></div>
+      <div class="row no-print" style="margin-top:14px"><button class="btn pri" data-act="invoicePdf" data-id="${c.id}">${ic('download')} ${esc(t('rc.pdf'))}</button><button class="btn" data-act="editInvoiceText" data-id="${c.id}">${ic('edit')} ${esc(t('rc.editText'))}</button><button class="btn" data-m="close">${esc(t('common.close'))}</button></div>
     </div>`
   });
 }
@@ -4648,12 +4656,38 @@ function openWaUrl(url) {
   else if (window.Capacitor) window.location.assign(url);
   else window.open(url, '_blank');
 }
+/* v2.8.3 — WhatsApp preview before send: number (selectable when
+   the customer has more than one valid number, e.g. Sahin's second
+   Page number in the note), campaign, message type (decided from
+   the selected campaign) and the full text. Nothing opens until
+   the user confirms — a wrong message is caught here, not in
+   WhatsApp. */
 function openWa(customerId, kind, txId) {
   const c=custById(customerId); if(!c) return;
-  const tx=txId?db.tx.find(x=>x.id===txId):null;
-  const url=C.waLink(db,c,kind||'',tx||undefined);
-  if(!url) return toast(t('cust.noPhone'),true);
-  openWaUrl(url);
+  let tx=txId?db.tx.find(x=>x.id===txId):null;
+  if (!tx && kind==='started') {
+    tx=db.tx.filter(x=>x.customerId===c.id).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))||String(b.createdAt||b.updatedAt||'').localeCompare(String(a.createdAt||a.updatedAt||'')))[0]||null;
+  }
+  const numbers=C.waNumbersFor ? C.waNumbersFor(c) : [];
+  if (!numbers.length) return toast(c.phone ? t('wa.invalidNumber') : t('cust.noPhone'),true);
+  const type=C.waTypeFor ? C.waTypeFor(db,c,kind||'',tx||undefined) : (kind||'update');
+  const msg=C.messageFor(db,c,kind||'',tx||undefined);
+  const campLabel=tx ? campLabelCode(tx) : '—';
+  modal({ title: t('wa.previewTitle') + ' — ' + c.name, wide: true,
+    saveLabel: t('wa.send'),
+    body: `<div class="list">
+      <div class="it"><span>${esc(t('p2.campaign'))}</span><b>${esc(campLabel)}</b></div>
+      <div class="it"><span>${esc(t('wa.type'))}</span><b>${esc(t('wa.type.'+type))}</b></div>
+    </div>
+    <div class="form mt"><label class="full">${esc(t('wa.number'))}${numbers.map((n,i)=>`<span class="row mt-sm"><input type="radio" name="waPhone" value="${esc(n.raw)}" ${i===0?'checked':''}><span>${esc(n.raw)} <small class="muted">(+${esc(n.number)})</small></span></span>`).join('')}</label>
+    <label class="full"><textarea readonly rows="8" style="white-space:pre-wrap">${esc(msg)}</textarea></label></div>`,
+    onSave: d => {
+      const phone=d.waPhone||numbers[0].raw;
+      const url=C.waLink(db,c,kind||'',tx||undefined,phone);
+      if(!url) { toast(t('wa.invalidNumber'),true); return false; }
+      openWaUrl(url);
+      return true;
+    } });
 }
 const actions = {
   /* v2.8.1 sortable headers: same column toggles asc/desc. */
@@ -4670,7 +4704,7 @@ const actions = {
      fund → ডলার লোডের ফর্ম)। রিপোর্ট/সেটিংসে FAB লুকানো থাকে। */
   fab: () => { const act = FAB_ACTIONS[view]; if (act && actions[act]) actions[act](); },
   toggleMargin: () => {
-    /* v2.8.2: on Campaigns the eye shows/hides the Margin COLUMN
+    /* v2.8.3: on Campaigns the eye shows/hides the Margin COLUMN
        (persisted in ui.showMarginColumn); on Dashboard/Reports it
        keeps masking/unmasking the profit figures as before. */
     if (view === 'tx') { ui.showMarginColumn = !ui.showMarginColumn; marginVisible = ui.showMarginColumn; }
@@ -4731,9 +4765,9 @@ const actions = {
   },
   wa: d => {
     const c = custById(d.id); if (!c) return;
-    if (!d.tx) {
+    if (!d.tx && d.kind!=='started') {
       const campaigns=db.tx.filter(tx=>tx.customerId===d.id);
-      if (campaigns.length>1) return campaignPicker(d.id,'wa',d.kind||'update');
+      if (campaigns.length>1) return campaignPicker(d.id,'wa',d.kind||'');
       if (campaigns.length===1) return openWa(d.id,d.kind||'',campaigns[0].id);
     }
     openWa(d.id,d.kind||'',d.tx||'');
@@ -4918,7 +4952,7 @@ const actions = {
     if (!(b > 0) || m < 0 || m >= 100) return toast(t('set.invalidRate'), true);
     const old = { baseRate: s.baseRate, marginPct: s.marginPct, lowFundUsd: s.lowFundUsd, lowBalanceUsd: s.lowBalanceUsd, ownerName: s.ownerName, theme: s.theme, reportTime: Report.reportTime(db), syncIntervalHours: Report.syncIntervalHours(db), templates: JSON.stringify(s.templates || {}) };
     Object.assign(s, { baseRate: b, marginPct: m, lowFundUsd: +$('#sLow').value || 0, lowBalanceUsd: +$('#sLowB').value || 0, ownerName: $('#sOwner').value.trim(), theme: $('#sTheme').value, reportTime: Report.parseReportTime($('#sReportTime').value), syncIntervalHours: Report.parseSyncIntervalHours($('#sSyncInterval').value) });
-    s.templates = { update: $('#tUp').value, due: $('#tDue').value, paused: $('#tPa').value, lowbalance: $('#tLow').value, started: $('#tSt').value };
+    s.templates = { update: $('#tUp').value, due: $('#tDue').value, paused: $('#tPa').value, lowbalance: $('#tLow').value, started: $('#tSt').value, completed: ($('#tCo')||{}).value || C.DEFAULT_TEMPLATES.completed, carryforward: ($('#tCf')||{}).value || C.DEFAULT_TEMPLATES.carryforward };
     commit(t('set.savedSettings'));
     scheduleDailyReport(); /* v2.3.0 Phase 2 (H1): রিপোর্টের সময় বদলালে টাইমার আবার বসে */
     scheduleIntervalCheck(); /* v2.3.1 (H1): ইন্টারভাল বদলালে চেকের টাইমার আবার বসে */

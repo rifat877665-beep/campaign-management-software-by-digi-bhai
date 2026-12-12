@@ -114,13 +114,13 @@ check('invoice: buildInvoice + view + Settings (text/logo) + profile Print opens
   assert.ok(appSrc.includes('function showInvoice(custId)'), 'showInvoice exists');
   assert.ok(appSrc.includes('invoice: d => showInvoice(d.id)'), 'invoice action exists');
   assert.ok(appSrc.includes('data-act="invoice"'), 'profile Print button opens the invoice');
-  assert.ok(appSrc.includes("data-act=\"print\""), 'a Print action still exists (inside the invoice view)');
+  assert.ok(!appSrc.includes('data-act="print"'), 'v2.8.3 Print Invoice removed (Download PDF kept)');
   assert.ok(appSrc.includes('id="sInvText"'), 'Settings has the invoice text field');
   assert.ok(appSrc.includes('id="invLogoInput"'), 'Settings has the invoice logo file input');
   assert.ok(appSrc.includes('saveInvoiceSettings'), 'invoice settings save action exists');
   assert.ok(appSrc.includes("data-act=\"invLogoUpload\"") && appSrc.includes("data-act=\"invLogoDefault\"") && appSrc.includes("data-act=\"invLogoRemove\""), 'logo upload / default logo / no logo buttons exist');
   assert.ok(appSrc.includes('function invoiceLogoSrc('), 'invoice logo source helper exists (v2.5.8: optional value param for receipt drafts)');
-  assert.ok(appSrc.includes("t('inv.print')"), 'invoice Print button uses inv.print');
+  assert.ok(appSrc.includes('data-act="invoicePdf"'), 'invoice Download PDF button exists');
   assert.ok(cssSrc.includes('.invoice'), 'invoice styles exist');
   assert.ok(cssSrc.includes('@media print'), 'print rules exist');
   for (const k of ['inv.title', 'inv.number', 'inv.billTo', 'inv.from', 'inv.items', 'inv.totalPaid', 'inv.totalDollars', 'inv.totalUsed', 'inv.remaining', 'inv.due', 'inv.noTx', 'inv.print', 'set.invTitle', 'set.invDesc', 'set.invTextLabel', 'set.invLogoLabel', 'set.invLogoDefault', 'set.invLogoUpload', 'set.invLogoRemove', 'set.invLogoCurrent', 'set.invSaved', 'set.invLogoInvalid']) {

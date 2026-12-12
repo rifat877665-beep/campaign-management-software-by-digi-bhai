@@ -115,11 +115,14 @@
       if (asciiOnly(d.phone || '')) rows.push({ t: 'Phone: ' + asciiOnly(d.phone), s: 11 });
       rows.push({ t: '', s: 11 });
       (d.items || []).forEach(function (it) {
-        rows.push({ t: asciiOnly(it.dateISO || it.dateLabel || '') + '  |  Paid ' + bdt(it.paid) + '  |  Received ' + money(it.dollars) + '  |  Used ' + money(it.used) + '  |  Left ' + money(it.remaining) + '  |  ' + asciiOnly(it.status || ''), s: 10 });
+        rows.push({ t: asciiOnly(it.campId || '') + '  |  ' + asciiOnly(it.dateISO || it.dateLabel || '') + (asciiOnly(it.page || '') ? '  |  Page: ' + asciiOnly(it.page) : '') + '  |  Paid ' + bdt(it.paid) + '  |  Received ' + money(it.dollars) + '  |  Used ' + money(it.used) + '  |  ' + ((it.due || 0) > 0 ? 'Due ' + money(it.due) : 'Left ' + money(it.remaining)) + '  |  ' + asciiOnly(it.status || ''), s: 10 });
       });
       rows.push({ t: '', s: 11 });
       var tot = d.totals || {};
-      rows.push({ t: 'Total paid: ' + bdt(tot.paid) + '   Received: ' + money(tot.dollars) + '   Used: ' + money(tot.used) + '   Remaining: ' + money(tot.remaining), s: 11, b: true });
+      /* v2.8.3: fallback shows the D6 three figures separately —
+         remaining is never the net of surplus minus Due. */
+      rows.push({ t: 'Total paid: ' + bdt(tot.paid) + '   Received: ' + money(tot.dollars) + '   Used: ' + money(tot.used), s: 11, b: true });
+      rows.push({ t: 'Remaining balance: ' + money(d.customerRemaining != null ? d.customerRemaining : tot.customerRemaining) + '   Overall Due: ' + money(d.overallDue || 0) + '   Carry Forward held: ' + money(d.heldCarryForward || 0), s: 11, b: true });
     } else {
       rows.push({ t: 'Receipt: ' + asciiOnly(doc.receiptNo || ''), s: 12, b: true });
       rows.push({ t: 'Date: ' + asciiOnly(d.dateISO || d.dateLabel || ''), s: 11 });
@@ -130,7 +133,8 @@
       rows.push({ t: 'Paid (BDT): ' + bdt(d.paid), s: 11 });
       rows.push({ t: 'Received: ' + money(d.dollars), s: 11 });
       rows.push({ t: 'Used: ' + money(d.used), s: 11 });
-      rows.push({ t: 'Remaining: ' + money(d.remaining), s: 11 });
+      rows.push({ t: (d.campaignDue > 0 ? 'Campaign Due: ' + money(d.campaignDue) : 'Campaign remaining: ' + money(d.campaignRemaining != null ? d.campaignRemaining : d.remaining)), s: 11 });
+      rows.push({ t: 'Remaining balance: ' + money(d.customerRemaining != null ? d.customerRemaining : d.remaining) + '   Overall Due: ' + money(d.overallDue || 0) + '   Carry Forward held: ' + money(d.heldCarryForward || 0), s: 11 });
       rows.push({ t: 'Status: ' + asciiOnly(d.status || ''), s: 11 });
     }
     var y = 56;

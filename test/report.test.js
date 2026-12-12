@@ -65,9 +65,10 @@ function mkTx(db, c, o) {
   // সারি: অবশিষ্ট কম থেকে বেশি (সবচেয়ে জরুরি আগে)।
   assert.deepStrictEqual(rows.map(r => r.c.name), ['DueCust', 'NoTx', 'Low400', 'Low499', 'Edge500', 'OkCust']);
   // WhatsApp টেমপ্লেটের kind: Due → due, কম → lowbalance, বাকি → update।
-  assert.strictEqual(Report.waKindForRow(byName.DueCust), 'due');
-  assert.strictEqual(Report.waKindForRow(byName.Low499), 'lowbalance');
-  assert.strictEqual(Report.waKindForRow(byName.OkCust), 'update');
+  // v2.8.3: customer rows never pre-decide — generic, type after campaign pick
+  assert.strictEqual(Report.waKindForRow(byName.DueCust), '');
+  assert.strictEqual(Report.waKindForRow(byName.Low499), '');
+  assert.strictEqual(Report.waKindForRow(byName.OkCust), '');
   // কনফিগার করা সীমা মানা হয়: সীমা $১০ হলে $৮-ও কম।
   db.settings.lowBalanceUsd = 10;
   const rows10 = Report.balanceRows(db, C);
@@ -104,10 +105,8 @@ function mkTx(db, c, o) {
     ['DueBig:due', 'DueSmall:due', 'LowCust:low', 'PaceCust:pacing', 'StallCust:stalled'],
     'Due (bigger $ first) > low > pacing > stalled; fresh/settled/no-tx customers stay out');
   assert.strictEqual(items.filter(i => i.c.name === 'DueBig').length, 1, 'one item per customer even with several reasons');
-  assert.strictEqual(Report.waKindForItem(items[0]), 'due');
-  assert.strictEqual(Report.waKindForItem(items[2]), 'lowbalance');
-  assert.strictEqual(Report.waKindForItem(items[3]), 'update');
-  assert.strictEqual(Report.waKindForItem(items[4]), 'update');
+  assert.strictEqual(Report.waKindForItem(items[0]), '');
+  assert.strictEqual(Report.waKindForItem(items[2]), '');
   assert.ok(!items.some(i => i.c.name === 'FreshCust'), 'a 1-day-old zero-spend tx is not stalled');
   assert.ok(!items.some(i => i.c.name === 'SettledCust'), 'Settled is not low balance');
   assert.ok(!items.some(i => i.c.name === 'NoTxCust'), 'no tx means nothing to warn about');

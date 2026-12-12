@@ -215,7 +215,7 @@ check('Dashboard Additional Profit section: total + applied + outstanding, eye-m
   assert.ok(dash.includes('profitVisible'), 'section amounts are masked by default');
   assert.ok(dash.includes('masked-val'), 'masked amounts use the masked-val class');
   assert.ok(appSrc.includes('toggleProfit: () => { profitVisible = !profitVisible; render(); }'), 'toggleProfit flips profitVisible like toggleMargin');
-  assert.ok(appSrc.includes('profitVisible = false; lastView = view;') || appSrc.includes('marginVisible = false; profitVisible = false; lastView = view;') || appSrc.includes('marginVisible = false; profitVisible = false; profitExpanded = false; lastView = view;') || appSrc.includes('marginVisible = false; profitVisible = false; profitExpanded = false; fundSubTab = \'loads\'; lastView = view;'), 'leaving a page hides the Additional Profit again (v2.5.7 item 8 also collapses the details)');
+  assert.ok(appSrc.includes('profitVisible = false; lastView = view;') || appSrc.includes('marginVisible = false; profitVisible = false; lastView = view;') || appSrc.includes('marginVisible = false; profitVisible = false; profitExpanded = false; lastView = view;') || appSrc.includes('marginVisible = false; ui.showMarginColumn = false; profitVisible = false; profitExpanded = false; fundSubTab = \'loads\'; lastView = view;'), 'leaving a page hides the Additional Profit again (v2.5.7 item 8 also collapses the details)');
 });
 
 /* ---------- 3. One Completed status: no Settled pseudo-option, no edit lock ---------- */

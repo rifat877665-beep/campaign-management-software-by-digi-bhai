@@ -87,7 +87,7 @@ check('282.5 Used bar fixed standard width + uniform action buttons', () => {
 });
 
 check('282.6 Activity log always open fixed-height; diagnostics jargon removed', () => {
-  assert.ok(appSrc.includes('class="list list-scroll audit-scroll"'), 'activity list is the scroll area');
+  assert.ok(appSrc.includes('class="list list-scroll audit-scroll mt"'), 'activity list is the scroll area');
   assert.ok(!appSrc.includes('audit-summary'), 'no collapsed activity fold');
   assert.ok(css.includes('#auditList.audit-scroll{height:320px;max-height:320px;overflow-y:auto'), 'fixed 320px internal scroll');
   assert.ok(appSrc.includes('restoreScrollGuarded'), 'Settings scroll guard preserved');
@@ -137,17 +137,17 @@ check('282.8 records needing review: duplicate copies classified, nothing delete
   assert.ok(appSrc.includes('conflictsLabelText()') && appSrc.includes('conflictsHintText()'), 'label/hint wired in Settings');
 });
 
-check('282.9 clean version 2.8.2 / code 44, no fix marker anywhere in UI', () => {
-  assert.strictEqual(DU.APP_VERSION, '2.8.2');
-  assert.strictEqual(DU.APP_VERSION_CODE, 44);
+check('282.9 clean version 2.8.3 / code 45, no fix marker anywhere in UI', () => {
+  assert.strictEqual(DU.APP_VERSION, '2.8.3');
+  assert.strictEqual(DU.APP_VERSION_CODE, 45);
   assert.strictEqual(DU.BUILD_MARKER, '', 'BUILD_MARKER empty');
-  assert.ok(html.includes('Version 2.8.2</small>'), 'sidebar version clean');
+  assert.ok(html.includes('Version 2.8.3</small>'), 'sidebar version clean');
   assert.ok(!html.includes('· fix'), 'no fix text in index.html');
   assert.ok(!appSrc.includes('BUILD_MARKER'), 'app.js never appends a marker');
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '2.8.2');
+  assert.strictEqual(pkg.version, '2.8.3');
   const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-  assert.ok(gradle.includes('versionCode 44') && gradle.includes('versionName "2.8.2"'), 'gradle 44 / 2.8.2');
+  assert.ok(gradle.includes('versionCode 45') && gradle.includes('versionName "2.8.3"'), 'gradle 44 / 2.8.2');
 });
 
 console.log('ui-fix-282 tests passed (' + passed + ' checks)');

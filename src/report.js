@@ -235,7 +235,9 @@
      lowbalance, বাকিদের আপডেট (core.js-এর messageFor/waLink-ই
      টেক্সট বানায়)। */
   function waKindForRow(row) {
-    return row.due ? 'due' : (row.low ? 'lowbalance' : 'update');
+    /* v2.8.3: customer-total rows must NOT pre-decide the type —
+       '' = generic; core decides after campaign selection. */
+    return '';
   }
 
   /* ---------- Q4: সকালের সারাংশ (Needs-attention কিউ-এর বর্ধিত রূপ) ----------
@@ -245,7 +247,7 @@
      লেনদেন আগে)। */
   var KIND_RANK = { due: 0, low: 1, pacing: 2, stalled: 3 };
   function waKindForItem(it) {
-    return it.kind === 'due' ? 'due' : (it.kind === 'low' ? 'lowbalance' : 'update');
+    return ''; /* v2.8.3 generic — type after campaign selection */
   }
 
   function morningItems(db, core, todayISO) {
