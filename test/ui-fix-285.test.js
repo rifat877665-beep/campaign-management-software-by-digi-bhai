@@ -63,5 +63,5 @@ assert.strictEqual(Model.lifecycleOf({status:'Pending'}),'Paused');n++;
 /* 8 profile scope label */
 ok(js.includes("t('profile.usedScopeAll')")&&js.includes("t('profile.scopeNote')"),'profile scope label in UI');
 /* version clean */
-ok(JSON.parse(fs.readFileSync('package.json','utf8')).version==='2.8.8','package 2.8.7');
+ok(JSON.parse(fs.readFileSync('package.json','utf8')).version==='2.8.9','package 2.8.7');
 console.log('ui-fix-285 PASS',n);

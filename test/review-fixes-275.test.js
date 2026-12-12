@@ -89,9 +89,9 @@ check('275.10 bridge add_fund_credit executes (mechanism healthy)', () => {
   assert.strictEqual(Core.fundSummary(db).credit, 2);
 });
 check('275.11 version 2.8.2 / code 44', () => {
-  assert.ok(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8').includes('"version": "2.8.8"'));
-  assert.ok(fs.readFileSync(path.join(REPO, 'src/drive-updater.js'), 'utf8').includes('APP_VERSION_CODE = 50'));
-  assert.ok(fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8').includes('versionCode 50'));
+  assert.ok(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8').includes('"version": "2.8.9"'));
+  assert.ok(fs.readFileSync(path.join(REPO, 'src/drive-updater.js'), 'utf8').includes('APP_VERSION_CODE = 51'));
+  assert.ok(fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8').includes('versionCode 51'));
 });
 
 

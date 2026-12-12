@@ -65,7 +65,7 @@ function expense(id, extra) {
   const u1 = expense('expense-2', { idempotencyKey: '', payloadHash: '' });
   const u2 = expense('expense-2', { idempotencyKey: '', payloadHash: '', createdAt: '2026-12-12T01:00:00.000Z', actor: { ...PHONE } });
   ok(Sync.appendOnlyContentKey(u1) !== Sync.appendOnlyContentKey(u2), 'unkeyed record: createdAt/actor stay content');
-  eq(Sync.appendOnlyMergeDecision('expenseEvents', u1, u2).action, 'same', 'v2.8.8: unkeyed same-id identical money reconciles (metadata only)');
+  eq(Sync.appendOnlyMergeDecision('expenseEvents', u1, u2).action, 'same', 'v2.8.9: unkeyed same-id identical money reconciles (metadata only)');
 
   /* Same key + same payloadHash, diverged non-payload metadata = same event. */
   const d1 = expense('expense-1', { totalBeforeUsd: 0, totalAfterUsd: 2.5 });
@@ -280,7 +280,7 @@ function executeCommands(db, actor, nowBase) {
     eq(cloudExpenses.length, 11, 'cloud holds each expense once');
   }
 
-  /* ===== genuine conflict: parked for review, pending clears (v2.8.8) ===== */
+  /* ===== genuine conflict: parked for review, pending clears (v2.8.9) ===== */
   {
     const mock = makeMockFirebase();
     const adapter = FB.createAdapter(mock.modules);
@@ -298,7 +298,7 @@ function executeCommands(db, actor, nowBase) {
     Sync.markChanged(db, 'expenseEvents', 'expense-good');
     Sync.markChanged(db, 'customers', 'c1');
     const r = await Sync.syncNow(db, adapter);
-    eq(r.ok, true, 'v2.8.8: genuine conflict parked, sync completes');
+    eq(r.ok, true, 'v2.8.9: genuine conflict parked, sync completes');
     eq(r.partial, false, 'not partial');
     eq(r.pending, 0, 'pending clears');
     eq(db.syncMeta.outbox.length, 0, 'outbox empty');

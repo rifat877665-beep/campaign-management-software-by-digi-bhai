@@ -486,15 +486,15 @@ chk('272-20 Item D edges: source deleted -> counted once; source flipped back to
   approx(s3.remaining, 55.25, 'mixed sources: remaining is the new campaign unspent $55.25');
 });
 
-chk('272-12 version is 2.8.8 / code 50 everywhere it matters (v2.7.4 bump)', () => {
+chk('272-12 version is 2.8.9 / code 51 everywhere it matters (v2.7.4 bump)', () => {
   const DriveUpdater = require('../src/drive-updater.js');
-  assert.strictEqual(DriveUpdater.APP_VERSION, '2.8.8');
-  assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 50);
+  assert.strictEqual(DriveUpdater.APP_VERSION, '2.8.9');
+  assert.strictEqual(DriveUpdater.APP_VERSION_CODE, 51);
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '2.8.8');
+  assert.strictEqual(pkg.version, '2.8.9');
   const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-  assert.ok(gradle.includes('versionCode 50'), 'gradle versionCode 50');
-  assert.ok(gradle.includes('versionName "2.8.8"'), 'gradle versionName 2.8.1');
+  assert.ok(gradle.includes('versionCode 51'), 'gradle versionCode 51');
+  assert.ok(gradle.includes('versionName "2.8.9"'), 'gradle versionName 2.8.1');
 });
 
 /* v2.7.2 (Item D) — ROOT-CAUSE REVISION (user 10 Dec 2026 ~07:28:

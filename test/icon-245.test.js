@@ -161,15 +161,15 @@ async function skip(name, reason) { results.push('SKIP ' + name + ' — ' + reas
     assert.strictEqual(opaque, 0, 'right-edge band has ' + opaque + ' opaque pixels (cut artwork?)');
   });
   // F. Version.
-  await check('F1 version is 2.8.8 / code 50 everywhere it matters', async () => {
+  await check('F1 version is 2.8.9 / code 51 everywhere it matters', async () => {
     const DU = require(path.join(SRC, 'drive-updater.js'));
-    assert.strictEqual(DU.APP_VERSION, '2.8.8');
-    assert.strictEqual(DU.APP_VERSION_CODE, 50);
+    assert.strictEqual(DU.APP_VERSION, '2.8.9');
+    assert.strictEqual(DU.APP_VERSION_CODE, 51);
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-    assert.strictEqual(pkg.version, '2.8.8');
+    assert.strictEqual(pkg.version, '2.8.9');
     const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-    assert.ok(gradle.includes('versionCode 50'));
-    assert.ok(gradle.includes('versionName "2.8.8"'));
+    assert.ok(gradle.includes('versionCode 51'));
+    assert.ok(gradle.includes('versionName "2.8.9"'));
   });
 
   console.log(results.join('\n'));
