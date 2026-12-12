@@ -1,5 +1,15 @@
 # CHANGELOG_FIXES.md — v2.7.5 (অটো-স্ক্রল + ফান্ড ট্যাব + সিগনেচার-সিল + Dashboard Need এক হিসাব)
 
+## v2.8.8 — Sync conflict জরুরি fix: pending আটকে থাকা শেষ (12 Dec 2026)
+
+**আগের সংস্করণ:** v2.8.7। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.8.8 / Android versionCode 50 (কোনো build marker নেই)।
+
+- **Sync error fix:** একই append-only record PC+phone দুই ডিভাইসে তৈরি হলে metadata (actor/সময়/totalBefore/payloadHash) আলাদা হলেও টাকার হিসাব এক হলে এখন একই record বলে মিলিয়ে নেওয়া হয় — pending আটকে থাকে না।
+- টাকার অঙ্ক সত্যিই আলাদা হলে record-টি review-এর জন্য রাখা হয় (দুই copy-ই সংরক্ষিত, cloud-এর হিসাব বদলায় না), কিন্তু পুরো sync আটকায় না এবং pending clear হয়।
+- হিসাব/UI বদলায়নি। Portable build নেই।
+
+---
+
 > **শাখা:** `dev/v2.7.5` (ভিত্তি `dev/v2.7.4` `fc6876a`)। **কোড কমিট:** `882874e`। **সংস্করণ সর্বত্র:** 2.7.5 / Android versionCode 39। **GitHub-এ push করা হয়নি, Release বানানো হয়নি** — ব্যবহারকারীর অনুমতি ছাড়া হবে না।
 
 ## ১. অটো-স্ক্রল — মূল কারণ ও ফিক্স (`src/app.js`, `src/drive-bridge.js`)

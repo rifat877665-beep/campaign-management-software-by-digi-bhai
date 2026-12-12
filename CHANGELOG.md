@@ -4,6 +4,16 @@
 
 ---
 
+## v2.8.8 — Sync conflict জরুরি fix: pending আটকে থাকা শেষ (12 Dec 2026)
+
+**আগের সংস্করণ:** v2.8.7। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.8.8 / Android versionCode 50 (কোনো build marker নেই)।
+
+- **Sync error fix:** একই append-only record PC+phone দুই ডিভাইসে তৈরি হলে metadata (actor/সময়/totalBefore/payloadHash) আলাদা হলেও টাকার হিসাব এক হলে এখন একই record বলে মিলিয়ে নেওয়া হয় — pending আটকে থাকে না।
+- টাকার অঙ্ক সত্যিই আলাদা হলে record-টি review-এর জন্য রাখা হয় (দুই copy-ই সংরক্ষিত, cloud-এর হিসাব বদলায় না), কিন্তু পুরো sync আটকায় না এবং pending clear হয়।
+- হিসাব/UI বদলায়নি। Portable build নেই।
+
+---
+
 ## v2.8.7 — Sync error জরুরি fix: undefined deviceName (12 Dec 2026)
 
 **আগের সংস্করণ:** v2.8.6। **অ্যাপ আইডি:** `com.digibhai.campaignmanager` (একই)। **সংস্করণ সর্বত্র:** 2.8.7 / Android versionCode 49 (কোনো build marker নেই)।

@@ -61,14 +61,14 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const APP_VERSION = '2.8.7';
+  const APP_VERSION = '2.8.8';
   /* v2.3.3 (B): Android versionCode — build.gradle-এর versionCode-এর
      সঙ্গে মিলিয়ে রাখতে হবে (এখন 45, v2.8.3)। বুটে এই কোডের সঙ্গে
      localStorage-এর `cmsdb_last_version_code` মার্কার মেলানো হয় —
      না মিললে ফোনে একবার আবার লগইন করতে হয় (sync-firebase.js-এর
      shouldForceRelogin দেখুন)। শুধু ফোনের (Capacitor) পথে ব্যবহৃত হয়;
      PC (Electron) এই কোড দেখে না। */
-  const APP_VERSION_CODE = 49;
+  const APP_VERSION_CODE = 50;
   /* v2.8.3: no build marker — the version shown anywhere is the
      clean release version only. */
   const BUILD_MARKER = '';

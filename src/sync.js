@@ -111,6 +111,62 @@
       typeof a.payloadHash === 'string' && a.payloadHash &&
       a.payloadHash === b.payloadHash);
   }
+  /* v2.8.8: money identity, independent of execution metadata.
+     The v2.8.7 live stuck batch (pending 23, first
+     expenseEvents/expense-vaqfcy1s4303w) proved payloadHash alone
+     is not enough: dual PC+phone execution can produce the same
+     financial event with a different hash when a hash input is
+     device-state-derived (expense delta from a differing
+     totalBefore, audit oldValue, lotSequence-adjacent fields).
+     Two same-id copies whose MONEY fields are identical are the
+     same record — actor/createdAt/totalBefore/note/payloadHash
+     differences are metadata, never a reason to stick the outbox.
+     A differing money field is a genuine conflict (parked for
+     review by syncNow, never blocking the rest of sync). */
+  const MONEY_FIELDS = {
+    deposits: ['campaignId', 'customerId', 'kind', 'date', 'paidBdt', 'marginPct', 'marginBdt', 'netBdt', 'rate', 'dollars', 'sourceCampaignId', 'sourceLotId', 'sourceDepositId', 'supersedesDepositId', 'reversesDepositId', 'adjustsDepositId'],
+    expenseEvents: ['campaignId', 'customerId', 'date', 'kind', 'amountUsd', 'metaCampaignId', 'metaAdAccountId', 'metaDailyTotalUsd', 'dedupKey', 'reversesEventId', 'adjustsEventId'],
+    expenseAllocations: ['expenseEventId', 'campaignId', 'depositLotId', 'kind', 'amountUsd', 'basisPaidBdt', 'basisMarginBdt', 'basisNetBdt'],
+    unmatchedExpenses: ['expenseDate', 'amountUsd', 'metaCampaignId', 'metaAdAccountId', 'dedupKey', 'dailyTotalUsd', 'metaDailyTotalUsd'],
+    auditEvents: ['action', 'entityType', 'entityId', 'customerId', 'campaignId', 'newValue']
+  };
+  function moneyValue(v) {
+    if (v === undefined || v === null || v === '') return '';
+    if (typeof v === 'number') return Number.isFinite(v) ? Math.round(v * 10000) / 10000 : String(v);
+    if (typeof v === 'object') return stableStringify(v);
+    return String(v);
+  }
+  function moneySignature(type, rec) {
+    const fields = MONEY_FIELDS[type];
+    if (!fields || !rec) return null;
+    const out = {};
+    for (const f of fields) out[f] = moneyValue(rec[f]);
+    return stableStringify(out);
+  }
+  function sameMoneyRecord(type, a, b) {
+    if (!a || !b || !a.id || a.id !== b.id) return false;
+    const ka = typeof a.idempotencyKey === 'string' ? a.idempotencyKey : '';
+    const kb = typeof b.idempotencyKey === 'string' ? b.idempotencyKey : '';
+    /* Both keyed but different keys = different claimed identity,
+       even if the money happens to match — genuine review. One
+       side unkeyed (legacy copy) may still reconcile on money. */
+    if (ka && kb && ka !== kb) return false;
+    const sa = moneySignature(type, a), sb = moneySignature(type, b);
+    if (sa && sa === sb) return true;
+    /* Set-total dual execution: the same command reached the same
+       totalAfter on both devices, but amountUsd/totalBeforeUsd
+       differ because the devices started from different totals.
+       The money OUTCOME is identical and the record id is one, so
+       it can never double-count. */
+    if (type === 'expenseEvents' && /total/.test(String(a.kind || '')) && ka && ka === kb &&
+        a.campaignId === b.campaignId && a.date === b.date && a.kind === b.kind &&
+        String(a.metaCampaignId || '') === String(b.metaCampaignId || '') &&
+        String(a.metaAdAccountId || '') === String(b.metaAdAccountId || '') &&
+        String(a.dedupKey || '') === String(b.dedupKey || '') &&
+        moneyValue(a.totalAfterUsd) !== '' &&
+        moneyValue(a.totalAfterUsd) === moneyValue(b.totalAfterUsd)) return true;
+    return false;
+  }
   function transitionRank(type, rec) {
     if (type === 'deposits') return (rec.status && rec.status !== 'active') ? 1 : 0;
     if (type === 'unmatchedExpenses') return (rec.status && rec.status !== 'pending') ? 1 : 0;
@@ -184,6 +240,16 @@
       /* Rank differs = one side progressed: report 'transition' so
          the push layer writes the progressed copy (or skips the
          stale one) instead of skipping both as already-synced. */
+      return { action: lr !== rr ? 'transition' : 'same', record, kept: winner === remote ? 'remote' : 'local' };
+    }
+    /* v2.8.8: identical money (see sameMoneyRecord) reconciles as
+       the same record even when payloadHash/metadata diverged.
+       Divergent transition outcome still conflicts above. */
+    if (!divergentOutcome && sameMoneyRecord(type, local, remote)) {
+      const lr = transitionRank(type, local), rr = transitionRank(type, remote);
+      const winner = lr !== rr ? (rr > lr ? remote : local) : newer;
+      const record = { ...winner, updatedAt: lt > rt ? lt : rt };
+      if (type === 'unmatchedExpenses') record.auditEventIds = unionIds(local.auditEventIds, remote.auditEventIds);
       return { action: lr !== rr ? 'transition' : 'same', record, kept: winner === remote ? 'remote' : 'local' };
     }
     /* Deterministic winner (smaller content key) so every device
@@ -311,6 +377,7 @@
     for (const c of rows) {
       const dup = !!(c && c.local && c.remote && c.reason !== 'append-only-tombstone-refused' &&
         (sameIdempotentRecord(c.local, c.remote) ||
+         sameMoneyRecord(c.type, c.local, c.remote) ||
          appendOnlyContentKey(c.local) === appendOnlyContentKey(c.remote)));
       if (dup) duplicates++; else genuine++;
     }
@@ -536,31 +603,41 @@
       pruneOutbox(db);
     }
     const since = m.lastPulledAt || null;
-    /* A genuine append-only conflict found by the pre-pull merge
-       stays pending for human review — it is not pushed (the merged
-       display winner would look 'same' to the cloud) and the cycle
-       is partial, never fake-synced. */
+    /* v2.8.8: a genuine append-only conflict (differing money) is
+       PARKED for human review — both copies stay preserved in
+       appendOnlyConflicts, the cloud copy is the display record,
+       and the record leaves the outbox so it can never block the
+       whole sync or stick pending forever (live pending-23). It
+       is not pushed: cloud history is never overwritten. The
+       conflict count still surfaces in Settings/status. */
     const outboxKeys = new Set((m.outbox || []).map(o => o.type + ':' + o.id));
     const mergeConflicts = (Array.isArray(m.appendOnlyConflicts) ? m.appendOnlyConflicts : [])
       .filter(c => outboxKeys.has(c.type + ':' + c.id));
     const mergeConflictKeys = new Set(mergeConflicts.map(c => c.type + ':' + c.id));
+    for (const c of mergeConflicts) {
+      const colArr = db[c.type] || [];
+      const idx = colArr.findIndex(r => r.id === c.id);
+      if (idx >= 0 && c.remote && c.remote.id === c.id) colArr[idx] = { ...c.remote };
+    }
+    if (mergeConflicts.length) {
+      clearOutbox(db, mergeConflicts.map(c => ({ type: c.type, id: c.id })));
+    }
     const pending = pendingChanges(db);
     pending.changes = pending.changes.filter(c => !mergeConflictKeys.has(c.type + ':' + c.record.id));
     let pushRes = null;
     try {
       if (pending.changes.length || pending.tombstones.length) {
         pushRes = await adapter.push(pending.changes, pending.tombstones);
-        /* v2.8.1 per-record isolation: a genuinely conflicting or
-           failed record stays in the outbox (with its error recorded
-           below) and NEVER blocks the rest of the batch. Same-record
+        /* v2.8.8 per-record isolation: a FAILED record stays in
+           the outbox; a genuinely conflicting record is parked for
+           review (below) and leaves the outbox. Neither blocks the
+           rest of the batch. Same-record
            skips (skippedSame — the other device already pushed the
            identical deterministic record) and stale-transition skips
            clear like a successful push: the cloud already holds the
            record, so there is nothing left to send. */
-        const keep = new Set([
-          ...((pushRes && pushRes.conflicts) || []),
-          ...((pushRes && pushRes.failed) || [])
-        ].map(x => x.type + ':' + x.id));
+        const keep = new Set(((pushRes && pushRes.failed) || [])
+          .map(x => x.type + ':' + x.id));
         clearOutbox(db, pending.changes
           .filter(c => !keep.has(c.type + ':' + c.record.id))
           .map(c => ({ type: c.type, id: c.record.id })));
@@ -588,17 +665,20 @@
       if (hasRemoteData(remote) && pushRes && (pushRes.conflicts || []).length) {
         mergeDb(db, remote);
         pruneOutbox(db);
-        /* A push-conflicted record stays pending for human review:
-           the pull merge's deterministic display winner must not
-           silently replace the local copy and let the next retry
-           clear it as "same". Restore the local copy (the conflict
-           entry above preserves both sides); it keeps conflicting
-           — isolated — until a human resolves it. */
+        /* v2.8.8: push-conflicted record is parked for review —
+           cloud copy is the display record, the divergent local
+           copy is preserved in the conflict entry above, and the
+           outbox entry is already cleared so pending cannot stick. */
         for (const pc of ((pushRes && pushRes.conflicts) || [])) {
           const colArr = db[pc.type] || [];
           const idx = colArr.findIndex(r => r.id === pc.id);
-          if (idx >= 0 && pc.incoming) colArr[idx] = { ...pc.incoming };
+          if (idx >= 0 && pc.existing) colArr[idx] = { ...pc.existing };
         }
+      }
+      for (const pc of ((pushRes && pushRes.conflicts) || [])) {
+        const colArr = db[pc.type] || [];
+        const idx = colArr.findIndex(r => r.id === pc.id);
+        if (idx >= 0 && pc.existing) colArr[idx] = { ...pc.existing };
       }
     } catch (e) {
       /* Persist the real reason (Settings + state.json read it after
@@ -611,7 +691,7 @@
     const pendingAfter = (m.outbox || []).length;
     const pushConflicts = (pushRes && pushRes.conflicts) || [];
     const pushFailed = (pushRes && pushRes.failed) || [];
-    const complete = pendingAfter === 0 && !pushConflicts.length && !pushFailed.length && !mergeConflicts.length;
+    const complete = pendingAfter === 0 && !pushFailed.length;
     /* No fake synced: lastSyncAt stamps ONLY a completed push+pull
        cycle with an empty outbox and no error. A partial cycle keeps
        the old lastSyncAt, records the real error + pending count,
@@ -622,10 +702,9 @@
       m.lastSyncAt = now;
       m.lastSyncError = null;
     } else {
-      const first = pushConflicts[0] || pushFailed[0] || {};
+      const first = pushFailed[0] || {};
       error = String(first.error || first.message ||
-        (mergeConflicts.length ? 'append-only-push-conflict: ' + mergeConflicts[0].type + '/' + mergeConflicts[0].id
-          : 'sync incomplete: ' + pendingAfter + ' record(s) still pending'));
+        'sync incomplete: ' + pendingAfter + ' record(s) still pending');
       m.lastSyncError = { message: error, at: now, pending: pendingAfter };
     }
     /* v2.7.3 — push-এ ফিল্ড মুছে দেওয়া হয়ে থাকলে (deleteField
@@ -636,11 +715,11 @@
       .filter(c => !conflictsBefore.has(conflictKey(c)));
     return {
       ok: complete, partial: !complete,
-      reason: complete ? undefined : (pushConflicts.length ? 'append-only-conflict' : 'push-incomplete'),
+      reason: complete ? undefined : 'push-incomplete',
       error: error || undefined, pending: pendingAfter,
       pulled: remoteRowCount(remote) > 0, pulledCount: remoteRowCount(remote),
       conflicts: newConflicts,
-      pushConflicts, failed: pushFailed,
+      pushConflicts, parkedConflicts: [...mergeConflicts, ...pushConflicts], failed: pushFailed,
       skippedSame: (pushRes && pushRes.skippedSame) || [],
       skippedStale: (pushRes && pushRes.skippedStale) || [],
       fieldDeletions: (pushRes && pushRes.fieldDeletions) || []
@@ -651,7 +730,7 @@
     COLLECTIONS, APPEND_ONLY_COLLECTIONS, STATUS, nowISO, isOnline, isAppendOnly,
     markChanged, markDeleted,
     mergeCollection, mergeDb, pendingChanges, clearOutbox, queueAll, pruneOutbox, getStatus, syncNow,
-    appendOnlyMergeDecision, appendOnlyContentKey, sameIdempotentRecord, classifyAppendOnlyConflicts, remoteRowCount,
+    appendOnlyMergeDecision, appendOnlyContentKey, sameIdempotentRecord, sameMoneyRecord, moneySignature, classifyAppendOnlyConflicts, remoteRowCount,
     SYNC_RETRY_DELAYS_MS, nextSyncRetryDelay
   };
 });

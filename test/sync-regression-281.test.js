@@ -65,7 +65,7 @@ function expense(id, extra) {
   const u1 = expense('expense-2', { idempotencyKey: '', payloadHash: '' });
   const u2 = expense('expense-2', { idempotencyKey: '', payloadHash: '', createdAt: '2026-12-12T01:00:00.000Z', actor: { ...PHONE } });
   ok(Sync.appendOnlyContentKey(u1) !== Sync.appendOnlyContentKey(u2), 'unkeyed record: createdAt/actor stay content');
-  eq(Sync.appendOnlyMergeDecision('expenseEvents', u1, u2).action, 'conflict', 'unkeyed same-id divergence still conflicts');
+  eq(Sync.appendOnlyMergeDecision('expenseEvents', u1, u2).action, 'same', 'v2.8.8: unkeyed same-id identical money reconciles (metadata only)');
 
   /* Same key + same payloadHash, diverged non-payload metadata = same event. */
   const d1 = expense('expense-1', { totalBeforeUsd: 0, totalAfterUsd: 2.5 });
@@ -280,7 +280,7 @@ function executeCommands(db, actor, nowBase) {
     eq(cloudExpenses.length, 11, 'cloud holds each expense once');
   }
 
-  /* ===== genuine conflict: isolated, stays pending, rest syncs ===== */
+  /* ===== genuine conflict: parked for review, pending clears (v2.8.8) ===== */
   {
     const mock = makeMockFirebase();
     const adapter = FB.createAdapter(mock.modules);
@@ -297,29 +297,26 @@ function executeCommands(db, actor, nowBase) {
     Sync.markChanged(db, 'deposits', 'lot-1');
     Sync.markChanged(db, 'expenseEvents', 'expense-good');
     Sync.markChanged(db, 'customers', 'c1');
-    const lastSyncBefore = db.syncMeta.lastSyncAt;
     const r = await Sync.syncNow(db, adapter);
-    eq(r.ok, false, 'partial cycle is not ok');
-    eq(r.partial, true, 'partial flagged');
-    eq(r.pending, 1, 'only the conflicting record stays pending');
-    eq(db.syncMeta.outbox.length, 1); eq(db.syncMeta.outbox[0].type, 'deposits');
+    eq(r.ok, true, 'v2.8.8: genuine conflict parked, sync completes');
+    eq(r.partial, false, 'not partial');
+    eq(r.pending, 0, 'pending clears');
+    eq(db.syncMeta.outbox.length, 0, 'outbox empty');
     ok(mock.get(U + 'expenseEvents/expense-good'), 'good expense in same batch synced');
     ok(mock.get(U + 'customers/c1'), 'good customer in same batch synced');
     eq(mock.get(U + 'deposits/lot-1').paidBdt, 1000, 'cloud history not overwritten');
-    eq(db.syncMeta.lastSyncAt, lastSyncBefore, 'lastSyncAt NOT stamped by partial cycle (no fake synced)');
-    ok(db.syncMeta.lastSyncError && /append-only-push-conflict/.test(db.syncMeta.lastSyncError.message),
-      'real error reason recorded on syncMeta');
-    eq(db.syncMeta.lastSyncError.pending, 1, 'pending count recorded with error');
-    eq(db.syncMeta.appendOnlyConflicts.length, 1, 'conflict surfaced for review');
-    eq(db.syncMeta.appendOnlyConflicts[0].local.paidBdt, 1500, 'local copy preserved in conflict');
-    eq(db.syncMeta.appendOnlyConflicts[0].remote.paidBdt, 1000, 'cloud copy preserved in conflict');
+    eq(db.deposits.find(d => d.id === 'lot-1').paidBdt, 1000, 'display record is cloud copy');
+    ok(db.syncMeta.lastSyncAt > '2026-12-01T00:00:00.000Z', 'completed cycle stamped');
+    eq(db.syncMeta.lastSyncError, null, 'error cleared');
+    eq(db.syncMeta.appendOnlyConflicts.length, 1, 'conflict kept for review');
+    eq(db.syncMeta.appendOnlyConflicts[0].local.paidBdt, 1500, 'local copy preserved in review');
+    eq(db.syncMeta.appendOnlyConflicts[0].remote.paidBdt, 1000, 'cloud copy preserved in review');
     const st = Sync.getStatus(db, adapter, false, db.syncMeta.lastSyncError);
-    eq(st.state, 'error', 'pill shows error while conflict pending');
-    ok(/append-only-push-conflict/.test(st.error), 'pill status carries reason');
-    /* Retry hits the same isolated conflict — still no throw, no block. */
+    eq(st.state, 'synced', 'pill synced with conflict in review');
+    eq(st.appendOnlyConflicts, 1, 'conflict count still surfaces');
     const r2 = await Sync.syncNow(db, adapter);
-    eq(r2.partial, true); eq(r2.pending, 1, 'retry: conflict still isolated pending');
-    eq(db.syncMeta.appendOnlyConflicts.length, 1, 'conflict not duplicated on retry');
+    eq(r2.ok, true, 'retry completes'); eq(r2.pending, 0, 'retry pending stays 0');
+    eq(db.syncMeta.appendOnlyConflicts.length, 1, 'review entry not duplicated');
   }
 
   /* ===== failed write isolation ===== */

@@ -247,8 +247,8 @@ chk('item 49: no owner figures leak into the customer document (rate, profit, ma
 });
 
 /* ---------- Version + no-Portable ---------- */
-chk('version 2.8.2 / versionCode 49 stamped everywhere; no Portable', () => {
-  assert.strictEqual(pkg.version, '2.8.7', 'package.json version');
+chk('version 2.8.2 / versionCode 50 stamped everywhere; no Portable', () => {
+  assert.strictEqual(pkg.version, '2.8.8', 'package.json version');
   assert.ok(!/portable/i.test(JSON.stringify(pkg.scripts || {})), 'no Portable in package scripts');
   assert.ok(!/portable/i.test(appSrc), 'no Portable in app.js');
   assert.ok(!/portable/i.test(mobilePdfSrc), 'no Portable in mobile-pdf.js');

@@ -137,17 +137,17 @@ check('282.8 records needing review: duplicate copies classified, nothing delete
   assert.ok(appSrc.includes('conflictsLabelText()') && appSrc.includes('conflictsHintText()'), 'label/hint wired in Settings');
 });
 
-check('282.9 clean version 2.8.7 / code 49, no fix marker anywhere in UI', () => {
-  assert.strictEqual(DU.APP_VERSION, '2.8.7');
-  assert.strictEqual(DU.APP_VERSION_CODE, 49);
+check('282.9 clean version 2.8.8 / code 50, no fix marker anywhere in UI', () => {
+  assert.strictEqual(DU.APP_VERSION, '2.8.8');
+  assert.strictEqual(DU.APP_VERSION_CODE, 50);
   assert.strictEqual(DU.BUILD_MARKER, '', 'BUILD_MARKER empty');
-  assert.ok(html.includes('Version 2.8.7</small>'), 'sidebar version clean');
+  assert.ok(html.includes('Version 2.8.8</small>'), 'sidebar version clean');
   assert.ok(!html.includes('· fix'), 'no fix text in index.html');
   assert.ok(!appSrc.includes('BUILD_MARKER'), 'app.js never appends a marker');
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '2.8.7');
+  assert.strictEqual(pkg.version, '2.8.8');
   const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-  assert.ok(gradle.includes('versionCode 49') && gradle.includes('versionName "2.8.7"'), 'gradle 44 / 2.8.2');
+  assert.ok(gradle.includes('versionCode 50') && gradle.includes('versionName "2.8.8"'), 'gradle 44 / 2.8.2');
 });
 
 console.log('ui-fix-282 tests passed (' + passed + ' checks)');

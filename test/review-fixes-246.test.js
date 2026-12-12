@@ -263,12 +263,12 @@ check('v2.8.6: Customers row View+WhatsApp only; profile per-campaign spend (no 
 /* ---------- Versions ---------- */
 check('V1 version is 2.5.6 / code 29 everywhere', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-  assert.strictEqual(pkg.version, '2.8.7');
+  assert.strictEqual(pkg.version, '2.8.8');
   const gradle = fs.readFileSync(path.join(REPO, 'android/app/build.gradle'), 'utf8');
-  assert.ok(gradle.includes('versionCode 49') && gradle.includes('versionName "2.8.7"'));
+  assert.ok(gradle.includes('versionCode 50') && gradle.includes('versionName "2.8.8"'));
   const main = fs.readFileSync(path.join(REPO, 'android/app/src/main/java/com/digibhai/campaignmanager/MainActivity.java'), 'utf8');
-  assert.ok(main.includes('error.html?v=2.8.7'));
-  assert.ok(htmlSrc.includes('Version 2.8.7'));
+  assert.ok(main.includes('error.html?v=2.8.8'));
+  assert.ok(htmlSrc.includes('Version 2.8.8'));
   assert.ok(!appSrc.includes("'2.5.2'"), 'no stale 2.5.2 fallback in app.js');
 });
 

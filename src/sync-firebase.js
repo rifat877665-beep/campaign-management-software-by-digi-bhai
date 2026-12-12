@@ -403,7 +403,7 @@
           conflicts.push({
             type: c.type, id: String(c.record.id),
             error: 'append-only-push-conflict: ' + c.type + '/' + c.record.id +
-              ' already exists in the cloud with different content; this record was not pushed and stays pending for review',
+              ' already exists in the cloud with different content; this record was not pushed and is parked for review',
             existing, incoming: { ...c.record }
           });
           skipKeys.add(c.type + ':' + c.record.id);
